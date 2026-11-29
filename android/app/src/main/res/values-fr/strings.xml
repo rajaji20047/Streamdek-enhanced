@@ -220,9 +220,6 @@
   <string name="auth_reload_code">Recharger le code</string>
   <string name="handoff_continue_on_tv">Continuer sur ce téléviseur ?</string>
   <string name="exit_press_back_again">Appuyez de nouveau sur Retour pour quitter StreamDek TV</string>
-  <string name="update_available">Mise à jour disponible</string>
-  <string name="update_whats_new">Nouveautés</string>
-  <string name="update_check_failed">Échec de la vérification des mises à jour.</string>
   <string name="live_all_channels">Toutes les chaînes</string>
   <string name="live_favourites">Favoris</string>
   <string name="live_favourite_channels">Chaînes favorites</string>
@@ -271,9 +268,6 @@
     <item quantity="other">%1$d · maintenez OK pour ajouter aux favoris</item>
   </plurals>
   <string name="detail_episode_short_with_title">S%1$d É%2$d  ·  %3$s</string>
-  <string name="update_checking">Recherche de mises à jour…</string>
-  <string name="update_download_failed">Échec du téléchargement de la mise à jour.</string>
-  <string name="update_installer_failed">Le téléviseur n\'a pas pu ouvrir son installateur de paquets.</string>
   <string name="credential_storage_device_detail">Conservée sur ce téléviseur. Vos autres appareils StreamDek ont besoin de leur propre clé.</string>
   <string name="credential_storage_account_detail">Enregistrée sur votre compte : chaque appareil StreamDek la récupère à la connexion.</string>
   <string name="stream_live_source">Source en direct</string>
@@ -445,9 +439,6 @@
   <string name="guest_merge_title">Transférer vos données vers ce compte ?</string>
   <string name="guest_merge_detail">Vous aviez des favoris, une liste ou des add-ons configurés avant de vous connecter. Les transférer vers votre nouveau compte ? Rien de ce qui existe déjà sur ce compte ne sera écrasé.</string>
   <string name="guest_merge_confirm">Transférer mes données</string>
-  <string name="update_updating">Mise à jour de StreamDek</string>
-  <string name="update_version_named">StreamDek %1$s</string>
-  <string name="update_percent_downloaded">%1$s téléchargé</string>
   <string name="update_now">Mettre à jour</string>
   <string name="action_view_details">Voir la fiche</string>
   <string name="browse_no_matching_titles">Aucun titre correspondant</string>
@@ -740,7 +731,6 @@
   <string name="sync_refresh_now">Actualiser maintenant</string>
   <string name="sync_refresh_now_detail">Mettez ce profil à jour sur StreamDek, les add-ons, les services premium et Trakt.</string>
   <string name="a11y_refresh_sync">Actualiser la synchronisation</string>
-  <string name="update_download_size">Taille du téléchargement : %1$s</string>
   <plurals name="addons_home_rows_summary">
     <item quantity="one">%1$d rangée d\'accueil</item>
     <item quantity="many">%1$d rangées d\'accueil</item>
@@ -887,9 +877,6 @@
   <string name="settings_dest_sync_services_description">Services de suivi, appareils associés et sessions actives.</string>
   <string name="settings_dest_network">Réseau</string>
   <string name="settings_dest_network_description">Confidentialité DNS et comportement de connexion sur ce téléviseur.</string>
-  <string name="settings_dest_about">Mises à jour et à propos</string>
-  <string name="settings_dest_about_description">Version, mises à jour, diagnostics et état de l\'application.</string>
-  <string name="settings_m_about">À propos</string>
   <string name="settings_m_access_key">Clé d\'accès</string>
   <string name="settings_m_account">Compte</string>
   <string name="settings_m_account_and_services">Compte et services</string>
@@ -899,7 +886,6 @@
   <string name="settings_m_add_ons">Add-ons</string>
   <string name="settings_m_allow_downloads">Autoriser les téléchargements</string>
   <string name="settings_m_ambient_background">Arrière-plan d\'ambiance</string>
-  <string name="settings_m_app_updates">Mises à jour de l\'application</string>
   <string name="settings_m_appearance">Apparence</string>
   <string name="settings_m_appearance_and_language">Apparence et langue</string>
   <string name="settings_m_auto_load_subtitles">Charger les sous-titres automatiquement</string>
@@ -921,7 +907,6 @@
   <string name="settings_m_channel_cards_categories_and_the_live_progress">Cartes de chaînes, catégories et barre de progression en direct.</string>
   <string name="settings_m_channels">Chaînes</string>
   <string name="settings_m_check_automatically">Vérifier automatiquement</string>
-  <string name="settings_m_check_for_updates">Rechercher des mises à jour</string>
   <string name="settings_m_choose_and_reorder_rows">Choisir et réorganiser les rangées</string>
   <string name="settings_m_choose_how_a_title_s_page_is">Choisissez la disposition de la fiche d\'un titre.</string>
   <string name="settings_m_choose_how_continue_watching_cards_appear_on">Choisissez l\'apparence des cartes Reprendre la lecture sur l\'accueil.</string>
@@ -1206,7 +1191,6 @@
   <string name="settings_summary_doh_on">DNS over HTTPS - %1$s</string>
   <string name="settings_summary_doh_off">DNS over HTTPS est désactivé</string>
   <string name="settings_summary_version">Version %1$s</string>
-  <string name="settings_summary_version_available">Version %1$s disponible</string>
   <string name="settings_row_background_mode">Mode d\'arrière-plan</string>
   <plurals name="settings_summary_profiles">
     <item quantity="one">%1$d profil</item>
@@ -1270,10 +1254,6 @@
   <string name="settings_opt_timing_late">Tard</string>
   <string name="settings_ratings_more_on">Plus activés</string>
   <string name="settings_ratings_more_off">Plus désactivés</string>
-  <string name="settings_update_check_now">Interroger le service de mise à jour StreamDek maintenant.</string>
-  <string name="settings_update_state_checking">Vérification</string>
-  <string name="settings_update_state_available">Disponible</string>
-  <string name="settings_update_state_current">À jour</string>
   <string name="settings_notifications_off_notice">Les notifications sont désactivées pour StreamDek. Activez-les dans les réglages Android pour les recevoir.</string>
   <string name="settings_notify_new_episode">Me prévenir quand un nouvel épisode d\'une série que je suis ou que je regarde est disponible.</string>
   <string name="settings_notify_before_release">Me prévenir avant la sortie d\'un nouvel épisode.</string>
@@ -1311,7 +1291,6 @@
   <string name="settings_route_network_subtitle">Choisissez une résolution DNS chiffrée pour les requêtes réseau de StreamDek.</string>
   <string name="settings_route_account_subtitle">Actualisez l\'état du compte ou connectez-vous et déconnectez-vous.</string>
   <string name="settings_route_profiles_subtitle">Créez, changez, sécurisez et gérez les profils de visionnage locaux.</string>
-  <string name="settings_route_app_updates_subtitle">Consultez la version de l\'application et recherchez des mises à jour.</string>
   <string name="home_card_text_show_full">Tout afficher</string>
   <string name="home_card_text_show_year_only">Afficher l\'année seulement</string>
   <string name="home_card_text_off">Désactivé</string>
@@ -1539,13 +1518,6 @@
   <string name="sync_checked_just_now">Vérifié à l\'instant</string>
   <string name="a11y_hide_email">Masquer l\'adresse e-mail</string>
   <string name="a11y_show_email">Afficher l\'adresse e-mail complète</string>
-  <string name="update_current_version">Version actuelle</string>
-  <string name="update_checking_for_updates">Recherche de mises à jour...</string>
-  <string name="update_version_available">La version %1$s est disponible.</string>
-  <string name="update_already_latest">Vous avez déjà la dernière version.</string>
-  <string name="update_allow_installs">Autorisez les installations depuis StreamDek, puis appuyez de nouveau sur Mettre à jour.</string>
-  <string name="update_downloading_version">Téléchargement de la version %1$s...</string>
-  <string name="update_download_complete">Téléchargement terminé. Ouverture du programme d\'installation...</string>
   <plurals name="sync_checked_minutes_ago">
     <item quantity="one">Vérifié il y a %1$d min</item>
     <item quantity="many">Vérifié il y a %1$d min</item>

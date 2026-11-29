@@ -47,6 +47,5 @@ internal fun settingsRouteKeywords(route: SettingsRoute): String = when (route) 
   SettingsRoute.Network -> "network dns doh dns over https privacy resolver cloudflare google adguard quad9 custom"
   SettingsRoute.Account -> "account sign in sign out email sync services subscription"
   SettingsRoute.Profiles -> "profile switch kids pin default avatar family"
-  SettingsRoute.AppUpdates -> "update version apk install release changelog about"
   SettingsRoute.BackupRestore -> "backup back up restore export import save file transfer move new phone device reinstall migrate recovery undo"
 }

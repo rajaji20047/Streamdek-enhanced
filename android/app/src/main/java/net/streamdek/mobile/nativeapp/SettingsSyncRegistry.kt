@@ -118,7 +118,6 @@ internal object SettingsSyncRegistry {
     "badgePosition" to setOf("badge_position"),
     "fusionBadgeUrls" to setOf("fusion_badge_urls", "active_fusion_badge_url"),
     "activeFusionBadgeUrl" to setOf("fusion_badge_urls", "active_fusion_badge_url"),
-    "autoUpdateChecksEnabled" to setOf("auto_update_checks"),
   )
   val syncedKeys: Set<String> = keysByField.values.flatten().toSet()
 
@@ -249,7 +248,6 @@ internal object SettingsSyncRegistry {
       badgePosition = if (keep("badgePosition")) value.badgePosition else null,
       fusionBadgeUrls = if (keep("fusionBadgeUrls")) value.fusionBadgeUrls else null,
       activeFusionBadgeUrl = if (keep("activeFusionBadgeUrl")) value.activeFusionBadgeUrl else null,
-      autoUpdateChecksEnabled = if (keep("autoUpdateChecksEnabled")) value.autoUpdateChecksEnabled else null,
     )
   }
 }

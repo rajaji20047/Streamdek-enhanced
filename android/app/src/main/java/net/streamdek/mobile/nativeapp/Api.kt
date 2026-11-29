@@ -28,8 +28,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
-import java.net.URI
 import java.security.MessageDigest
 import java.net.URLEncoder
 import java.time.Instant
@@ -2655,77 +2653,6 @@ class StreamDekApiClient(context: Context? = null) {
     }
   }
 
-  suspend fun fetchLatestMobileUpdate(): Result<UpdateManifest> = withContext(Dispatchers.IO) {
-    runCatching {
-      val response = execute(Request.Builder().url("$apiBaseUrl/public/updates/android-mobile/latest").header("Accept", "application/json").build())
-      ensureOk(response, "Unable to check for updates right now")
-      val json = response.json
-      val versionCode = json.optInt("versionCode")
-      val versionName = json.optString("versionName")
-      val packageName = json.optString("packageName")
-      require(json.optString("platform") == "android-mobile") { "The update service returned the wrong platform" }
-      require(versionCode > 0 && versionName.isNotBlank() && packageName == BuildConfig.APPLICATION_ID) { "The update service returned invalid app metadata" }
-      UpdateManifest(
-        versionCode = versionCode,
-        versionName = versionName,
-        apkUrl = trustedUpdateUrl(json.optString("apkUrl")),
-        releaseNotes = json.optString("releaseNotes"),
-        required = json.optBoolean("required"),
-        minSupportedVersionCode = json.optInt("minSupportedVersionCode").takeIf { json.has("minSupportedVersionCode") && it > 0 },
-        requiredReason = json.optString("requiredReason").takeIf(String::isNotBlank),
-        packageName = packageName,
-        assetName = json.optString("assetName").takeIf(String::isNotBlank),
-        fileSizeBytes = json.optLong("fileSizeBytes").takeIf { json.has("fileSizeBytes") && it > 0L },
-        checksumSha256 = json.optString("checksumSha256").trim().lowercase().takeIf(String::isNotBlank),
-      )
-    }
-  }
-
-  suspend fun downloadUpdate(release: UpdateManifest, destination: File, onProgress: (Long, Long?) -> Unit): Result<File> = withContext(Dispatchers.IO) {
-    runCatching {
-      destination.parentFile?.mkdirs()
-      client.newCall(Request.Builder().url(trustedUpdateUrl(release.apkUrl)).build()).execute().use { response ->
-        if (!response.isSuccessful) error("Update download failed with HTTP ${response.code}")
-        val body = response.body ?: error("The update download was empty")
-        val total = body.contentLength().takeIf { it > 0L } ?: release.fileSizeBytes
-        body.byteStream().use { input ->
-          FileOutputStream(destination).use { output ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            var downloaded = 0L
-            while (true) {
-              val count = input.read(buffer)
-              if (count < 0) break
-              output.write(buffer, 0, count)
-              downloaded += count
-              onProgress(downloaded, total)
-            }
-          }
-        }
-      }
-      release.checksumSha256?.let { expected ->
-        val digest = MessageDigest.getInstance("SHA-256")
-        destination.inputStream().use { input ->
-          val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-          while (true) {
-            val count = input.read(buffer)
-            if (count < 0) break
-            digest.update(buffer, 0, count)
-          }
-        }
-        val actual = digest.digest().joinToString("") { "%02x".format(it) }
-        require(actual.equals(expected, ignoreCase = true)) { "The downloaded update failed its integrity check" }
-      }
-      destination
-    }.onFailure { destination.delete() }
-  }
-
-  private fun trustedUpdateUrl(rawUrl: String): String {
-    require(rawUrl.isNotBlank()) { "The update service did not provide a download URL" }
-    val parsed = URI(rawUrl)
-    val allowedHosts = setOf(URI(apiBaseUrl).host.orEmpty(), "github.com", "objects.githubusercontent.com", "github-releases.githubusercontent.com")
-    require(parsed.scheme == "https" && parsed.host in allowedHosts) { "The update download URL is not trusted" }
-    return parsed.toString()
-  }
 
   /**
    * Posts a batch of client funnel events.

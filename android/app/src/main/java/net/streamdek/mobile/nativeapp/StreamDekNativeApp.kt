@@ -20,7 +20,6 @@ import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
-import android.provider.Settings
 import android.util.Log
 import android.view.TextureView
 import android.webkit.WebChromeClient
@@ -328,7 +327,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.AndroidViewModel
@@ -826,7 +824,6 @@ internal enum class SettingsRoute(@StringRes val titleRes: Int, @StringRes val s
   Account(R.string.settings_dest_account, R.string.settings_route_account_subtitle),
   Profiles(R.string.nav_profiles, R.string.settings_route_profiles_subtitle),
   BackupRestore(R.string.settings_m_backup_restore, R.string.settings_route_backup_restore_subtitle),
-  AppUpdates(R.string.settings_m_app_updates, R.string.settings_route_app_updates_subtitle),
 }
 /** How a tracking service is connected. Trakt and SIMKL use a device code; MDBList uses a key. */
 private enum class SyncAuthKind { DeviceCode, ApiKey }
@@ -1518,14 +1515,6 @@ private data class AppUiState(
   val catalogNextPages: Map<String, Int> = emptyMap(),
   val fusionBadgeUrls: List<String> = listOf(DEFAULT_FUSION_BADGE_URL),
   val activeFusionBadgeUrl: String? = null,
-  val autoUpdateChecksEnabled: Boolean = false,
-  val updateChecking: Boolean = false,
-  val updateDownloading: Boolean = false,
-  val updateProgress: Float? = null,
-  val availableUpdate: UpdateManifest? = null,
-  val updatePromptVisible: Boolean = false,
-  val updateStatusMessage: UpdateMessage? = null,
-  val updateErrorMessage: String? = null,
   val fusionBadgeSources: Map<String, FusionBadgeSourceState> = emptyMap(),
   val errorMessage: String? = null,
   val infoMessage: String? = null,
@@ -1640,18 +1629,6 @@ private data class AppUiState(
 
   val navigationBehaviour: NavigationBehaviour
     get() = NavigationBehaviour.from(collapsibleNavigationEnabled, navigationCollapsesOnScroll, expandedHeadersScrollAware)
-}
-
-/**
- * A line of update status, as a resource id rather than a finished sentence.
- *
- * The update flow lives in the view model, which has no composition to read a resource from. Making
- * the state carry the id and its argument keeps English out of the model, and means the line is
- * resolved when it is drawn - so it is in whatever language the app is in, and it follows a
- * language change rather than being stuck in the one that was set when the check ran.
- */
-internal data class UpdateMessage(@StringRes val textRes: Int, val arg: String? = null) {
-  @Composable fun resolve(): String = arg?.let { stringResource(textRes, it) } ?: stringResource(textRes)
 }
 
 internal data class HomeRow(
@@ -2281,7 +2258,6 @@ private class AppSettingsStore(
     ),
     fusionBadgeUrls = parseFusionBadgeUrls(profilePrefs.getString("fusion_badge_urls", null)),
     activeFusionBadgeUrl = profilePrefs.getString("active_fusion_badge_url", null),
-    autoUpdateChecksEnabled = prefs.getBoolean("auto_update_checks", false),
     playbackSettings = state.playbackSettings.copy(
       pictureInPictureEnabled = prefs.getBoolean("pip_enabled", true),
       decoderMode = normalizeDecoderModeSetting(prefs.getString("decoder_mode", "HW+") ?: "HW+"),
@@ -2428,7 +2404,6 @@ private class AppSettingsStore(
   )
   }
 
-  fun saveAutoUpdateChecks(value: Boolean) { prefs.edit().putBoolean("auto_update_checks", value).apply() }
   fun saveAppAppearance(value: AppAppearance) { prefs.edit().putString("app_appearance", value.name).apply() }
   /** Device prefs, never [profilePrefs]: the choice belongs to the installation, not the profile. */
   fun saveAnimationSpeed(value: AnimationSpeed) { prefs.edit().putString(ANIMATION_SPEED_PREFERENCE, value.key).apply() }
@@ -10634,7 +10609,6 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     preferences.maxFileSizeGb?.let(appSettingsStore::saveMaxFileSizeGb)
     preferences.badgePosition?.let(appSettingsStore::saveBadgePosition)
     fusionBadgeUrls?.let { appSettingsStore.saveFusionBadgeUrls(it, activeFusionBadgeUrl) }
-    preferences.autoUpdateChecksEnabled?.let(appSettingsStore::saveAutoUpdateChecks)
 
     uiState = uiState.copy(
       syncOnCellular = preferences.syncOnCellular ?: uiState.syncOnCellular,
@@ -10650,7 +10624,6 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       favoriteSourceKeys = preferences.favoriteSourceKeys?.map(String::trim)?.filter(String::isNotBlank)?.take(250)?.toSet() ?: uiState.favoriteSourceKeys,
       fusionBadgeUrls = fusionBadgeUrls ?: uiState.fusionBadgeUrls,
       activeFusionBadgeUrl = if (fusionBadgeUrls != null) activeFusionBadgeUrl else uiState.activeFusionBadgeUrl,
-      autoUpdateChecksEnabled = preferences.autoUpdateChecksEnabled ?: uiState.autoUpdateChecksEnabled,
       playbackSettings = uiState.playbackSettings.copy(
         secondaryAudioLanguage = preferences.secondaryAudioLanguage?.let(Languages::normalize) ?: uiState.secondaryAudioLanguage,
         preferredSubtitleLanguage = preferences.preferredSubtitleLanguage?.let(Languages::normalize) ?: uiState.preferredSubtitleLanguage,
@@ -11827,62 +11800,6 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       infoMessage = routineNotice(strings.getString(R.string.notice_title_restart, item.title)),
     )
   }
-  fun setAutoUpdateChecks(enabled: Boolean) {
-    appSettingsStore.saveAutoUpdateChecks(enabled)
-    uiState = uiState.copy(autoUpdateChecksEnabled = enabled)
-    syncCloudPreferences()
-    if (enabled) checkForUpdates(manual = false)
-  }
-
-  fun checkForUpdates(manual: Boolean = true) {
-    if (uiState.updateChecking) return
-    val gate = AppVersionPolicyRuntime.state.value as? AppVersionGateState.Ready
-    if (!manual && gate?.effectiveMode == AppUpdateMode.NONE) return
-    launchWork(
-      onStart = { uiState = uiState.copy(updateChecking = true, updateErrorMessage = null, updateStatusMessage = if (manual) UpdateMessage(R.string.update_checking_for_updates) else null) },
-      block = { apiClient.fetchLatestMobileUpdate() },
-      onSuccess = { release ->
-        val available = release.versionCode > BuildConfig.VERSION_CODE
-        val mandatory = release.required || (release.minSupportedVersionCode?.let { BuildConfig.VERSION_CODE < it } == true)
-        val recommended = gate?.effectiveMode == AppUpdateMode.RECOMMENDED
-        uiState = uiState.copy(updateChecking = false, availableUpdate = release.takeIf { available }, updatePromptVisible = available && (manual || uiState.autoUpdateChecksEnabled || mandatory || recommended), updateStatusMessage = if (available) UpdateMessage(R.string.update_version_available, release.versionName) else if (manual) UpdateMessage(R.string.update_already_latest) else null, updateErrorMessage = null)
-      },
-      onFailure = { message -> uiState = uiState.copy(updateChecking = false, updateStatusMessage = null, updateErrorMessage = message) },
-    )
-  }
-
-  fun dismissUpdatePrompt() {
-    val release = uiState.availableUpdate
-    val mandatory = release?.required == true || (release?.minSupportedVersionCode?.let { BuildConfig.VERSION_CODE < it } == true)
-    if (!mandatory && !uiState.updateDownloading) uiState = uiState.copy(updatePromptVisible = false)
-  }
-
-  fun startUpdate() {
-    val release = uiState.availableUpdate ?: return
-    if (uiState.updateDownloading) return
-    val context = getApplication<Application>()
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
-      context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${BuildConfig.APPLICATION_ID}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-      uiState = uiState.copy(updatePromptVisible = true, updateStatusMessage = UpdateMessage(R.string.update_allow_installs))
-      return
-    }
-    val safeName = release.assetName?.replace(Regex("[^a-zA-Z0-9._-]"), "-") ?: "streamdek-${release.versionCode}.apk"
-    val destination = java.io.File(context.cacheDir, "updates/$safeName")
-    launchWork(
-      onStart = { uiState = uiState.copy(updateDownloading = true, updateProgress = 0f, updatePromptVisible = false, updateErrorMessage = null, updateStatusMessage = UpdateMessage(R.string.update_downloading_version, release.versionName)) },
-      block = { apiClient.downloadUpdate(release, destination) { downloaded, total ->
-        val progress = total?.takeIf { it > 0L }?.let { (downloaded.toDouble() / it.toDouble()).toFloat().coerceIn(0f, 1f) }
-        viewModelScope.launch(Dispatchers.Main) { uiState = uiState.copy(updateProgress = progress) }
-      } },
-      onSuccess = { apk ->
-        val uri = FileProvider.getUriForFile(context, "${BuildConfig.APPLICATION_ID}.fileprovider", apk)
-        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        uiState = uiState.copy(updateDownloading = false, updateProgress = null, updateStatusMessage = UpdateMessage(R.string.update_download_complete))
-        context.startActivity(intent)
-      },
-      onFailure = { message -> uiState = uiState.copy(updateDownloading = false, updateProgress = null, updateErrorMessage = message, updateStatusMessage = null, updatePromptVisible = true) },
-    )
-  }
 
   fun apiBaseUrl(): String = apiClient.apiBaseUrl
 
@@ -12114,7 +12031,6 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       badgePosition = uiState.badgePosition,
       fusionBadgeUrls = uiState.fusionBadgeUrls,
       activeFusionBadgeUrl = uiState.activeFusionBadgeUrl ?: "",
-      autoUpdateChecksEnabled = uiState.autoUpdateChecksEnabled,
     )
   }
   fun setAppAppearance(value: AppAppearance) {
@@ -13319,7 +13235,6 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
     refreshContentServices()
     uiState = uiState.copy(mergedWatchlist = loadLocalWatchlist(), favouriteChannels = loadLocalFavouriteChannels(), localContinueWatching = loadLocalContinueWatching(), localResumeEntries = loadResumeEntries())
     if (uiState.session != null) loadDebridAccounts()
-    if (uiState.autoUpdateChecksEnabled && uiState.availableUpdate == null) checkForUpdates(manual = false)
   }
 
   private fun refreshProfileScopedData() {
@@ -14826,11 +14741,6 @@ private fun StreamDekNativeAppContent(
       if (uiState.playerSession == null && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) viewModel.refreshNextUp()
     }
   }
-  val appVersionGate by AppVersionPolicyRuntime.state.collectAsState()
-  LaunchedEffect(appVersionGate) {
-    val ready = appVersionGate as? AppVersionGateState.Ready ?: return@LaunchedEffect
-    if (ready.effectiveMode == AppUpdateMode.RECOMMENDED) viewModel.checkForUpdates(manual = false)
-  }
   LaunchedEffect(uiState.playerSession?.url, uiState.session?.user?.uid) {
     if (uiState.playerSession != null) viewModel.refreshHandoffDevices()
   }
@@ -15991,9 +15901,6 @@ private fun MainScene(
   var navigationActivityKey by remember { mutableIntStateOf(0) }
   var showNavigationCaret by remember { mutableStateOf(false) }
   val showProfilePicker = uiState.showProfilePicker && openDetail == null && browseRow == null && networkBrowse == null
-  val updatePromptRouteEligible = !showAuth && !requireGuestProfile && !showProfilePicker &&
-    !uiState.profileTransitioning && uiState.pinPromptProfileId == null
-  var delayedUpdatePromptVisible by remember { mutableStateOf(false) }
   val activity = LocalContext.current.findActivity()
   if (openDetail != null && uiState.hideTitlePageBars && !showAuth && !showProfilePicker) {
     HideTitlePageStatusBar(activity)
@@ -16021,28 +15928,13 @@ private fun MainScene(
     navigationExpanded = !uiState.collapsibleNavigationEnabled
   }
 
-  LaunchedEffect(uiState.collapsibleNavigationEnabled, uiState.navigationCollapsesOnScroll, uiState.navigationAutoCollapseSeconds, navigationExpanded, navigationActivityKey, uiState.updateDownloading) {
+  LaunchedEffect(uiState.collapsibleNavigationEnabled, uiState.navigationCollapsesOnScroll, uiState.navigationAutoCollapseSeconds, navigationExpanded, navigationActivityKey) {
     // The timer belongs to Collapse After a Delay alone. Under Collapse While Scrolling the shared
     // scroll state decides, and a timer running alongside it would collapse a bar the viewer had
     // just scrolled back into view.
-    if (uiState.collapsibleNavigationEnabled && !uiState.navigationCollapsesOnScroll && navigationExpanded && !uiState.updateDownloading) {
+    if (uiState.collapsibleNavigationEnabled && !uiState.navigationCollapsesOnScroll && navigationExpanded) {
       delay(uiState.navigationAutoCollapseSeconds * 1_000L)
       navigationExpanded = false
-    }
-  }
-
-  LaunchedEffect(uiState.updateDownloading) {
-    if (uiState.updateDownloading && uiState.collapsibleNavigationEnabled) {
-      navigationActivityKey += 1
-      navigationExpanded = true
-    }
-  }
-
-  LaunchedEffect(uiState.updatePromptVisible, updatePromptRouteEligible, uiState.availableUpdate?.versionCode) {
-    delayedUpdatePromptVisible = false
-    if (uiState.updatePromptVisible && updatePromptRouteEligible && uiState.availableUpdate != null) {
-      delay(3_000L)
-      delayedUpdatePromptVisible = true
     }
   }
 
@@ -16262,15 +16154,6 @@ private fun MainScene(
     )
   }
 
-  if (false && delayedUpdatePromptVisible && uiState.updatePromptVisible && uiState.availableUpdate != null) {
-    UpdatePromptDialog(
-      uiState = uiState,
-      policy = (AppVersionPolicyRuntime.state.value as? AppVersionGateState.Ready)?.policy,
-      onUpdate = viewModel::startUpdate,
-      onDismiss = viewModel::dismissUpdatePrompt,
-    )
-  }
-
   // Held until the profile is actually settled on: over the picker, or mid-switch, this would be
   // asking about a profile the viewer has not arrived at yet.
   if (viewModel.guestMigrationPromptDue()) {
@@ -16375,7 +16258,7 @@ private fun MainScene(
               !uiState.collapsibleNavigationEnabled -> true
               // Read here, inside the bar, rather than in MainScene: it flips a few times per gesture
               // and should recompose the navigation, not every page underneath it.
-              scrollAwareNavigation -> !scrollChrome.navigationCollapsed || uiState.updateDownloading
+              scrollAwareNavigation -> !scrollChrome.navigationCollapsed
               else -> navigationExpanded
             }
             // Scroll-driven changes can reverse mid-flight, so they spring and retarget from wherever
@@ -16411,35 +16294,11 @@ private fun MainScene(
               label = "floating_navigation_corner",
             )
 
-            if (uiState.updateDownloading) {
-              // The glow behind the bar while an update downloads.
-              //
-              // Modifier.blur defaults to BlurredEdgeTreatment.Rectangle, which clips the blurred
-              // result to the node rectangular bounds -- so a soft halo drawn behind a pill was
-              // sliced off square at all four corners, and the update indicator was the one place
-              // in the app with hard angles. Unbounded lets the blur spread past the box, which is
-              // what a glow does and the only treatment whose edges cannot disagree with the shape
-              // casting it.
-              Box(
-                modifier = Modifier
-                  .width(navigationWidth)
-                  .height(56.dp)
-                  .blur(18.dp, BlurredEdgeTreatment.Unbounded)
-                  .background(LocalStreamDekThemeColors.current.glow, RoundedCornerShape(navigationCornerRadius)),
-              )
-            }
             val useLiquidGlassNav = LocalVisualEffects.current.liveBlur && isLiquidGlassSupported()
             val navBarShape = RoundedCornerShape(navigationCornerRadius)
             val navBarModifier = Modifier
               .width(navigationWidth)
               .height(56.dp)
-              .then(
-                if (uiState.updateDownloading) {
-                  Modifier.border(1.5.dp, LocalStreamDekThemeColors.current.navSelectionBorder, navBarShape)
-                } else {
-                  Modifier
-                },
-              )
             val navBarContent: @Composable BoxScope.() -> Unit = {
               AnimatedContent(
                 targetState = expanded,
@@ -16454,35 +16313,7 @@ private fun MainScene(
                 },
                 label = "floating_navigation_content",
               ) { showExpandedContent ->
-                if (showExpandedContent && uiState.updateDownloading) {
-                  Row(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    CircularProgressIndicator(
-                      progress = { uiState.updateProgress ?: 0f },
-                      modifier = Modifier.size(26.dp),
-                      strokeWidth = 2.5.dp,
-                      color = MaterialTheme.colorScheme.onSurface,
-                      trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
-                    )
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                      Text(stringResource(R.string.update_updating), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
-                      LinearProgressIndicator(
-                        progress = { uiState.updateProgress ?: 0f },
-                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(StreamDekRadius.pill),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
-                      )
-                    }
-                    Text(
-                      uiState.updateProgress?.let { "${(it * 100).toInt()}%" } ?: "…",
-                      style = MaterialTheme.typography.labelSmall,
-                      color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
-                    )
-                  }
-                } else if (showExpandedContent) {
+                if (showExpandedContent) {
                   // The highlight is one shape behind the row that travels to the chosen tab,
                   // rather than a background each tab switches on and off for itself.
                   val navOrder = if (plexNavigationVisible) {
@@ -16608,15 +16439,6 @@ private fun MainScene(
                       },
                     contentAlignment = Alignment.Center,
                   ) {
-                    if (uiState.updateDownloading) {
-                      CircularProgressIndicator(
-                        progress = { uiState.updateProgress ?: 0f },
-                        modifier = Modifier.fillMaxSize().padding(6.dp),
-                        strokeWidth = 2.5.dp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
-                      )
-                    }
                     if (activeProfile != null) {
                       Box(
                         modifier = Modifier.fillMaxSize().clip(CircleShape).background(profileAvatarColor(activeProfile.avatarIndex)),
@@ -16694,7 +16516,6 @@ private fun MainScene(
         .then(scrollChrome.touchObserver)
         .drawWithContent {
           drawContent()
-          if (uiState.updateDownloading) drawRect(Color.Black.copy(alpha = 0.62f))
         },
       transitionSpec = {
         when {
@@ -16985,63 +16806,6 @@ private enum class SceneLayer { Auth, Picker, Main }
 
 
 @Composable
-private fun UpdatePromptDialog(uiState: AppUiState, policy: AppVersionPolicy? = null, onUpdate: () -> Unit, onDismiss: () -> Unit) {
-  val release = uiState.availableUpdate ?: return
-  val mandatory = release.required || (release.minSupportedVersionCode?.let { BuildConfig.VERSION_CODE < it } == true)
-  AlertDialog(
-    onDismissRequest = { if (!mandatory && !uiState.updateDownloading) onDismiss() },
-    title = {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(modifier = Modifier.clip(StreamDekRadius.pill).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)).padding(horizontal = 12.dp, vertical = 7.dp)) {
-          Text(if (mandatory) "Required update" else "Update available", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Black)
-        }
-        Text(policy?.title ?: stringResource(R.string.update_version_named, release.versionName), fontWeight = FontWeight.Black)
-      }
-    },
-    text = {
-      Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        policy?.message?.takeIf(String::isNotBlank)?.let { Text(it, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)) }
-        release.requiredReason?.let { Text(it, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold) }
-        if (release.releaseNotes.isNotBlank()) {
-          Text(stringResource(R.string.update_whats_new), fontWeight = FontWeight.Black)
-          // Authored as Markdown, so shown as Markdown -- see MarkdownText. Handed to a plain Text
-          // the notes arrived as their own punctuation: "## What's New" hashes and all.
-          MarkdownText(release.releaseNotes, bodyAlpha = 0.78f)
-        }
-        uiState.updateProgress?.let { progress ->
-          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-            stringResource(
-              R.string.update_percent_downloaded,
-              AppFormats.percent(LocalAppLanguage.current, progress.coerceIn(0f, 1f).toDouble()),
-            ),
-            color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.Bold,
-          )
-            LinearProgressIndicator(
-              progress = { progress },
-              modifier = Modifier.fillMaxWidth().height(7.dp).clip(StreamDekRadius.pill),
-              color = MaterialTheme.colorScheme.primary,
-              trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-            )
-          }
-        }
-        uiState.updateStatusMessage?.let { Text(it.resolve(), color = MaterialTheme.colorScheme.primary) }
-        uiState.updateErrorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-      }
-    },
-    confirmButton = {
-      Button(onClick = onUpdate, enabled = !uiState.updateDownloading, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)) {
-        if (uiState.updateDownloading) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-        else Text(stringResource(R.string.update_now), fontWeight = FontWeight.Black)
-      }
-    },
-    dismissButton = {
-      if (!mandatory) TextButton(onClick = onDismiss, enabled = !uiState.updateDownloading) { Text(stringResource(R.string.action_later)) }
-    },
-    containerColor = MaterialTheme.colorScheme.surface,
-  )
-}
 
 /**
  * "Bring your StreamDek setup with you?"
@@ -23364,10 +23128,7 @@ private fun SettingsTab(
   val onDisconnectTrakt = playerSettingsViewModel::disconnectTrakt
   val onRefreshTrakt = playerSettingsViewModel::refreshTraktData
   val onRefreshSync = playerSettingsViewModel::refreshConnectedServices
-  val onAutoUpdateChecksChange = playerSettingsViewModel::setAutoUpdateChecks
-  val onCheckForUpdates = { playerSettingsViewModel.checkForUpdates(manual = true) }
   val onRefreshLinkedTvs: () -> Unit = playerSettingsViewModel::refreshHandoffDevices
-  val onStartUpdate = playerSettingsViewModel::startUpdate
   val settingsContext = LocalContext.current
   // Add-ons to draw the eye to when the Add-ons page is opened from somewhere that is asking about
   // them - Live TV's channel sources. Cleared once they have been shown.
@@ -23617,12 +23378,6 @@ private fun SettingsTab(
           SettingsNavRow("NET", Color(0xFF22C55E), stringResource(R.string.settings_m_network), if (dohEnabled) stringResource(R.string.settings_summary_doh_on, StreamDekDoHProviders.firstOrNull { it.id == dohProviderId }?.label.orEmpty()) else stringResource(R.string.settings_summary_doh_off), onClick = { onRouteChange(SettingsRoute.Network) })
         }
       }
-      item {
-        SettingsSection(stringResource(R.string.settings_m_about)) {
-          SettingsNavRow("UP", Color(0xFF22C55E), stringResource(R.string.settings_m_app_updates), uiState.availableUpdate?.let { stringResource(R.string.settings_summary_version_available, it.versionName) } ?: stringResource(R.string.settings_summary_version, BuildConfig.VERSION_NAME), onClick = { onRouteChange(SettingsRoute.AppUpdates) })
-        }
-      }
-
     } else {
       item { SettingsDetailHeader(route = route) }
       when (route) {
@@ -24438,7 +24193,6 @@ private fun SettingsTab(
         SettingsRoute.Mdblist -> item { ApiKeySyncServiceSummary(SyncService.Mdblist, uiState, uiState.contentServices.mdblist.maskedKey.orEmpty(), onConnectSyncServiceApiKey, onDisconnectSyncService, onRefreshSyncServices) }
         SettingsRoute.Profiles -> item { ProfilesSettingsSummary(uiState, profileCreateRequest, onSwitchProfile, onSelectProfile, onSubmitProfilePin, onCancelProfilePin, onCreateProfile, onUpdateProfile, onDeleteProfile, onMakeDefaultProfile, onRememberLastProfileAtStartupChange, onUpdateProfilePin) }
         SettingsRoute.Account -> item { AccountSettingsSummary(uiState, onSignOut, onSignIn, onRefreshSync, onMigrateGuestData) }
-        SettingsRoute.AppUpdates -> item { AppUpdatesSettingsSummary(uiState, onAutoUpdateChecksChange, onCheckForUpdates, onStartUpdate) }
         SettingsRoute.BackupRestore -> item {
           BackupRestoreSettings(
             playerSettingsViewModel.backupController,
@@ -29892,53 +29646,6 @@ private fun RefreshSyncRow(refreshing: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun AppUpdatesSettingsSummary(uiState: AppUiState, onAutoCheckChange: (Boolean) -> Unit, onCheckNow: () -> Unit, onStartUpdate: () -> Unit) {
-  val release = uiState.availableUpdate
-  Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-    SettingsSection(stringResource(R.string.settings_m_app_updates)) {
-      SettingsStaticRow("APP", Color(0xFF94A3B8), stringResource(R.string.update_current_version), BuildConfig.VERSION_NAME)
-    }
-    if (release != null) {
-      Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = StreamDekRadius.sheetShape, border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))) {
-        Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-          Box(modifier = Modifier.clip(StreamDekRadius.pill).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)).border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.38f), StreamDekRadius.pill).padding(horizontal = 14.dp, vertical = 8.dp)) {
-            Text(if (release.required) "Required update" else "Update available", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Black)
-          }
-          Text(stringResource(R.string.update_version_named, release.versionName), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
-          release.fileSizeBytes?.let { Text(stringResource(R.string.update_download_size, formatBytesLabel(it).removeSuffix(" used")), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f), fontWeight = FontWeight.Bold) }
-          if (release.releaseNotes.isNotBlank()) {
-            Text(stringResource(R.string.update_whats_new), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f), fontWeight = FontWeight.Black)
-            MarkdownText(release.releaseNotes)
-          }
-          uiState.updateProgress?.let { progress ->
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-              Text(
-            stringResource(
-              R.string.update_percent_downloaded,
-              AppFormats.percent(LocalAppLanguage.current, progress.coerceIn(0f, 1f).toDouble()),
-            ),
-            color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.Bold,
-          )
-              LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.fillMaxWidth().height(8.dp).clip(StreamDekRadius.pill),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-              )
-            }
-          }
-          uiState.updateStatusMessage?.let { Text(it.resolve(), color = MaterialTheme.colorScheme.primary) }
-          uiState.updateErrorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-          Button(onClick = onStartUpdate, enabled = !uiState.updateDownloading, modifier = Modifier.fillMaxWidth().height(56.dp), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary), shape = StreamDekRadius.pill) {
-            if (uiState.updateDownloading) CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-            else Text(stringResource(R.string.update_now), fontWeight = FontWeight.Black)
-          }
-        }
-      }
-    }
-  }
-}
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DetailScreen(

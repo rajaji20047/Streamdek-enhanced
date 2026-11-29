@@ -120,7 +120,6 @@ internal fun cloudPreferencesPayload(preferences: CloudPlaybackPreferences): JSO
     .put("badgePosition", preferences.badgePosition)
     .put("fusionBadgeUrls", preferences.fusionBadgeUrls?.let(::JSONArray))
     .put("activeFusionBadgeUrl", preferences.activeFusionBadgeUrl)
-  val updates = JSONObject().put("autoUpdateChecksEnabled", preferences.autoUpdateChecksEnabled)
   // This client's own settings, kept apart from the shared ones. The backend defines the
   // convention (settingsSchema.ts: perPlatformSettingKeys / PER_PLATFORM_PREFERENCES_KEY) so a
   // phone, a television and the portal all agree on where to look.
@@ -158,7 +157,6 @@ internal fun cloudPreferencesPayload(preferences: CloudPlaybackPreferences): JSO
     .put("detail", detail)
     .put("playback", playback)
     .put("streams", streams)
-    .put("updates", updates)
     .put(PLATFORM_PREFERENCES_KEY, platformPreferences)
   return payload
 }
@@ -254,7 +252,6 @@ internal fun parseCloudSettings(accountPreferences: JSONObject, profilePreferenc
   // These are account-owned. A legacy profile copy must not shadow later account writes.
   val accountPlayback = accountPreferences.optJSONObject("playback") ?: JSONObject()
   val streams = mergedSection("streams")
-  val updates = accountPreferences.optJSONObject("updates") ?: JSONObject()
   // Settings this client holds for itself. Anything missing here falls back to the shared
   // section, so an account configured before trailer settings were split keeps what it had.
   val platform = accountPreferences.optJSONObject(PLATFORM_PREFERENCES_KEY)
@@ -396,6 +393,5 @@ internal fun parseCloudSettings(accountPreferences: JSONObject, profilePreferenc
     badgePosition = optionalString(streams, "badgePosition"),
     fusionBadgeUrls = optionalStringList(streams, "fusionBadgeUrls"),
     activeFusionBadgeUrl = optionalStringAllowEmpty(streams, "activeFusionBadgeUrl"),
-    autoUpdateChecksEnabled = optionalBoolean(updates, "autoUpdateChecksEnabled"),
   )
 }

@@ -454,21 +454,6 @@ data class CloudPlaybackPreferences(
   val badgePosition: String? = null,
   val fusionBadgeUrls: List<String>? = null,
   val activeFusionBadgeUrl: String? = null,
-  val autoUpdateChecksEnabled: Boolean? = null,
-)
-
-data class UpdateManifest(
-  val versionCode: Int,
-  val versionName: String,
-  val apkUrl: String,
-  val releaseNotes: String,
-  val required: Boolean,
-  val minSupportedVersionCode: Int?,
-  val requiredReason: String?,
-  val packageName: String,
-  val assetName: String?,
-  val fileSizeBytes: Long?,
-  val checksumSha256: String?,
 )
 
 /**
