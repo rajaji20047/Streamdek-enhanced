@@ -8620,7 +8620,15 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         // until there is one. Rather than showing an empty picker to somebody who has just signed
         // up, StreamDek makes the profile itself.
         if (profiles.isEmpty()) createDefaultProfileForAccount(session)
-        if (refreshScopedData) refreshProfileScopedData()
+        if (refreshScopedData) {
+          refreshProfileScopedData()
+          // The profile just settled: reload Home with the settled profile, so the first
+          // Home after sign-in is drawn from the real profile instead of the profile-less
+          // bootstrap load. publishAddonList reloads again when the add-ons change; this
+          // covers the no-add-on / unchanged-add-on case where that reload never fires
+          // and the profile-less Home would stay on screen.
+          loadHome(force = true)
+        }
       },
       onFailure = { message ->
         routeAfterProfileRefresh = false
