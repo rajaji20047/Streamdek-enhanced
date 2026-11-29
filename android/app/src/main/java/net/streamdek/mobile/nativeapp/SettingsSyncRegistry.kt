@@ -170,6 +170,7 @@ internal object SettingsSyncRegistry {
       seasonTabStyle = if (keep("seasonTabStyle")) value.seasonTabStyle else null,
       episodeLayout = if (keep("episodeLayout")) value.episodeLayout else null,
       heroTrailerAutoplay = if (keep("heroTrailerAutoplay")) value.heroTrailerAutoplay else null,
+      heroTrailerWifiOnly = if (keep("heroTrailerWifiOnly")) value.heroTrailerWifiOnly else null,
       heroTrailerResolution = if (keep("heroTrailerResolution")) value.heroTrailerResolution else null,
       heroTrailerDelaySeconds = if (keep("heroTrailerDelaySeconds")) value.heroTrailerDelaySeconds else null,
       trailerCacheClearHours = if (keep("trailerCacheClearHours")) value.trailerCacheClearHours else null,

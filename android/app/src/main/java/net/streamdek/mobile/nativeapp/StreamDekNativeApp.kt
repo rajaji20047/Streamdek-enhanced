@@ -12184,8 +12184,11 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
         else apiClient.fetchCloudPlaybackPreferences(session, owner.profileId).mapCatching { preferences ->
           // Profile metadata is the language contract used by older clients. Read it in this
           // reconciliation too; a separately launched profile refresh may still be in flight.
-          val profiles = apiClient.fetchProfiles(session).getOrThrow()
-          if (settingsSyncOwner() == owner) uiState = uiState.copy(profiles = profiles)
+          // A profiles read that fails must not discard the settings document that already
+          // arrived, so it is best-effort here rather than part of the result.
+          apiClient.fetchProfiles(session).getOrNull()?.let { profiles ->
+            if (settingsSyncOwner() == owner) uiState = uiState.copy(profiles = profiles)
+          }
           preferences
         }
       },
@@ -13715,6 +13718,10 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
             refreshCloudPreferences(force = true)
           }
         }
+        // A change made while sync was not allowed (cellular) stays pending until something
+        // asks for it: the version check above only reconciles when the remote document
+        // moves, so without this the local change would sit unsent after Wi-Fi returns.
+        if (appSettingsStore.pendingWrite().keys.isNotEmpty()) syncCloudPreferences()
       }
     }
   }

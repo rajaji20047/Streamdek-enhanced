@@ -2607,7 +2607,7 @@ class StreamDekApiClient(context: Context? = null) {
         .patch(JSONObject().put("preferences", payload).toString().toRequestBody(jsonMediaType))
         .headers(authHeaders(session))
         .build()
-      if (payload.length() > 0) ensureOk(execute(request), "Failed to sync app preferences")
+      if (payload.length() > 0) ensureStored(execute(request), "Failed to sync app preferences")
       if (!profileId.isNullOrBlank()) {
         removeEmptySettingsSections(profilePayload)
         if (profilePayload.length() == 0) return@runCatching
@@ -2627,7 +2627,7 @@ class StreamDekApiClient(context: Context? = null) {
             .put("merge", supportsSparseMerge).toString().toRequestBody(jsonMediaType))
           .headers(authHeaders(session, profileId = profileId))
           .build()
-        ensureOk(execute(profileRequest), "Failed to sync profile preferences")
+        ensureStored(execute(profileRequest), "Failed to sync profile preferences")
       }
     }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
   }
@@ -4125,6 +4125,21 @@ class StreamDekApiClient(context: Context? = null) {
         return
       }
       throw IllegalStateException(rawError.ifBlank { if (response.statusCode > 0) "$fallback (${response.statusCode})" else fallback })
+    }
+  }
+
+  /**
+   * Like [ensureOk], but a version refusal is a failure: the write did not land, so the change
+   * must stay pending (and upload again after the app updates) rather than be acknowledged as
+   * uploaded and lost. Only used for settings writes; reads treat the refusal as "nothing to
+   * apply", which is already safe.
+   */
+  private fun ensureStored(response: JsonResponse, fallback: String) {
+    ensureOk(response, fallback)
+    val code = response.json.optString("code")
+    val rawError = response.json.optString("error")
+    if (code == "CLIENT_VERSION_UNSUPPORTED" || rawError.contains("CLIENT_VERSION_UNSUPPORTED")) {
+      throw IllegalStateException(rawError.ifBlank { fallback })
     }
   }
 
