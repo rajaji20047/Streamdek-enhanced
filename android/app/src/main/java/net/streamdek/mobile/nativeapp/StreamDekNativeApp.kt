@@ -13276,7 +13276,12 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
           uiState = appSettingsStore.applyTo(uiState.copy(booting = false, session = null, profilesLoading = false, profiles = profiles, activeProfileId = selected?.id, showProfilePicker = profiles.size > 1, mergedWatchlist = watchlistStore.load(selected?.id?.let { "guest:$it" } ?: GUEST_OWNER_KEY), favouriteChannels = favouriteChannelStore.load(selected?.id?.let { "guest:$it" } ?: GUEST_OWNER_KEY)))
         } else {
           routeAfterProfileRefresh = true
-          uiState = appSettingsStore.applyTo(uiState.copy(booting = false, session = session, profilesLoading = true, showProfilePicker = true, mergedWatchlist = watchlistStore.load(activeOwnerKey() ?: GUEST_OWNER_KEY), favouriteChannels = favouriteChannelStore.load(activeOwnerKey() ?: GUEST_OWNER_KEY)))
+          // Restore the stored profile now, not only when the profile list lands: the
+          // bootstrap refreshAddons captures uiState.activeProfileId, and a null here
+          // makes it read the cache under "default" and fetch with no profile, so the
+          // add-ons stay missing until the slow backend fetch lands — on every cold
+          // start. The profile list settles on this same stored id.
+          uiState = appSettingsStore.applyTo(uiState.copy(booting = false, session = session, activeProfileId = profileSelectionStore.load(session.user.uid), profilesLoading = true, showProfilePicker = true, mergedWatchlist = watchlistStore.load(activeOwnerKey() ?: GUEST_OWNER_KEY), favouriteChannels = favouriteChannelStore.load(activeOwnerKey() ?: GUEST_OWNER_KEY)))
         }
         bootstrapAfterAuth()
       },
