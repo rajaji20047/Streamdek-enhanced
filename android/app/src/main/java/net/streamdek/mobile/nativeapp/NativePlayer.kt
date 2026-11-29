@@ -891,7 +891,11 @@ fun NativePlayerScreen(
   // the same spinner as the first load, labelled Buffering rather than Preparing. Paused and
   // errored playback are excluded -- a stall flag left over from before the pause, or from a
   // source that has since errored, must not hide the controls or cover the error card.
-  val isLoading = nextEpisodeLoading || (!hasLoaded && error.isNullOrBlank()) ||
+  // Hard loading is the first load (and the next episode): the full title card covers
+  // the screen and the controls stay hidden. A mid-playback stall is loading too, but
+  // the viewer can still see the frozen frame, so the controls stay usable through it.
+  val isHardLoading = nextEpisodeLoading || (!hasLoaded && error.isNullOrBlank())
+  val isLoading = isHardLoading ||
     (midPlaybackStalled && hasLoaded && !isPaused && error.isNullOrBlank())
   val liveSourceAttempt: LiveSourceAttempt? = if (!session.isLive || availableStreams.size < 2) null else {
     val index = availableStreams.indexOfFirst { playerStreamIdentity(it) == playerStreamIdentity(session.currentStream) }
@@ -1045,6 +1049,7 @@ fun NativePlayerScreen(
     exoPlayerView = exoPlayerView,
     vlcPlayerView = vlcPlayerView,
     isLoading = isLoading,
+    isHardLoading = isHardLoading,
     activeSkipSegment = activeSkipSegment,
     nextEpisodeActionAvailable = nextEpisodeActionAvailable,
     userSubtitleSources = userSubtitleSources,
@@ -1536,6 +1541,7 @@ fun NativePlayerScreen(
       source = source,
       playback = playback,
       isLoading = isLoading,
+      isHardLoading = isHardLoading,
       isStalled = midPlaybackStalled && hasLoaded,
       liveSourceAttempt = liveSourceAttempt,
       peerSwarm = peerSwarm,
@@ -1611,6 +1617,7 @@ fun NativePlayerScreen(
       playback = playback,
       isFavourite = isFavourite,
       isLoading = isLoading,
+      isHardLoading = isHardLoading,
       currentProgressPercent = currentProgressPercent,
       activePanelState = activePanelState,
       playbackSpeedState = playbackSpeedState,
@@ -4774,6 +4781,7 @@ private fun BoxScope.PlayerOverlays(
   playback: PlayerPlaybackState,
   isFavourite: Boolean,
   isLoading: Boolean,
+  isHardLoading: Boolean,
   currentProgressPercent: Double,
   activePanelState: MutableState<PlayerPanel>,
   playbackSpeedState: MutableFloatState,
@@ -4962,7 +4970,7 @@ private fun BoxScope.PlayerOverlays(
   }
 
   AnimatedVisibility(
-    visible = !isLoading && controlsLocked && showUnlockControl,
+    visible = !isHardLoading && controlsLocked && showUnlockControl,
     modifier = Modifier.align(Alignment.CenterEnd).padding(end = 22.dp).zIndex(20f),
     enter = fadeIn(animationSpec = tween(180)),
     exit = fadeOut(animationSpec = tween(140)),
@@ -4997,7 +5005,7 @@ private fun BoxScope.PlayerOverlays(
   }
 
   AnimatedVisibility(
-    visible = !isLoading && !controlsLocked && (showControls || activePanel != PlayerPanel.None || !error.isNullOrBlank()),
+    visible = !isHardLoading && !controlsLocked && (showControls || activePanel != PlayerPanel.None || !error.isNullOrBlank()),
     enter = fadeIn(animationSpec = tween(220)),
     exit = fadeOut(animationSpec = tween(220)),
   ) {
@@ -5027,7 +5035,7 @@ private fun BoxScope.PlayerOverlays(
   }
 
   AnimatedVisibility(
-    visible = !isLoading && !controlsLocked && activePanel == PlayerPanel.None && (showControls || !error.isNullOrBlank()),
+    visible = !isHardLoading && !controlsLocked && activePanel == PlayerPanel.None && (showControls || !error.isNullOrBlank()),
     enter = fadeIn(animationSpec = tween(220)) + slideInVertically(initialOffsetY = { it / 12 }, animationSpec = tween(280)),
     exit = fadeOut(animationSpec = tween(220)) + slideOutVertically(targetOffsetY = { it / 14 }, animationSpec = tween(220)),
   ) {
@@ -5063,7 +5071,7 @@ private fun BoxScope.PlayerOverlays(
   }
 
   AnimatedVisibility(
-    visible = !isLoading && !controlsLocked && activePanel == PlayerPanel.None && (showControls || !error.isNullOrBlank()),
+    visible = !isHardLoading && !controlsLocked && activePanel == PlayerPanel.None && (showControls || !error.isNullOrBlank()),
     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
     enter = fadeIn(animationSpec = tween(220)) + slideInVertically(initialOffsetY = { it / 10 }, animationSpec = tween(280)),
     exit = fadeOut(animationSpec = tween(220)) + slideOutVertically(targetOffsetY = { it / 12 }, animationSpec = tween(220)),
@@ -5136,6 +5144,7 @@ private fun PlayerBehaviourEffects(
   exoPlayerView: ExoPlaybackView?,
   vlcPlayerView: VlcPlaybackView?,
   isLoading: Boolean,
+  isHardLoading: Boolean,
   activeSkipSegment: SkipSegment?,
   nextEpisodeActionAvailable: Boolean,
   userSubtitleSources: List<UserSubtitleSource>,
@@ -5279,8 +5288,8 @@ LaunchedEffect(isPaused, showControls, activePanel, isLoading, controlActivityVe
   }
 }
 
-LaunchedEffect(isLoading) {
-  if (isLoading) {
+LaunchedEffect(isHardLoading) {
+  if (isHardLoading) {
     showControls = false
     activePanel = PlayerPanel.None
   }
@@ -5309,7 +5318,7 @@ LaunchedEffect(activePanel, activeEngine, exoPlayerView, playerView, vlcPlayerVi
 // starts from nothing; the engine is a key so a switch of engine does too. The state is only
 // written when the answer changed, so a paused, fully buffered film costs no recomposition.
 LaunchedEffect(showControls, isLoading, controlsLocked, activePanel, activeEngine, exoPlayerView, playerView, vlcPlayerView) {
-  val barOnScreen = showControls && !isLoading && !controlsLocked && activePanel == PlayerPanel.None
+  val barOnScreen = showControls && !isHardLoading && !controlsLocked && activePanel == PlayerPanel.None
   if (source.bufferedRanges.value.isNotEmpty()) source.bufferedRanges.value = emptyList()
   if (!barOnScreen) return@LaunchedEffect
   while (true) {
@@ -5577,6 +5586,7 @@ private fun BoxScope.PlayerSurfaceOverlays(
   source: PlayerSourceState,
   playback: PlayerPlaybackState,
   isLoading: Boolean,
+  isHardLoading: Boolean,
   /** True while a loaded, playing source is stalled on its buffer: the spinner says Buffering. */
   isStalled: Boolean,
   /** Which of a live channel's sources is starting; null for a channel with one source. */
@@ -5883,7 +5893,7 @@ private fun BoxScope.PlayerSurfaceOverlays(
   Box(
     modifier = Modifier
       .fillMaxSize()
-      .background(Color.Black.copy(alpha = if (isLoading || controlsLocked || (!showControls && activePanel == PlayerPanel.None)) 0.0f else if (activePanel == PlayerPanel.None) 0.18f else 0.58f))
+      .background(Color.Black.copy(alpha = if (isHardLoading || controlsLocked || (!showControls && activePanel == PlayerPanel.None)) 0.0f else if (activePanel == PlayerPanel.None) 0.18f else 0.58f))
       .pointerInput(session.url, isLoading, controlsLocked) {
         if (isLoading || controlsLocked) return@pointerInput
         detectTransformGestures { _, _, zoom, _ ->
@@ -6015,8 +6025,8 @@ private fun BoxScope.PlayerSurfaceOverlays(
           )
         }
       }
-      .pointerInput(session.url, isLoading, controlsLocked, activePanel, duration, session.doubleTapSeekEnabled, session.doubleTapSeekSeconds, session.doubleTapPlayPauseEnabled) {
-        if (isLoading) return@pointerInput
+      .pointerInput(session.url, isHardLoading, controlsLocked, activePanel, duration, session.doubleTapSeekEnabled, session.doubleTapSeekSeconds, session.doubleTapPlayPauseEnabled) {
+        if (isHardLoading) return@pointerInput
         detectTapGestures(
           onDoubleTap = { offset ->
             if (controlsLocked || activePanel != PlayerPanel.None) return@detectTapGestures
