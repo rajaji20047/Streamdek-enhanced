@@ -1829,6 +1829,7 @@
     <string name="tv_link_rate_limited_detail">Wait a minute, then try again.</string>
     <string name="tv_link_invalid_title">TV not found</string>
     <string name="tv_link_invalid_detail">That code does not belong to a TV waiting to sign in. Check the code on the TV and try again.</string>
+    <string name="deep_link_unrecognized">That link doesn\'t open anywhere in StreamDek.</string>
     <string name="tv_link_network_title">Could not reach StreamDek</string>
     <string name="tv_link_network_detail">Check your connection and try again. Nothing has been approved.</string>
     <string name="tv_link_sign_in_first">Sign in to approve the TV that is waiting.</string>
