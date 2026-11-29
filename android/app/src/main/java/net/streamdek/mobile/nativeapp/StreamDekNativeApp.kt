@@ -8801,15 +8801,12 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       block = {
         // Local add-ons have no server keeping their manifest fresh, so "refresh" re-fetches
         // each one directly from the device. That used to run one by one in front of the
-        // backend fetch, so one unreachable LAN add-on held the whole refresh up for its
-        // full timeout — and each further one added another 30s. Now the local re-fetch
-        // runs beside the backend fetch, each manifest capped at 5s.
-        coroutineScope {
-          val backend = async { apiClient.fetchAddons(session, profileId) }
-          val locals = async { runCatching { LocalAddonManager.refreshAll() } }
-          locals.await()
-          backend.await()
-        }
+        // backend fetch, then beside it — but the list still waited for the slowest manifest
+        // (5s for an unreachable LAN add-on), and every screen waiting on addonsLoading waited
+        // with it. Now the re-fetch runs behind the list: the stored manifests are what the
+        // list reads, and the refresh only waits on the backend.
+        viewModelScope.launch { runCatching { LocalAddonManager.refreshAll() } }
+        apiClient.fetchAddons(session, profileId)
       },
       onSuccess = { addons ->
         // A refresh started for a profile that has since changed is stale: its answer must
