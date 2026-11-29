@@ -208,7 +208,10 @@ internal fun BrowseSectionScreen(row: HomeRow, loadedItems: List<MediaItem>, ret
     mutableStateOf(
       onLoadMore != null && !isM3uRow && row.items.isNotEmpty() &&
         (
-          row.items.last().let { it.sourceAddonId != null && it.sourceCatalogType != null && it.sourceCatalogId != null } ||
+          // A CloudStream main-page row pages through its provider: the row id alone names
+          // it, so the anchor item's source fields are not needed to re-query it.
+          isCloudStreamHomeRowId(row.id) ||
+            row.items.last().let { it.sourceAddonId != null && it.sourceCatalogType != null && it.sourceCatalogId != null } ||
             row.id in pageableRowIds
         ),
     )

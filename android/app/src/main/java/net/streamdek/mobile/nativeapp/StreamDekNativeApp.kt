@@ -1500,7 +1500,7 @@ private data class AppUiState(
   val trailerCacheClearHours: Int = DEFAULT_TRAILER_CACHE_CLEAR_HOURS,
   val trailerCacheSizeBytes: Long = 0L,
   val trailerCacheLastClearedAt: Long = 0L,
-  val defaultAppCatalogsEnabled: Boolean = false,
+  val defaultAppCatalogsEnabled: Boolean = true,
   val homeCatalogRows: List<HomeCatalogRow> = emptyList(),
   /**
    * How [homeCatalogRows] is read: grouped under the source that offers each row, or as one freely
@@ -2250,7 +2250,7 @@ private class AppSettingsStore(
       runAsForegroundService = prefs.getBoolean("torrent_run_foreground", false),
     ),
     trailerCacheClearHours = profilePrefs.getInt("trailer_cache_clear_hours", DEFAULT_TRAILER_CACHE_CLEAR_HOURS),
-    defaultAppCatalogsEnabled = profilePrefs.getBoolean("default_app_catalogs_enabled", false),
+    defaultAppCatalogsEnabled = profilePrefs.getBoolean("default_app_catalogs_enabled", true),
     homeCatalogRows = parseHomeCatalogRows(profilePrefs.getString("home_catalog_rows", null)),
     homeRows = HomeRowArrangement(
       mode = HomeRowMode.fromKey(profilePrefs.getString(HOME_ROW_MODE_PREFERENCE, null)),
@@ -3495,8 +3495,8 @@ internal val streamDekFeatureRowIds: Set<String> = streamDekFeatureRows.mapTo(mu
 
 internal fun builtinHomeCatalogCandidates(definitions: List<CatalogDefinition>): List<HomeCatalogRow> =
   definitions.ifEmpty { fallbackCatalogDefinitions }.map { definition ->
-    HomeCatalogRow(definition.id, definition.title, subtitleRes = R.string.home_row_provided_by_streamdek, builtin = true, enabled = false)
-  } + streamDekFeatureRows.map { it.copy(enabled = false) }
+    HomeCatalogRow(definition.id, definition.title, subtitleRes = R.string.home_row_provided_by_streamdek, builtin = true)
+  } + streamDekFeatureRows
 
 /**
  * Home rows offered by CloudStream providers' main pages.
@@ -3751,7 +3751,7 @@ internal fun mergeHomeCatalogRows(
    */
   fun resolve(row: HomeCatalogRow): HomeCatalogRow? {
     val candidate = candidates[row.id] ?: candidatesByMatchKey[homeCatalogRowMatchKey(row.id)]
-    if (candidate != null) return if (candidate.builtin) candidate.copy(enabled = false) else candidate.copy(enabled = row.enabled)
+    if (candidate != null) return candidate.copy(enabled = row.enabled)
     val addonId = homeCatalogRowAddonId(row.id)
     return when {
       // The add-on is installed and switched on, and no longer offers this catalogue. Gone.
@@ -3857,7 +3857,9 @@ internal fun applyHomeCatalogLayout(sections: List<MediaSection>, rows: List<Hom
   val sectionMap = sections.associateBy { it.id }
   return rows.mapNotNull { row ->
     if (!row.enabled) return@mapNotNull null
-    if (row.builtin) return@mapNotNull null
+    // StreamDek's own rows render only under the master switch. The parameter existed for
+    // exactly this and was never read, so the rows were dropped in every layout.
+    if (row.builtin && !defaultBuiltinsEnabled) return@mapNotNull null
     sectionMap[row.id]
   }
 }
@@ -5668,7 +5670,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
               .onFailure { Log.w("StreamDekCloudStream", "Home row '${target.page.name}' from ${target.provider.name} failed: ${generateSequence(it) { cause -> cause.cause }.joinToString(" <- ") { cause -> "${cause.javaClass.simpleName}: ${cause.message}" }}", it) }
               .getOrNull()
               ?.takeIf { it.isNotEmpty() }
-              ?.let { items -> MediaSection(id = row.id, title = row.title, items = items.take(CLOUDSTREAM_ROW_MAX_ITEMS)) }
+              // The source is stamped on the items so "View All" can page this row through the
+              // same provider instead of treating it as a row with no source.
+              ?.let { items -> MediaSection(id = row.id, title = row.title, items = items.take(CLOUDSTREAM_ROW_MAX_ITEMS).map { it.copy(sourceAddonId = cloudStreamRowSourceId(target.provider.name)) }) }
           }
         }
       }.awaitAll().filterNotNull()
@@ -5700,6 +5704,11 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       mergeHomeCatalogRows(uiState.homeCatalogRows, uiState.addons, definitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()))
     }
     homeLoadGeneration += 1
+    // A Home load that succeeded is a new chance for the hero logos and add-on ratings: a
+    // failure recorded while the network was down must not suppress them forever, and the
+    // resolvers only take twelve at a time, so a retry here is bounded either way.
+    heroLogoFailedKeys.clear()
+    addonRatingFailedKeys.clear()
     val layout = homeLayoutSections(sections, mergedRows)
     // A reload that brings back exactly what is on screen changes nothing a viewer can see, so it
     // should not cost them anything either: publishing equal rows still recomposed all of Home.
@@ -5747,8 +5756,10 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   /** The parts of the add-on list Home's rows depend on. Anything else can change without a reload. */
   private fun addonHomeSignature(addons: List<InstalledAddon>): String =
     // Only add-ons that publish catalogues can put rows on Home, so only they count.
+    // The catalog name is part of the signature: a rename changes what Home shows, so it
+    // must trigger a reload the way adding or removing a catalog does.
     addons.filter { it.enabled && it.manifest.catalogs.isNotEmpty() }.joinToString("|") { addon ->
-      addon.id + ":" + addon.manifest.catalogs.joinToString(",") { catalog -> catalog.type + "/" + catalog.id }
+      addon.id + ":" + addon.manifest.catalogs.joinToString(",") { catalog -> catalog.type + "/" + catalog.id + "/" + catalog.name }
     }
 
   /**
@@ -5978,7 +5989,22 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
 
   fun search(query: String) {
     val normalized = query.trim()
-    if (normalized.length < 2) return
+    if (normalized.length < 2) {
+      // A query too short to search on leaves the last search's results on screen, which is
+      // worse than an empty list: they are answers to a query the viewer no longer has. The
+      // generation bump retires searches already in flight so their late answers cannot put
+      // the stale results back.
+      ++searchRequestGeneration
+      uiState = uiState.copy(
+        searchLoading = false,
+        searchResultQuery = normalized,
+        searchResults = emptyList(),
+        addonSearchResults = emptyList(),
+        addonSearchLoading = false,
+        pluginSearch = PluginSearchState(),
+      ).withMediaServer { it.copy(searchResults = emptyList()) }
+      return
+    }
     val generation = ++searchRequestGeneration
     uiState = uiState.copy(searchLoading = true, errorMessage = null)
     viewModelScope.launch {
@@ -5994,7 +6020,15 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         }
         .onFailure { error ->
           if (generation == searchRequestGeneration) {
-            uiState = uiState.copy(searchLoading = false, searchResultQuery = normalized, errorMessage = error.message ?: "Search failed.")
+            // A failed catalogue search must not raise a global error when another source
+            // already answered: the viewer has results, and an error banner on top of them
+            // reads as if the whole search failed.
+            val otherResultsExist = uiState.addonSearchResults.isNotEmpty() || uiState.pluginSearch.results.isNotEmpty() || uiState.mediaServerSearchResults.isNotEmpty()
+            uiState = uiState.copy(
+              searchLoading = false,
+              searchResultQuery = normalized,
+              errorMessage = if (otherResultsExist) null else error.message ?: "Search failed.",
+            )
           }
         }
     }
@@ -6128,6 +6162,30 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
         }
       }
+    } else if (isCloudStreamHomeRowId(rowId)) {
+      // A CloudStream main-page row pages through the provider's own main page, one page at a
+      // time. The first page is what Home showed, so the cursor starts at page 2 (or at the
+      // page the item count implies when the row was short).
+      val target = resolveCloudStreamHomeRow(rowId, loadedCloudStreamProviders())
+      if (target == null) {
+        android.util.Log.d("StreamDekPaging", "loadMoreRowItems row=$rowId: CloudStream provider no longer loaded")
+        emptyList()
+      } else {
+        val page = uiState.catalogNextPages[rowId] ?: ((skip / CLOUDSTREAM_ROW_MAX_ITEMS) + 1)
+        val sourceId = cloudStreamRowSourceId(target.provider.name)
+        android.util.Log.d("StreamDekPaging", "loadMoreRowItems row=$rowId: CloudStream path page=$page skip=$skip")
+        runCatching { CloudStreamProviderBridge.mainPageItems(target.provider, target.page, page) }
+          .onFailure { android.util.Log.w("StreamDekPaging", "mainPageItems failed row=$rowId page=$page", it) }
+          .onSuccess { result ->
+            // Only a page that produced something moves the cursor on; an empty answer means
+            // the end of the row, and "View All" stops asking.
+            if (result.isNotEmpty()) {
+              uiState = uiState.copy(catalogNextPages = uiState.catalogNextPages + (rowId to page + 1))
+            }
+          }
+          .map { items -> items.map { it.copy(sourceAddonId = sourceId) } }
+          .getOrDefault(emptyList())
+      }
     } else if (addonId != null) {
       val addon = uiState.addons.firstOrNull { it.id == addonId && it.enabled }
       if (addon == null) {
@@ -6174,7 +6232,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     return fetched
   }
   fun resumeContinueWatching(item: MediaItem, onUnavailable: () -> Unit): Boolean {
-    if (uiState.playerLaunching) return true
+    // False, not true: the player is busy, so nothing was resumed, and the caller falls back
+    // to opening the detail page. Returning true here swallowed the tap entirely.
+    if (uiState.playerLaunching) return false
     // streamLoading is also used by an ordinary detail page. It can still be true after the
     // viewer has returned Home, and must not turn a Continue Watching tap into a silent no-op.
     // Likewise, retire an orphaned resume left by a failed/empty metadata response before starting
@@ -6918,7 +6978,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           if (detailMediaServerRef != mediaServerRef) return@launchWork
           uiState = uiState.copy(seasonLoading = false, selectedSeasonEpisodes = episodes, selectedSeasonNumber = seasonNumber)
           val episode = episodes.firstOrNull { it.episodeNumber == preferredEpisodeNumber }
-            ?: episodes.firstOrNull()
+            // Only fall back to the first episode when no episode was asked for: a requested
+            // episode that is not in this season must never silently play a different one.
+            ?: if (preferredEpisodeNumber == null) episodes.firstOrNull() else null
             ?: pendingDirectContinueEpisode?.takeIf { it.seasonNumber == seasonNumber }
           episode?.let {
             if (!resumeKnownSource || !playPendingContinue(uiState.detail ?: return@let, it)) loadStreamsForCurrentDetail(it)
@@ -6935,7 +6997,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       val episodes = detailLocalEpisodes.filter { it.seasonNumber == seasonNumber }.sortedBy(EpisodeItem::episodeNumber)
       uiState = uiState.copy(seasonLoading = false, selectedSeasonEpisodes = episodes, selectedSeasonNumber = seasonNumber, errorMessage = null)
       val episode = episodes.firstOrNull { it.episodeNumber == preferredEpisodeNumber }
-        ?: episodes.firstOrNull()
+        // Only fall back to the first episode when no episode was asked for: a requested
+        // episode that is not in this season must never silently play a different one.
+        ?: if (preferredEpisodeNumber == null) episodes.firstOrNull() else null
         ?: pendingDirectContinueEpisode?.takeIf { it.seasonNumber == seasonNumber }
       episode?.let {
         if (!resumeKnownSource || !playPendingContinue(uiState.detail ?: return@let, it)) loadStreamsForCurrentDetail(it)
@@ -6948,7 +7012,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       onSuccess = { episodes ->
         uiState = uiState.copy(seasonLoading = false, selectedSeasonEpisodes = episodes, selectedSeasonNumber = seasonNumber)
         val episode = episodes.firstOrNull { it.episodeNumber == preferredEpisodeNumber }
-          ?: episodes.firstOrNull()
+          // Only fall back to the first episode when no episode was asked for: a requested
+          // episode that is not in this season must never silently play a different one.
+          ?: if (preferredEpisodeNumber == null) episodes.firstOrNull() else null
           ?: pendingDirectContinueEpisode?.takeIf { it.seasonNumber == seasonNumber }
         episode?.let {
           if (!resumeKnownSource || !playPendingContinue(uiState.detail ?: return@let, it)) loadStreamsForCurrentDetail(it)
@@ -11046,7 +11112,14 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       launchWork(
         onStart = {},
         block = { apiClient.syncWatchlist(session, profileId, item, remove) },
-        onSuccess = { if (mutationGeneration == watchlistMutationGeneration) refreshTraktData() },
+        onSuccess = {
+          if (mutationGeneration != watchlistMutationGeneration) return@launchWork
+          refreshTraktData()
+          // The fan-out runs only once Trakt has the change: fanning out first and then
+          // rolling Trakt back on failure left the other services holding a change Trakt
+          // never made, and the next sync put it straight back.
+          fanOutWatchlistToSyncServices(item, remove)
+        },
         onFailure = { message ->
           if (mutationGeneration != watchlistMutationGeneration) return@launchWork
           watchlistStore.save(ownerKey, previousLocal)
@@ -11057,8 +11130,10 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           )
         },
       )
+    } else {
+      // No Trakt sync to wait for: the other services get the change straight away.
+      fanOutWatchlistToSyncServices(item, remove)
     }
-    fanOutWatchlistToSyncServices(item, remove)
     // Adding or removing a series changes what there is to be reminded about. Called here rather
     // than at the top: uiState.mergedWatchlist above is what the reminder list is read from, so it
     // has to be the post-tap one.
@@ -15905,9 +15980,12 @@ private fun MainScene(
       viewModel.consumeEndRecommendation()
     }
   }
-  LaunchedEffect(pendingEpisodeNotification, uiState.booting, uiState.activeProfileId) {
+  LaunchedEffect(pendingEpisodeNotification, uiState.booting, uiState.activeProfileId, showProfilePicker, uiState.profileTransitioning) {
     val target = pendingEpisodeNotification ?: return@LaunchedEffect
-    if (uiState.booting || uiState.activeProfileId == null) return@LaunchedEffect
+    // Like the add-on link effect below, this waits out the profile picker and any profile
+    // transition: opening a detail while the picker is up strands it behind the picker, and
+    // the notification is then consumed with nowhere to go.
+    if (uiState.booting || uiState.activeProfileId == null || showProfilePicker || uiState.profileTransitioning) return@LaunchedEffect
     val fallback = MediaItem(
       id = target.mediaId, type = "tv", title = "", year = null, poster = null,
       backdrop = null, rating = null, description = "",
@@ -17329,7 +17407,9 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
       )
       layout.forEach { row ->
         if (!row.enabled) return@forEach
-        if (row.builtin) return@forEach
+        // StreamDek's own rows sit under the master switch as well as their own: off means
+        // the whole group stays home, on means the row's own switch decides.
+        if (row.builtin && !uiState.defaultAppCatalogsEnabled) return@forEach
         val built = assembled[row.id]?.invoke()
           ?: sectionsById[row.id]?.let { section ->
             // An add-on catalog is held complete rather than trimmed to the preview length, so the
@@ -26468,12 +26548,7 @@ private fun SettingsSegment(text: String, selected: Boolean, modifier: Modifier 
   }
 }
 
-private fun supportedHomeCatalogCount(addon: InstalledAddon): Int = addon.manifest.catalogs.count {
-  when (it.type.trim().lowercase()) {
-    "movie", "series" -> true
-    else -> false
-  }
-}
+private fun supportedHomeCatalogCount(addon: InstalledAddon): Int = addon.manifest.catalogs.count { it.hasHomePreview }
 
 private fun supportedHomeCatalogLabels(addon: InstalledAddon): List<String> = addon.manifest.catalogs.mapNotNull {
   when (it.type.trim().lowercase()) {
