@@ -1656,6 +1656,11 @@ class StreamDekApiClient(context: Context? = null) {
       val request = Request.Builder()
         .url("$apiBaseUrl/addons/manifests")
         .headers(authHeaders(session, includeContentType = false, profileId = profileId))
+        // The list is per-profile but the HTTP cache keys only by URL: the sign-in
+        // fetch (no profile yet) caches an empty list for 5 minutes (max-age=300),
+        // and the settled-profile fetch is then served that stale empty list until
+        // it expires — the 5-6 minute wait. Always fetch this one fresh.
+        .header("Cache-Control", "no-cache")
         .build()
       val response = execute(request)
       ensureOk(response, "Failed to load add-ons")
