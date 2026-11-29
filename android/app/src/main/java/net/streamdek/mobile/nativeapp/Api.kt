@@ -1046,7 +1046,13 @@ class StreamDekApiClient(context: Context? = null) {
       return null
     }
     val user = parseSessionUser(response.json.optJSONObject("user") ?: JSONObject(), existing.token)
-    return AuthSession(existing.token, user, refreshToken = existing.refreshToken).also(sessionStore::save)
+    // The request may have renewed the token on the way through: the store then holds the token
+    // that actually worked, and returning the old one would both resurrect it in state and write
+    // it back over the renewed one — signing the viewer out on the next call when the spent
+    // refresh token is presented again.
+    val stored = sessionStore.load()
+    val session = stored?.copy(user = user) ?: AuthSession(existing.token, user, refreshToken = existing.refreshToken)
+    return session.also(sessionStore::save)
   }
 
   suspend fun login(email: String, password: String): Result<AuthSession> =

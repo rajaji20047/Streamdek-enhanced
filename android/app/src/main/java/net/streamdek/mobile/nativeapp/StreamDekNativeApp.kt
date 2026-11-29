@@ -9998,8 +9998,11 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
 
   fun removeDebridAccount(provider: String) {
     val session = debridSyncSession() ?: run {
-      applyLocalDebridKeys(DebridKeyStore.load(getApplication()).filterNot { it.provider == provider })
-      showDebridNotice("${debridProviderLabel(provider)} disconnected.${debridDeviceOnlySuffix()}", loading = false)
+      if (applyLocalDebridKeys(DebridKeyStore.load(getApplication()).filterNot { it.provider == provider })) {
+        showDebridNotice("${debridProviderLabel(provider)} disconnected.${debridDeviceOnlySuffix()}", loading = false)
+      } else {
+        showDebridNotice("Premium-service keys could not be saved on this device.", isError = true, loading = false)
+      }
       return
     }
     launchWork(
