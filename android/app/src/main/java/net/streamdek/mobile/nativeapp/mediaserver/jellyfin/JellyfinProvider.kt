@@ -863,7 +863,7 @@ internal class JellyfinProvider(
      * naming the first offered option; the transcode stop in [reportProgress] does not depend
      * on it.
      */
-    suspend fun notePlayedStream(ref: MediaServerReference, episode: MediaServerEpisode?, stream: AddonStream) {
+    override suspend fun notePlayedStream(ref: MediaServerReference, episode: MediaServerEpisode?, stream: AddonStream) {
         val itemId = playableId(ref, episode) ?: return
         val url = stream.url?.toHttpUrlOrNull() ?: return
         val mediaSourceId = url.queryParameter("mediaSourceId") ?: return

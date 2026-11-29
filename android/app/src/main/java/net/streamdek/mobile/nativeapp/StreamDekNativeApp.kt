@@ -7172,6 +7172,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           availableStreams = rankedProfileStreams(streams),
           selectedEpisode = episode,
         )
+        markDebridCachedStreams(generation)
       }
       return
     }
@@ -7245,6 +7246,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         selectedEpisode = episode,
         errorMessage = if (streams.isEmpty() && addons.isEmpty()) strings.getString(R.string.plex_title_unavailable) else null,
       )
+      markDebridCachedStreams(generation)
       if (addons.isNotEmpty()) loadAddonSourcesForMediaServerTitle(detail, episode, generation, streams, addons, label)
     }
   }
@@ -7307,6 +7309,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
             selectedEpisode = episode,
             errorMessage = if (all.isEmpty() && pending.isEmpty()) strings.getString(R.string.plex_title_unavailable) else null,
           )
+          // The add-on half arrives after the server's own streams: only now is the whole
+          // list in, so only now can cached badges (and their ranking points) be marked.
+          if (pending.isEmpty()) markDebridCachedStreams(generation)
         }
       }
     }
@@ -7961,6 +7966,14 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   private suspend fun resolvePlayback(stream: AddonStream, detail: MediaDetail, episode: EpisodeItem?, remembered: Boolean = false): Result<ResolvedPlayback> = runCatching {
     val playbackStream = refreshStreamForPlayback(stream, detail, episode, remembered)
     val directUrl = playbackStream.url?.takeIf { it.isNotBlank() && !it.startsWith("magnet:", ignoreCase = true) }
+    // A `.torrent` file is not playable media: a provider link to one carries no info hash,
+    // and handing the file itself to the player only fails there, cryptically. Refused here
+    // with a plain message instead; fetching the file to extract its hash is the follow-up.
+    val torrentFileUrl = directUrl?.substringBefore('?')?.substringBefore('#')
+      ?.endsWith(".torrent", ignoreCase = true) == true
+    if (torrentFileUrl) {
+      throw IllegalStateException("This source is a .torrent file, not a playable stream. It cannot be played directly.")
+    }
     if (directUrl != null) {
       val shouldPrepareBridgeHls = detailLocalStreamId != null && playbackStream.requestHeaders.isNotEmpty()
       val preparedUrl = if (shouldPrepareBridgeHls) {
@@ -8094,6 +8107,23 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     return md.digest(raw.toByteArray(StandardCharsets.UTF_8)).joinToString("") { "%02x".format(it) }
   }
 
+  /**
+   * Tells the media server which of its offered streams actually started playing, so its
+   * session names the played mode and media source instead of the first option offered.
+   * Only for titles the server itself (or a server copy of a catalogue title) supplied; a
+   * stream with no server behind it has nothing to correct. Failures are swallowed: the
+   * note is bookkeeping for the server, never a reason to stop playback.
+   */
+  private suspend fun notePlayedMediaServerStream(stream: AddonStream, detail: MediaDetail, episode: EpisodeItem?) {
+    val (ref, target) = MediaServerReference.decode(detail.id)
+      ?.let { it to episode.asMediaServerEpisode() }
+      ?: catalogueMediaServerStreams[addonStreamPlaybackIdentity(stream)]?.let { it.ref to it.episode }
+      ?: return
+    val provider = mediaServers.providerFor(ref) ?: return
+    runCatching { provider.notePlayedStream(ref, target, stream) }
+      .onFailure { Log.w("StreamDekMediaServer", "Could not record played stream for ${ref.serverId}", it) }
+  }
+
   fun playStream(
     stream: AddonStream,
     episode: EpisodeItem? = null,
@@ -8168,11 +8198,15 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         )
       },
       block = {
-        if (retainedUrl != null) {
+        val resolved = if (retainedUrl != null) {
           Result.success(ResolvedPlayback(retainedUrl, stream))
         } else {
           resolvePlayback(stream, detail, selectedEpisode, remembered)
         }
+        // The stream that actually plays, named to its server before the session is built:
+        // failover re-enters playStream, so a rolled-on source is noted again in its turn.
+        resolved.getOrNull()?.let { playback -> notePlayedMediaServerStream(playback.stream, detail, selectedEpisode) }
+        resolved
       },
       onSuccess = success@ { playback ->
         if (requestGeneration != playbackRequestGeneration || !attempt.owns(detail, selectedEpisode)) return@success
