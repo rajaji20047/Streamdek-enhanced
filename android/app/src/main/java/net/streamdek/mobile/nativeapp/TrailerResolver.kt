@@ -593,12 +593,11 @@ private fun resolveYoutubePlaybackSource(
  * Scraping these means downloading a watch page, which is around 650 KB — far and away the most
  * expensive part of resolving a trailer, and it was being paid again for every single title. The
  * values are not per-video, so one fetch is held for the life of the process and every later
- * trailer starts straight at the player request. The built-in key is a working fallback, so a
- * failed or slow fetch costs nothing but the visitor id.
+ * trailer starts straight at the player request. There is no built-in key: if the fetch fails,
+ * the session carries an empty key and the player request is skipped, so that trailer simply
+ * does not resolve.
  */
 internal data class YoutubeSession(val apiKey: String, val visitorData: String?)
-
-private const val youtubeFallbackApiKey = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
 
 @Volatile private var cachedYoutubeSession: YoutubeSession? = null
 
@@ -612,7 +611,7 @@ private fun youtubeSession(videoId: String): YoutubeSession {
   // succeeded from one that had never logged in. Trailers need no account at all.
   val watchHtml = fetchYoutubeWatchHtml(videoId, cookies = null)
   val session = YoutubeSession(
-    apiKey = Regex(""""INNERTUBE_API_KEY"\s*:\s*"([^"]+)"""").find(watchHtml)?.groupValues?.getOrNull(1) ?: youtubeFallbackApiKey,
+    apiKey = Regex(""""INNERTUBE_API_KEY"\s*:\s*"([^"]+)"""").find(watchHtml)?.groupValues?.getOrNull(1) ?: "",
     visitorData = Regex(""""VISITOR_DATA"\s*:\s*"([^"]+)"""").find(watchHtml)?.groupValues?.getOrNull(1),
   )
   // Only hold on to it once the page actually answered — otherwise a single failure while the
@@ -683,6 +682,7 @@ internal data class YoutubePlayerProbe(
 
 private fun requestYoutubePlayer(videoId: String, session: YoutubeSession, client: YoutubeClient, maxHeight: Int, cookies: String?): YoutubePlayerProbe {
   val apiKey = session.apiKey
+  if (apiKey.isBlank()) return YoutubePlayerProbe()
   val visitorData = session.visitorData
   val clientJson = JSONObject()
     .put("clientName", client.name)
