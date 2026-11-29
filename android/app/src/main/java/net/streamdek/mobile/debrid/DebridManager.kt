@@ -200,6 +200,7 @@ class DebridManager private constructor(private val providers: List<DebridProvid
     val ordered = listOfNotNull(preferred) + providers.filterNot { it === preferred }
     val failures = mutableListOf<DebridFailure>()
     var lastProvider: String? = null
+    var resolved: DebridResolution? = null
 
     try {
       withTimeout(RESOLVE_TIMEOUT_MS) {
@@ -229,7 +230,8 @@ class DebridManager private constructor(private val providers: List<DebridProvid
             }
 
             val best = pickBestLink(links, filename)
-            return DebridResolution(DebridResolvedStream(provider.name, best), failures)
+            resolved = DebridResolution(DebridResolvedStream(provider.name, best), failures)
+            return@withTimeout
           } catch (error: DebridNotReadyException) {
             failures += DebridFailure(provider.name, DebridFailureCode.Downloading, DOWNLOADING_MESSAGE)
           } catch (error: Throwable) {
@@ -252,7 +254,7 @@ class DebridManager private constructor(private val providers: List<DebridProvid
       )
     }
 
-    return DebridResolution(stream = null, failures = failures)
+    return resolved ?: DebridResolution(stream = null, failures = failures)
   }
 
   /** Unrestricts a premium hoster URL with the highest-priority provider that can. */

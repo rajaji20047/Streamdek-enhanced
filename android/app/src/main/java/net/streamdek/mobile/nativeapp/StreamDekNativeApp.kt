@@ -16207,12 +16207,12 @@ private fun MainScene(
       viewModel.consumeEndRecommendation()
     }
   }
-  LaunchedEffect(pendingEpisodeNotification, uiState.booting, uiState.activeProfileId, showProfilePicker, uiState.profileTransitioning) {
+  LaunchedEffect(pendingEpisodeNotification, uiState.booting, uiState.activeProfileId, uiState.showProfilePicker, uiState.profileTransitioning) {
     val target = pendingEpisodeNotification ?: return@LaunchedEffect
     // Like the add-on link effect below, this waits out the profile picker and any profile
     // transition: opening a detail while the picker is up strands it behind the picker, and
     // the notification is then consumed with nowhere to go.
-    if (uiState.booting || uiState.activeProfileId == null || showProfilePicker || uiState.profileTransitioning) return@LaunchedEffect
+    if (uiState.booting || uiState.activeProfileId == null || uiState.showProfilePicker || uiState.profileTransitioning) return@LaunchedEffect
     val fallback = MediaItem(
       id = target.mediaId, type = "tv", title = "", year = null, poster = null,
       backdrop = null, rating = null, description = "",
@@ -17159,9 +17159,6 @@ private data class PluginReconciliation(
 
 /** The three things the app's main area can be showing, which crossfade into one another. */
 private enum class SceneLayer { Auth, Picker, Main }
-
-
-@Composable
 
 /**
  * "Bring your StreamDek setup with you?"
@@ -30014,7 +30011,6 @@ private fun RefreshSyncRow(refreshing: Boolean, onClick: () -> Unit) {
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable
 private fun DetailScreen(
   uiState: AppUiState,
   onBack: () -> Unit,
