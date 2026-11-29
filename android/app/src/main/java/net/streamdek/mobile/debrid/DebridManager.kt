@@ -2,14 +2,24 @@ package net.streamdek.mobile.debrid
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeout
 
 private const val TAG = "StreamDekDebrid"
 
 /** How long a provider is left alone after it answers "too many requests". */
 private const val RATE_LIMIT_COOLDOWN_MS = 60_000L
+
+/**
+ * Overall bound on one resolve: without it, six providers polling 30–60s each in turn stall a
+ * source for ~5 minutes before a cached backup is ever reached. 120s still lets the first
+ * provider finish its full readiness poll and a second provider be tried.
+ */
+private const val RESOLVE_TIMEOUT_MS = 120_000L
 
 /** A resolved source, and which service produced it. */
 data class DebridResolvedStream(val provider: String, val link: DebridStreamLink)
@@ -172,41 +182,57 @@ class DebridManager private constructor(private val providers: List<DebridProvid
     val preferred = bestCachedProvider(infoHash, filename)
     val ordered = listOfNotNull(preferred) + providers.filterNot { it === preferred }
     val failures = mutableListOf<DebridFailure>()
+    var lastProvider: String? = null
 
-    for (provider in ordered) {
-      if (isCoolingDown(provider.name)) {
-        failures += DebridFailure(
-          provider.name,
-          DebridFailureCode.RateLimited,
-          "Provider is temporarily cooling down after a rate limit response",
-        )
-        continue
-      }
+    try {
+      withTimeout(RESOLVE_TIMEOUT_MS) {
+        for (provider in ordered) {
+          lastProvider = provider.name
+          if (isCoolingDown(provider.name)) {
+            failures += DebridFailure(
+              provider.name,
+              DebridFailureCode.RateLimited,
+              "Provider is temporarily cooling down after a rate limit response",
+            )
+            continue
+          }
 
-      try {
-        Log.d(TAG, "resolve: sending $infoHash to ${provider.name}")
-        val torrentId = provider.addMagnet(magnetLink)
-        val links = provider.getStreamLinks(torrentId)
-        Log.d(TAG, "resolve: ${provider.name} accepted as $torrentId and returned ${links.size} link(s)")
-        if (links.isEmpty()) {
-          // The magnet was accepted, so the provider is fetching it on its own servers — it just
-          // did not finish inside the readiness window. Reporting that as a plain failure was
-          // actively misleading: the viewer saw "could not be resolved" while a transfer they did
-          // not ask for was starting on their account.
-          failures += DebridFailure(provider.name, DebridFailureCode.Downloading, DOWNLOADING_MESSAGE)
-          continue
+          try {
+            Log.d(TAG, "resolve: sending $infoHash to ${provider.name}")
+            val torrentId = provider.addMagnet(magnetLink)
+            val links = provider.getStreamLinks(torrentId)
+            Log.d(TAG, "resolve: ${provider.name} accepted as $torrentId and returned ${links.size} link(s)")
+            if (links.isEmpty()) {
+              // The magnet was accepted, so the provider is fetching it on its own servers — it just
+              // did not finish inside the readiness window. Reporting that as a plain failure was
+              // actively misleading: the viewer saw "could not be resolved" while a transfer they did
+              // not ask for was starting on their account.
+              failures += DebridFailure(provider.name, DebridFailureCode.Downloading, DOWNLOADING_MESSAGE)
+              continue
+            }
+
+            val best = pickBestLink(links, filename)
+            return DebridResolution(DebridResolvedStream(provider.name, best), failures)
+          } catch (error: DebridNotReadyException) {
+            failures += DebridFailure(provider.name, DebridFailureCode.Downloading, DOWNLOADING_MESSAGE)
+          } catch (error: Throwable) {
+            // The resolve timeout (and any outer cancellation) must reach the withTimeout
+            // handler below instead of being recorded as one more provider failure.
+            if (error is CancellationException) throw error
+            val failure = debridFailureFor(provider.name, error)
+            if (failure.code == DebridFailureCode.RateLimited) markRateLimited(provider.name)
+            Log.w(TAG, "resolve via ${provider.name} failed: ${error.message}")
+            failures += failure
+          }
         }
-
-        val best = pickBestLink(links, filename)
-        return DebridResolution(DebridResolvedStream(provider.name, best), failures)
-      } catch (error: DebridNotReadyException) {
-        failures += DebridFailure(provider.name, DebridFailureCode.Downloading, DOWNLOADING_MESSAGE)
-      } catch (error: Throwable) {
-        val failure = debridFailureFor(provider.name, error)
-        if (failure.code == DebridFailureCode.RateLimited) markRateLimited(provider.name)
-        Log.w(TAG, "resolve via ${provider.name} failed: ${error.message}")
-        failures += failure
       }
+    } catch (error: TimeoutCancellationException) {
+      // Only this timeout is caught: an outer cancellation still propagates as CancellationException.
+      failures += DebridFailure(
+        lastProvider ?: "debrid",
+        DebridFailureCode.Timeout,
+        "Debrid resolve timed out after ${RESOLVE_TIMEOUT_MS / 1000} seconds",
+      )
     }
 
     return DebridResolution(stream = null, failures = failures)
