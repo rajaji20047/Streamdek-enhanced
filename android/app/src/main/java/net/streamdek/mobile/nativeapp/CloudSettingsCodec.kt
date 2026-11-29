@@ -128,6 +128,7 @@ internal fun cloudPreferencesPayload(preferences: CloudPlaybackPreferences): JSO
       PLATFORM_PREFERENCES_PLATFORM,
       JSONObject()
         .put("heroTrailerAutoplay", preferences.heroTrailerAutoplay)
+        .put("heroTrailerWifiOnly", preferences.heroTrailerWifiOnly)
         .put("heroTrailerResolution", preferences.heroTrailerResolution)
         .put("heroTrailerDelaySeconds", preferences.heroTrailerDelaySeconds)
         .put("heroTrailerMuted", preferences.heroTrailerMuted)
@@ -303,6 +304,7 @@ internal fun parseCloudSettings(accountPreferences: JSONObject, profilePreferenc
     seasonTabStyle = optionalString(detail, "seasonTabStyle"),
     episodeLayout = optionalString(detail, "episodeLayout"),
     heroTrailerAutoplay = optionalBoolean(platform, "heroTrailerAutoplay") ?: optionalBoolean(detail, "heroTrailerAutoplay"),
+    heroTrailerWifiOnly = optionalBoolean(platform, "heroTrailerWifiOnly") ?: optionalBoolean(detail, "heroTrailerWifiOnly"),
     trailerCacheClearHours = optionalInt(detail, "trailerCacheClearHours"),
     detailBackgroundMode = optionalString(detail, "detailBackgroundMode"),
     // Falls back to the home value, which is where the single shared setting used to live, so

@@ -1116,6 +1116,14 @@ private data class PlaybackUiSettings(
   val recommendationItemCount: Int = 1,
   val timingProvider: String = "introdb",
   val timingProviderFallbackEnabled: Boolean = true,
+  /** Dialogue enhancement and its per-profile audio settings. Profile-scoped like the rest of playback. */
+  val dialogueEnhancerEnabled: Boolean = false,
+  val audioEnhancerProfile: String = "Clear Dialogue",
+  val audioEnhancerVoiceDb: Float = 5.0f,
+  val audioEnhancerBassDb: Float = 0.0f,
+  val audioEnhancerLoudnessMb: Int = 350,
+  /** Keep audio playing when the app leaves the foreground. */
+  val backgroundPlaybackEnabled: Boolean = false,
 )
 
 /**
@@ -1573,6 +1581,12 @@ private data class AppUiState(
   val recommendationItemCount: Int get() = playbackSettings.recommendationItemCount
   val timingProvider: String get() = playbackSettings.timingProvider
   val timingProviderFallbackEnabled: Boolean get() = playbackSettings.timingProviderFallbackEnabled
+  val dialogueEnhancerEnabled: Boolean get() = playbackSettings.dialogueEnhancerEnabled
+  val audioEnhancerProfile: String get() = playbackSettings.audioEnhancerProfile
+  val audioEnhancerVoiceDb: Float get() = playbackSettings.audioEnhancerVoiceDb
+  val audioEnhancerBassDb: Float get() = playbackSettings.audioEnhancerBassDb
+  val audioEnhancerLoudnessMb: Int get() = playbackSettings.audioEnhancerLoudnessMb
+  val backgroundPlaybackEnabled: Boolean get() = playbackSettings.backgroundPlaybackEnabled
   val appAppearance: AppAppearance get() = appearanceSettings.appAppearance
   val animationSpeed: AnimationSpeed get() = appearanceSettings.animationSpeed
   val appLanguage: String get() = appearanceSettings.appLanguage
@@ -2186,9 +2200,15 @@ private class AppSettingsStore(
     profilePrefs = DurableSettingsPreferences(openPreferences(profileSettingsStorageName(ownerKey)), profileSettingKeys.intersect(SettingsSyncRegistry.syncedKeys), diagnostic)
     if (!profilePrefs.contains("__profile_keys_migrated_v2")) {
       val editor = profilePrefs.edit()
-      // Repair the incomplete old allow-list even when a profile already contains other settings.
-      device.all.filterKeys { accountKey == legacyAccountKey && it in profileSettingKeys && !profilePrefs.contains(it) }
-        .forEach { (key, value) -> editor.putSetting(key, value) }
+      // Only a profile that already holds its own settings is repaired from the device file: a
+      // brand-new profile holds nothing, so copying into it would hand it the first profile's
+      // settings as if they were its own. A profile with no stored keys is skipped either way —
+      // it has no custom values to lose, and the marker is still set so this is not retried.
+      if (profilePrefs.all.keys.any { it in profileSettingKeys }) {
+        // Repair the incomplete old allow-list even when a profile already contains other settings.
+        device.all.filterKeys { accountKey == legacyAccountKey && it in profileSettingKeys && !profilePrefs.contains(it) }
+          .forEach { (key, value) -> editor.putSetting(key, value) }
+      }
       editor.putBoolean("__profile_keys_migrated_v2", true).commit()
     }
     account.migrateOnce()
@@ -2313,6 +2333,12 @@ private class AppSettingsStore(
       recommendationItemCount = profilePrefs.getInt("recommendation_item_count", 1).coerceIn(1, 2),
       timingProvider = profilePrefs.getString("timing_provider", "introdb").takeIf { it in setOf("introdb", "theintrodb") } ?: "introdb",
       timingProviderFallbackEnabled = profilePrefs.getBoolean("timing_provider_fallback_enabled", true),
+      dialogueEnhancerEnabled = profilePrefs.getBoolean("dialogue_enhancer_enabled", false),
+      audioEnhancerProfile = profilePrefs.getString("audio_enhancer_profile", "Clear Dialogue") ?: "Clear Dialogue",
+      audioEnhancerVoiceDb = profilePrefs.getFloat("audio_enhancer_voice_db", 5.0f),
+      audioEnhancerBassDb = profilePrefs.getFloat("audio_enhancer_bass_db", 0.0f),
+      audioEnhancerLoudnessMb = profilePrefs.getInt("audio_enhancer_loudness_mb", 350),
+      backgroundPlaybackEnabled = profilePrefs.getBoolean("background_playback_enabled", false),
     ),
     appearanceSettings = state.appearanceSettings.copy(
       appAppearance = runCatching { AppAppearance.valueOf(prefs.getString("app_appearance", AppAppearance.Dark.name) ?: AppAppearance.Dark.name) }.getOrDefault(AppAppearance.Dark),
@@ -12437,6 +12463,11 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
   fun setIntrodbApiKey(value: String) {
     val trimmed = value.trim()
     appSettingsStore.saveIntrodbApiKey(trimmed)
+    // Playback reads the key from the vault, not the plaintext pref: a key typed here that
+    // never reaches the vault is invisible to the next playback until a bootstrap migration
+    // happens to run. Clearing the vault on a blank value is the same as having no key.
+    if (trimmed.isNotBlank()) credentials?.saveDeviceKey(ContentService.IntroDb, trimmed)
+    else credentials?.clearDeviceKey(ContentService.IntroDb)
     // A session already playing keeps its own copy, so update it too — the player refetches its
     // skip segments when the key changes.
     uiState = uiState.copy(playerSession = uiState.playerSession?.copy(introdbApiKey = trimmed), playbackSettings = uiState.playbackSettings.copy(introdbApiKey = trimmed))
@@ -12470,21 +12501,33 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
   }
   fun setDialogueEnhancerEnabled(value: Boolean) {
     appSettingsStore.saveDialogueEnhancerEnabled(value)
+    uiState = uiState.copy(playbackSettings = uiState.playbackSettings.copy(dialogueEnhancerEnabled = value))
+    syncCloudPreferences()
   }
   fun setAudioEnhancerProfile(value: String) {
     appSettingsStore.saveAudioEnhancerProfile(value)
+    uiState = uiState.copy(playbackSettings = uiState.playbackSettings.copy(audioEnhancerProfile = value))
+    syncCloudPreferences()
   }
   fun setAudioEnhancerVoiceDb(value: Float) {
     appSettingsStore.saveAudioEnhancerVoiceDb(value)
+    uiState = uiState.copy(playbackSettings = uiState.playbackSettings.copy(audioEnhancerVoiceDb = value))
+    syncCloudPreferences()
   }
   fun setAudioEnhancerBassDb(value: Float) {
     appSettingsStore.saveAudioEnhancerBassDb(value)
+    uiState = uiState.copy(playbackSettings = uiState.playbackSettings.copy(audioEnhancerBassDb = value))
+    syncCloudPreferences()
   }
   fun setAudioEnhancerLoudnessMb(value: Int) {
     appSettingsStore.saveAudioEnhancerLoudnessMb(value)
+    uiState = uiState.copy(playbackSettings = uiState.playbackSettings.copy(audioEnhancerLoudnessMb = value))
+    syncCloudPreferences()
   }
   fun setBackgroundPlaybackEnabled(value: Boolean) {
     appSettingsStore.saveBackgroundPlaybackEnabled(value)
+    uiState = uiState.copy(playbackSettings = uiState.playbackSettings.copy(backgroundPlaybackEnabled = value))
+    syncCloudPreferences()
   }
   fun setSecondaryAudioLanguage(value: String) {
     val normalized = Languages.normalize(value)

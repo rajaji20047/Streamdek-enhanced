@@ -202,6 +202,8 @@ internal object BackupSettingsRegistry {
         "next_episode_threshold_mode", "next_episode_threshold_percent", "next_episode_threshold_minutes",
         "end_of_playback_recommendations_enabled", "recommendation_timing", "recommendation_item_count",
         "timing_provider", "timing_provider_fallback_enabled",
+        "dialogue_enhancer_enabled", "audio_enhancer_profile", "audio_enhancer_voice_db",
+        "audio_enhancer_bass_db", "audio_enhancer_loudness_mb", "background_playback_enabled",
         "fusion_badges", "streamdek_stream_formatting", "show_size_badges", "preferred_quality", "max_file_size_gb",
         "badge_position", "fusion_badge_urls", "active_fusion_badge_url",
       ),

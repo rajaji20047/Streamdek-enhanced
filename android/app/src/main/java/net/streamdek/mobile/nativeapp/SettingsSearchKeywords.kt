@@ -8,9 +8,9 @@ package net.streamdek.mobile.nativeapp
  */
 internal fun settingsRouteKeywords(route: SettingsRoute): String = when (route) {
   SettingsRoute.MediaServersHub -> "media server servers plex jellyfin emby personal library connect link"
-  SettingsRoute.MediaServers -> ""
-  SettingsRoute.Emby -> ""
-  SettingsRoute.Jellyfin -> ""
+  SettingsRoute.MediaServers -> "media server servers plex jellyfin emby personal library connect link"
+  SettingsRoute.Emby -> "emby media server library connect link server"
+  SettingsRoute.Jellyfin -> "jellyfin media server library connect link server"
   SettingsRoute.Player -> "player engine mpv media3 exoplayer pip picture in picture floating " +
     "gesture gestures hold speed swipe seek scrub brightness volume level dim loudness " +
     "controls labels layout status bar title"
@@ -35,7 +35,7 @@ internal fun settingsRouteKeywords(route: SettingsRoute): String = when (route) 
   SettingsRoute.Addons -> "addon add-on catalog channel provider install configure source manifest stremio"
   SettingsRoute.Plugins -> "plugin source provider repository javascript cloudstream cs3 extension collection scraper"
   SettingsRoute.M3uPlaylists -> "m3u m3u8 iptv playlist url link xtream provider channels live vod refresh import"
-  SettingsRoute.Debrid -> ""
+  SettingsRoute.Debrid -> "debrid premium services real-debrid real debrid alldebrid premiumize torbox debrid-link deepbrid torrent cache"
   SettingsRoute.ContentServices -> "content services tmdb mdblist introdb theintrodb api key keys metadata artwork posters ratings timing intro recap credits outro enrichment own key personal key device only save to streamdek account credential"
   SettingsRoute.PeerToPeer -> "peer to peer p2p torrent magnet seed cache storage engine background service"
   SettingsRoute.SyncServices -> "sync services tracking tracker trakt simkl mdblist scrobble watchlist history connect cellular mobile data"
