@@ -215,9 +215,6 @@
   <string name="auth_reload_code">Code opnieuw laden</string>
   <string name="handoff_continue_on_tv">Verdergaan op deze tv?</string>
   <string name="exit_press_back_again">Druk nogmaals op Terug om StreamDek TV af te sluiten</string>
-  <string name="update_available">Update beschikbaar</string>
-  <string name="update_whats_new">Wat is er nieuw</string>
-  <string name="update_check_failed">Controle op updates mislukt.</string>
   <string name="live_all_channels">Alle kanalen</string>
   <string name="live_favourites">Favorieten</string>
   <string name="live_favourite_channels">Favoriete kanalen</string>
@@ -263,9 +260,6 @@
     <item quantity="other">%1$d · houd OK ingedrukt voor favorieten</item>
   </plurals>
   <string name="detail_episode_short_with_title">S%1$d A%2$d  ·  %3$s</string>
-  <string name="update_checking">Zoeken naar updates…</string>
-  <string name="update_download_failed">Downloaden van update mislukt.</string>
-  <string name="update_installer_failed">De tv kon het pakketinstallatieprogramma niet openen.</string>
   <string name="credential_storage_device_detail">Bewaard op deze televisie. Je andere StreamDek-apparaten hebben hun eigen sleutel nodig.</string>
   <string name="credential_storage_account_detail">Opgeslagen in je account, zodat elk StreamDek-apparaat hem na aanmelden al heeft.</string>
   <string name="stream_live_source">Livebron</string>
@@ -434,9 +428,6 @@
   <string name="guest_merge_title">Je gegevens naar dit account verplaatsen?</string>
   <string name="guest_merge_detail">Voordat je je aanmeldde had je favorieten, een kijklijst of add-ons ingesteld. Wil je die naar je nieuwe account verplaatsen? Er wordt niets overschreven wat al in dit account staat.</string>
   <string name="guest_merge_confirm">Mijn gegevens verplaatsen</string>
-  <string name="update_updating">StreamDek wordt bijgewerkt</string>
-  <string name="update_version_named">StreamDek %1$s</string>
-  <string name="update_percent_downloaded">%1$s gedownload</string>
   <string name="update_now">Nu bijwerken</string>
   <string name="action_view_details">Details bekijken</string>
   <string name="browse_no_matching_titles">Geen overeenkomende titels</string>
@@ -710,7 +701,6 @@
   <string name="sync_refresh_now">Nu vernieuwen</string>
   <string name="sync_refresh_now_detail">Werk dit profiel bij in StreamDek, add-ons, premiumdiensten en Trakt.</string>
   <string name="a11y_refresh_sync">Synchronisatie vernieuwen</string>
-  <string name="update_download_size">Downloadgrootte %1$s</string>
   <plurals name="addons_home_rows_summary">
     <item quantity="one">%1$d startrij</item>
     <item quantity="other">%1$d startrijen</item>
@@ -851,9 +841,6 @@
   <string name="settings_dest_sync_services_description">Trackingdiensten, gekoppelde apparaten en actieve sessies.</string>
   <string name="settings_dest_network">Netwerk</string>
   <string name="settings_dest_network_description">DNS-privacy en verbindingsgedrag op deze televisie.</string>
-  <string name="settings_dest_about">App-updates en over</string>
-  <string name="settings_dest_about_description">Versie, updates, diagnostiek en app-status.</string>
-  <string name="settings_m_about">Over</string>
   <string name="settings_m_access_key">Toegangssleutel</string>
   <string name="settings_m_account">Account</string>
   <string name="settings_m_account_and_services">Account en diensten</string>
@@ -863,7 +850,6 @@
   <string name="settings_m_add_ons">Add-ons</string>
   <string name="settings_m_allow_downloads">Downloads toestaan</string>
   <string name="settings_m_ambient_background">Sfeerachtergrond</string>
-  <string name="settings_m_app_updates">App-updates</string>
   <string name="settings_m_appearance">Weergave</string>
   <string name="settings_m_appearance_and_language">Weergave en taal</string>
   <string name="settings_m_auto_load_subtitles">Ondertiteling automatisch laden</string>
@@ -885,7 +871,6 @@
   <string name="settings_m_channel_cards_categories_and_the_live_progress">Kanaalkaarten, categorieën en de live voortgangsbalk.</string>
   <string name="settings_m_channels">Kanalen</string>
   <string name="settings_m_check_automatically">Automatisch controleren</string>
-  <string name="settings_m_check_for_updates">Op updates controleren</string>
   <string name="settings_m_choose_and_reorder_rows">Rijen kiezen en herschikken</string>
   <string name="settings_m_choose_how_a_title_s_page_is">Kies hoe de pagina van een titel is ingedeeld.</string>
   <string name="settings_m_choose_how_continue_watching_cards_appear_on">Kies hoe de kaarten van Verder kijken op Start verschijnen.</string>
@@ -1170,7 +1155,6 @@
   <string name="settings_summary_doh_on">DNS over HTTPS - %1$s</string>
   <string name="settings_summary_doh_off">DNS over HTTPS staat uit</string>
   <string name="settings_summary_version">Versie %1$s</string>
-  <string name="settings_summary_version_available">Versie %1$s beschikbaar</string>
   <string name="settings_row_background_mode">Achtergrondmodus</string>
   <plurals name="settings_summary_profiles">
     <item quantity="one">%1$d profiel</item>
@@ -1230,10 +1214,6 @@
   <string name="settings_opt_timing_late">Laat</string>
   <string name="settings_ratings_more_on">Meer aan</string>
   <string name="settings_ratings_more_off">Meer uit</string>
-  <string name="settings_update_check_now">De StreamDek-updatedienst nu raadplegen.</string>
-  <string name="settings_update_state_checking">Controleren</string>
-  <string name="settings_update_state_available">Beschikbaar</string>
-  <string name="settings_update_state_current">Actueel</string>
   <string name="settings_notifications_off_notice">Meldingen staan uit voor StreamDek. Zet ze aan in de Android-instellingen om ze te ontvangen.</string>
   <string name="settings_notify_new_episode">Waarschuw mij wanneer een nieuwe aflevering beschikbaar komt van een serie die ik volg of kijk.</string>
   <string name="settings_notify_before_release">Waarschuw mij voordat een nieuwe aflevering uitkomt.</string>
@@ -1271,7 +1251,6 @@
   <string name="settings_route_network_subtitle">Kies versleutelde DNS-resolutie voor de netwerkverzoeken van StreamDek.</string>
   <string name="settings_route_account_subtitle">Accountstatus vernieuwen of aan- en afmelden.</string>
   <string name="settings_route_profiles_subtitle">Lokale kijkprofielen maken, wisselen, beveiligen en beheren.</string>
-  <string name="settings_route_app_updates_subtitle">Bekijk je app-versie en controleer op updates.</string>
   <string name="home_card_text_show_full">Volledig tonen</string>
   <string name="home_card_text_show_year_only">Alleen jaartal tonen</string>
   <string name="home_card_text_off">Uit</string>
@@ -1496,13 +1475,6 @@
   <string name="sync_checked_just_now">Zojuist gecontroleerd</string>
   <string name="a11y_hide_email">E-mailadres verbergen</string>
   <string name="a11y_show_email">Volledig e-mailadres tonen</string>
-  <string name="update_current_version">Huidige versie</string>
-  <string name="update_checking_for_updates">Op updates controleren...</string>
-  <string name="update_version_available">Versie %1$s is beschikbaar.</string>
-  <string name="update_already_latest">Je hebt al de nieuwste versie.</string>
-  <string name="update_allow_installs">Sta installaties vanuit StreamDek toe en tik dan opnieuw op Nu bijwerken.</string>
-  <string name="update_downloading_version">Versie %1$s downloaden...</string>
-  <string name="update_download_complete">Download voltooid. Installatieprogramma openen...</string>
   <plurals name="sync_checked_minutes_ago">
     <item quantity="one">%1$d min geleden gecontroleerd</item>
     <item quantity="other">%1$d min geleden gecontroleerd</item>

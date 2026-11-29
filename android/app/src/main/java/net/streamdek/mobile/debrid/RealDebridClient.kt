@@ -97,9 +97,11 @@ internal class RealDebridClient(
 
     val hashes = mutableSetOf<String>()
     for (page in 1..LIBRARY_MAX_PAGES) {
-      val entries = DebridHttp.jsonArray(
-        request("/torrents", mapOf("page" to page.toString(), "limit" to LIBRARY_PAGE_SIZE.toString())).get().build(),
-      ).objects()
+      val entries = authorized {
+        DebridHttp.jsonArray(
+          request("/torrents", mapOf("page" to page.toString(), "limit" to LIBRARY_PAGE_SIZE.toString())).get().build(),
+        )
+      }.objects()
       for (entry in entries) {
         if (entry.optString("status") in READY_STATUSES) {
           entry.optString("hash").takeIf { it.isNotBlank() }?.let { hashes.add(it.lowercase()) }
@@ -134,13 +136,16 @@ internal class RealDebridClient(
    */
   override suspend fun getStreamLinks(torrentId: String, fileIds: List<String>): List<DebridStreamLink> {
     val filesParam = if (fileIds.isEmpty()) "all" else fileIds.joinToString(",")
-    runCatching {
+    // Selecting files answers 204 with no body when it succeeds, which is not JSON — but a real
+    // failure (403/404, e.g. a torrent deleted from the account) must surface here, immediately,
+    // instead of being swallowed and misreported as "still downloading" after the full poll.
+    // Through authorized() like the other calls, so an expired token renews here instead of
+    // surfacing as AccessDenied on the first attempt.
+    authorized {
       DebridHttp.json(
         request("/torrents/selectFiles/$torrentId").post(DebridHttp.form("files" to filesParam)).build(),
       )
     }
-    // Selecting files answers 204 with no body when it succeeds, which is not JSON — the failure
-    // that matters shows up as the poll never completing, not as this call's return value.
 
     val info = pollUntilReady(torrentId, 30_000)
     val links = info.optJSONArray("links")?.strings().orEmpty()
@@ -195,7 +200,7 @@ internal class RealDebridClient(
   private suspend fun pollUntilReady(torrentId: String, timeoutMs: Long): JSONObject {
     val deadline = System.currentTimeMillis() + timeoutMs
     while (System.currentTimeMillis() < deadline) {
-      val data = DebridHttp.json(request("/torrents/info/$torrentId").get().build())
+      val data = authorized { DebridHttp.json(request("/torrents/info/$torrentId").get().build()) }
       val status = data.optString("status")
       if (status in READY_STATUSES) return data
       if (status in setOf("error", "virus", "dead")) throw IllegalStateException("Real-Debrid: torrent $status")

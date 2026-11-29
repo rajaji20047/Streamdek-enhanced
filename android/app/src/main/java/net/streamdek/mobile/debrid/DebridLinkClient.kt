@@ -71,6 +71,7 @@ internal class DebridLinkClient(private val apiKey: String) : DebridProviderClie
 
   /** POST /seedbox/add */
   override suspend fun addMagnet(magnetLink: String): String {
+    if (magnetLink.isBlank()) throw IllegalStateException("Debrid-Link: magnet link is blank")
     val payload = JSONObject().put("url", magnetLink).put("wait", false).put("structureType", "list")
     val data = DebridHttp.json(
       request("/seedbox/add").post(DebridHttp.jsonBody(payload)).build(),
@@ -79,6 +80,7 @@ internal class DebridLinkClient(private val apiKey: String) : DebridProviderClie
       throw IllegalStateException(data.optString("error").ifBlank { "Debrid-Link: failed to add seedbox item" })
     }
     return DebridHttp.unwrap(data).optString("id")
+      .ifBlank { throw IllegalStateException("Debrid-Link: no seedbox id returned") }
   }
 
   /** GET /seedbox/list?ids=ID */
@@ -123,8 +125,9 @@ internal class DebridLinkClient(private val apiKey: String) : DebridProviderClie
       throw IllegalStateException(data.optString("error").ifBlank { "Debrid-Link: torrent not found" })
     }
     val torrents = (data.optJSONArray("value") ?: data.optJSONArray("data"))?.objects().orEmpty()
+    // No fallback to the first entry: serving another torrent's files when the requested id is
+    // absent plays the wrong title instead of reporting the miss.
     return torrents.firstOrNull { it.optString("id") == torrentId }
-      ?: torrents.firstOrNull()
       ?: throw IllegalStateException("Debrid-Link: torrent not found")
   }
 

@@ -1,6 +1,7 @@
 package net.streamdek.mobile
 
 import android.graphics.Color
+import android.widget.Toast
 import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.Context
@@ -172,6 +173,11 @@ class MainActivity : ComponentActivity() {
       pendingSetupDestination.value = destination
       return
     }
+    // A link that matches nothing used to be swallowed silently: the viewer could not tell a
+    // broken link from the app ignoring it. Say so instead of doing nothing.
     pendingAddonManifestUrl.value = normalizeAddonManifestUrl(link)
+    if (pendingAddonManifestUrl.value == null) {
+      Toast.makeText(this, R.string.deep_link_unrecognized, Toast.LENGTH_LONG).show()
+    }
   }
 }

@@ -86,6 +86,12 @@ internal object SettingsSyncRegistry {
     "decoderMode" to setOf("decoder_mode"),
     "renderSurface" to setOf("render_surface"),
     "playerEngine" to setOf("player_engine"),
+    "dialogueEnhancerEnabled" to setOf("dialogue_enhancer_enabled"),
+    "audioEnhancerProfile" to setOf("audio_enhancer_profile"),
+    "audioEnhancerVoiceDb" to setOf("audio_enhancer_voice_db"),
+    "audioEnhancerBassDb" to setOf("audio_enhancer_bass_db"),
+    "audioEnhancerLoudnessMb" to setOf("audio_enhancer_loudness_mb"),
+    "backgroundPlaybackEnabled" to setOf("background_playback_enabled"),
     "preferredAudioLanguage" to setOf("preferred_audio_language"),
     "introdbApiKey" to setOf(),
     "skipIntroEnabled" to setOf("skip_intro_enabled", "skip_segments_enabled"),
@@ -118,7 +124,6 @@ internal object SettingsSyncRegistry {
     "badgePosition" to setOf("badge_position"),
     "fusionBadgeUrls" to setOf("fusion_badge_urls", "active_fusion_badge_url"),
     "activeFusionBadgeUrl" to setOf("fusion_badge_urls", "active_fusion_badge_url"),
-    "autoUpdateChecksEnabled" to setOf("auto_update_checks"),
   )
   val syncedKeys: Set<String> = keysByField.values.flatten().toSet()
 
@@ -217,6 +222,12 @@ internal object SettingsSyncRegistry {
       decoderMode = if (keep("decoderMode")) value.decoderMode else null,
       renderSurface = if (keep("renderSurface")) value.renderSurface else null,
       playerEngine = if (keep("playerEngine")) value.playerEngine else null,
+      dialogueEnhancerEnabled = if (keep("dialogueEnhancerEnabled")) value.dialogueEnhancerEnabled else null,
+      audioEnhancerProfile = if (keep("audioEnhancerProfile")) value.audioEnhancerProfile else null,
+      audioEnhancerVoiceDb = if (keep("audioEnhancerVoiceDb")) value.audioEnhancerVoiceDb else null,
+      audioEnhancerBassDb = if (keep("audioEnhancerBassDb")) value.audioEnhancerBassDb else null,
+      audioEnhancerLoudnessMb = if (keep("audioEnhancerLoudnessMb")) value.audioEnhancerLoudnessMb else null,
+      backgroundPlaybackEnabled = if (keep("backgroundPlaybackEnabled")) value.backgroundPlaybackEnabled else null,
       preferredAudioLanguage = if (keep("preferredAudioLanguage")) value.preferredAudioLanguage else null,
       introdbApiKey = if (keep("introdbApiKey")) value.introdbApiKey else null,
       skipIntroEnabled = if (keep("skipIntroEnabled")) value.skipIntroEnabled else null,
@@ -249,7 +260,6 @@ internal object SettingsSyncRegistry {
       badgePosition = if (keep("badgePosition")) value.badgePosition else null,
       fusionBadgeUrls = if (keep("fusionBadgeUrls")) value.fusionBadgeUrls else null,
       activeFusionBadgeUrl = if (keep("activeFusionBadgeUrl")) value.activeFusionBadgeUrl else null,
-      autoUpdateChecksEnabled = if (keep("autoUpdateChecksEnabled")) value.autoUpdateChecksEnabled else null,
     )
   }
 }

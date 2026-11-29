@@ -68,6 +68,12 @@ internal fun cloudPreferencesPayload(preferences: CloudPlaybackPreferences): JSO
     .put("decoderMode", preferences.decoderMode)
     .put("renderSurface", preferences.renderSurface)
     .put("playerEngine", preferences.playerEngine)
+    .put("dialogueEnhancerEnabled", preferences.dialogueEnhancerEnabled)
+    .put("audioEnhancerProfile", preferences.audioEnhancerProfile)
+    .put("audioEnhancerVoiceDb", preferences.audioEnhancerVoiceDb?.toDouble())
+    .put("audioEnhancerBassDb", preferences.audioEnhancerBassDb?.toDouble())
+    .put("audioEnhancerLoudnessMb", preferences.audioEnhancerLoudnessMb)
+    .put("backgroundPlaybackEnabled", preferences.backgroundPlaybackEnabled)
     .put("preferredAudioLanguage", preferences.preferredAudioLanguage)
     .put("preferredQuality", preferences.preferredQuality)
     .put("maxFileSizeGB", preferences.maxFileSizeGb)
@@ -120,7 +126,6 @@ internal fun cloudPreferencesPayload(preferences: CloudPlaybackPreferences): JSO
     .put("badgePosition", preferences.badgePosition)
     .put("fusionBadgeUrls", preferences.fusionBadgeUrls?.let(::JSONArray))
     .put("activeFusionBadgeUrl", preferences.activeFusionBadgeUrl)
-  val updates = JSONObject().put("autoUpdateChecksEnabled", preferences.autoUpdateChecksEnabled)
   // This client's own settings, kept apart from the shared ones. The backend defines the
   // convention (settingsSchema.ts: perPlatformSettingKeys / PER_PLATFORM_PREFERENCES_KEY) so a
   // phone, a television and the portal all agree on where to look.
@@ -129,6 +134,7 @@ internal fun cloudPreferencesPayload(preferences: CloudPlaybackPreferences): JSO
       PLATFORM_PREFERENCES_PLATFORM,
       JSONObject()
         .put("heroTrailerAutoplay", preferences.heroTrailerAutoplay)
+        .put("heroTrailerWifiOnly", preferences.heroTrailerWifiOnly)
         .put("heroTrailerResolution", preferences.heroTrailerResolution)
         .put("heroTrailerDelaySeconds", preferences.heroTrailerDelaySeconds)
         .put("heroTrailerMuted", preferences.heroTrailerMuted)
@@ -158,7 +164,6 @@ internal fun cloudPreferencesPayload(preferences: CloudPlaybackPreferences): JSO
     .put("detail", detail)
     .put("playback", playback)
     .put("streams", streams)
-    .put("updates", updates)
     .put(PLATFORM_PREFERENCES_KEY, platformPreferences)
   return payload
 }
@@ -186,6 +191,12 @@ internal fun cloudProfilePreferencesPayload(preferences: CloudPlaybackPreference
     .put("autoplayNextEpisode", preferences.autoPlayNextEpisode)
     .put("preferBingeGroupNextEpisode", preferences.preferBingeGroup)
     .put("autoLoadSubtitles", preferences.autoLoadSubtitles)
+    .put("dialogueEnhancerEnabled", preferences.dialogueEnhancerEnabled)
+    .put("audioEnhancerProfile", preferences.audioEnhancerProfile)
+    .put("audioEnhancerVoiceDb", preferences.audioEnhancerVoiceDb?.toDouble())
+    .put("audioEnhancerBassDb", preferences.audioEnhancerBassDb?.toDouble())
+    .put("audioEnhancerLoudnessMb", preferences.audioEnhancerLoudnessMb)
+    .put("backgroundPlaybackEnabled", preferences.backgroundPlaybackEnabled)
     // The same profile-scoped set the television writes (PreferenceScopes.kt there). A key
     // one client scopes to the profile and the other writes only to the account ends up
     // shadowed: the profile copy wins on read, so the account-only write never shows.
@@ -254,7 +265,6 @@ internal fun parseCloudSettings(accountPreferences: JSONObject, profilePreferenc
   // These are account-owned. A legacy profile copy must not shadow later account writes.
   val accountPlayback = accountPreferences.optJSONObject("playback") ?: JSONObject()
   val streams = mergedSection("streams")
-  val updates = accountPreferences.optJSONObject("updates") ?: JSONObject()
   // Settings this client holds for itself. Anything missing here falls back to the shared
   // section, so an account configured before trailer settings were split keeps what it had.
   val platform = accountPreferences.optJSONObject(PLATFORM_PREFERENCES_KEY)
@@ -268,6 +278,11 @@ internal fun parseCloudSettings(accountPreferences: JSONObject, profilePreferenc
   fun optionalInt(source: JSONObject, key: String): Int? = when (val value = source.opt(key)) {
     is Number -> value.toDouble().takeIf { it.isFinite() && it % 1.0 == 0.0 && it >= Int.MIN_VALUE && it <= Int.MAX_VALUE }?.toInt()
     is String -> value.toIntOrNull()
+    else -> null
+  }
+  fun optionalFloat(source: JSONObject, key: String): Float? = when (val value = source.opt(key)) {
+    is Number -> value.toDouble().takeIf { it.isFinite() }?.toFloat()
+    is String -> value.toFloatOrNull()
     else -> null
   }
   fun optionalString(source: JSONObject, key: String): String? = if (source.has(key) && !source.isNull(key)) source.optString(key).takeIf(String::isNotBlank) else null
@@ -306,6 +321,7 @@ internal fun parseCloudSettings(accountPreferences: JSONObject, profilePreferenc
     seasonTabStyle = optionalString(detail, "seasonTabStyle"),
     episodeLayout = optionalString(detail, "episodeLayout"),
     heroTrailerAutoplay = optionalBoolean(platform, "heroTrailerAutoplay") ?: optionalBoolean(detail, "heroTrailerAutoplay"),
+    heroTrailerWifiOnly = optionalBoolean(platform, "heroTrailerWifiOnly") ?: optionalBoolean(detail, "heroTrailerWifiOnly"),
     trailerCacheClearHours = optionalInt(detail, "trailerCacheClearHours"),
     detailBackgroundMode = optionalString(detail, "detailBackgroundMode"),
     // Falls back to the home value, which is where the single shared setting used to live, so
@@ -363,6 +379,12 @@ internal fun parseCloudSettings(accountPreferences: JSONObject, profilePreferenc
     decoderMode = optionalString(accountPlayback, "decoderMode"),
     renderSurface = optionalString(accountPlayback, "renderSurface"),
     playerEngine = optionalString(accountPlayback, "playerEngine"),
+    dialogueEnhancerEnabled = optionalBoolean(playback, "dialogueEnhancerEnabled"),
+    audioEnhancerProfile = optionalString(playback, "audioEnhancerProfile"),
+    audioEnhancerVoiceDb = optionalFloat(playback, "audioEnhancerVoiceDb"),
+    audioEnhancerBassDb = optionalFloat(playback, "audioEnhancerBassDb"),
+    audioEnhancerLoudnessMb = optionalInt(playback, "audioEnhancerLoudnessMb"),
+    backgroundPlaybackEnabled = optionalBoolean(playback, "backgroundPlaybackEnabled"),
     preferredAudioLanguage = optionalString(playback, "preferredAudioLanguage"),
     introdbApiKey = optionalStringAllowEmpty(playback, "introdbApiKey"),
     skipIntroEnabled = optionalBoolean(playback, "skipIntroEnabled"),
@@ -396,6 +418,5 @@ internal fun parseCloudSettings(accountPreferences: JSONObject, profilePreferenc
     badgePosition = optionalString(streams, "badgePosition"),
     fusionBadgeUrls = optionalStringList(streams, "fusionBadgeUrls"),
     activeFusionBadgeUrl = optionalStringAllowEmpty(streams, "activeFusionBadgeUrl"),
-    autoUpdateChecksEnabled = optionalBoolean(updates, "autoUpdateChecksEnabled"),
   )
 }

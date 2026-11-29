@@ -595,21 +595,50 @@ internal class BackupEngine(context: Context) {
     }
 
     val owner = staged.target.ownerKey
-    staged.notifications?.let { runCatching { EpisodeNotificationSystem.saveSettings(app, owner, it) } }
+    staged.notifications?.let { settings ->
+      runCatching { EpisodeNotificationSystem.saveSettings(app, owner, settings) }.onFailure { error ->
+        Log.w(TAG, "Episode notification settings could not be restored", error)
+        staged.report.postCommitFailures += "episode notification settings"
+      }
+    }
     // Through the stores rather than around them, for what they do on the way in: favourites are
     // marked as waiting to reach the account, and resume positions are trimmed to their budgets.
     if (Stores.FAVOURITE_CHANNELS in staged.writes) {
-      runCatching { FavouriteChannelStore(app).let { store -> store.save(owner, store.load(owner)) } }
+      runCatching { FavouriteChannelStore(app).let { store -> store.save(owner, store.load(owner)) } }.onFailure { error ->
+        Log.w(TAG, "Favourite channels could not be re-saved after restore", error)
+        staged.report.postCommitFailures += "favourite channels"
+      }
     }
     if (Stores.RESUME in staged.writes) {
-      runCatching { PlaybackResumeStore(app).let { store -> store.replaceAll(owner, store.loadAll(owner)) } }
+      runCatching { PlaybackResumeStore(app).let { store -> store.replaceAll(owner, store.loadAll(owner)) } }.onFailure { error ->
+        Log.w(TAG, "Playback resume could not be re-saved after restore", error)
+        staged.report.postCommitFailures += "playback resume"
+      }
     }
     if (staged.serviceKeys.isNotEmpty()) {
       val manager = ServiceCredentialManager(app)
-      staged.serviceKeys.forEach { (service, key) -> runCatching { manager.saveDeviceKey(service, key) } }
+      staged.serviceKeys.forEach { (service, key) ->
+        // saveDeviceKey returns false instead of throwing when the keystore refuses the key.
+        val saved = runCatching { manager.saveDeviceKey(service, key) }.getOrDefault(false)
+        if (!saved) {
+          Log.w(TAG, "Service key for ${service.id} could not be restored")
+          staged.report.postCommitFailures += service.label
+        }
+      }
     }
     prefs(Stores.BACKUP_META).edit().putLong(KEY_LAST_RESTORE_AT, now).apply()
   }
+
+  /**
+   * The outcome of handing a plugin document to the engines: which repositories could not be
+   * fetched, and which whole engines refused the document at all. The two are kept apart: a
+   * repository that could not be reached is a name the restore report can list, while an
+   * engine that threw is a failure the undo path must treat as incomplete rather than success.
+   */
+  internal data class PluginDocumentOutcome(
+    val failedRepositories: List<String> = emptyList(),
+    val engineFailures: List<String> = emptyList(),
+  )
 
   /**
    * Hands a plugin document to the three plugin engines, for the profile that is selected.
@@ -618,30 +647,32 @@ internal class BackupEngine(context: Context) {
    * arriving from another device would: the engines keep any file they already have, fetch what
    * they do not, and bring switched-on sources up.
    *
-   * @return the names of repositories whose scripts could not be fetched.
+   * @return the repositories whose scripts could not be fetched, and the engines that refused
+   * the document outright.
    */
-  suspend fun applyPluginDocument(document: JSONObject): List<String> {
+  suspend fun applyPluginDocument(document: JSONObject): PluginDocumentOutcome {
     val failed = mutableListOf<String>()
+    val engineFailures = mutableListOf<String>()
     runCatching {
       val manager = StreamDekPlugins.manager
       manager.restoreCloudState(document.toString())
       manager.state.repos
         .filter { repo -> manager.state.providers.none { it.repoUrl == repo.url } || manager.state.providers.any { it.repoUrl == repo.url && it.code.isBlank() } }
         .forEach { repo -> manager.refresh(repo.url).onFailure { failed += repo.name.ifBlank { repo.url } } }
-    }.onFailure { Log.w(TAG, "Could not restore plugin collections", it) }
+    }.onFailure { Log.w(TAG, "Could not restore plugin collections", it); engineFailures += "plugin collections" }
     if (CloudStreamPlugins.isInitialized) {
       runCatching {
         val manager = CloudStreamPlugins.manager
         document.optJSONObject("cloudstream")?.let { manager.restoreCloudState(it.toString()) }
         document.optJSONArray(CLOUDSTREAM_SOURCE_SETTINGS_KEY)?.let { manager.mergeCloudSourceSettings(it) }
         manager.loadEnabledProviders()
-      }.onFailure { Log.w(TAG, "Could not restore CloudStream collections", it) }
+      }.onFailure { Log.w(TAG, "Could not restore CloudStream collections", it); engineFailures += "CloudStream collections" }
     }
     if (SkyStreamPlugins.isInitialized) {
       runCatching { document.optJSONObject("skystream")?.let { SkyStreamPlugins.manager.restoreCloudState(it.toString()) } }
-        .onFailure { Log.w(TAG, "Could not restore SkyStream collections", it) }
+        .onFailure { Log.w(TAG, "Could not restore SkyStream collections", it); engineFailures += "SkyStream collections" }
     }
-    return failed
+    return PluginDocumentOutcome(failed, engineFailures)
   }
 
   /**
@@ -859,6 +890,8 @@ internal class RestoreReportBuilder {
   var otherPlatform: String? = null
   val damagedSections = mutableListOf<String>()
   val leftOutAtBackup = mutableListOf<String>()
+  /** Post-commit steps that failed after the files landed: notification settings, the favourite-channel / resume re-saves, service keys. */
+  val postCommitFailures = mutableListOf<String>()
 }
 
 internal data class RecoveryPoint(

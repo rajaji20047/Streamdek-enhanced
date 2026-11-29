@@ -236,7 +236,15 @@ object M3uPlaylistManager {
       if (!forceRefresh) {
         parseCached(source.id, source.name, onProgress)?.let { return@runCatching it.toM3uPlaylistItems() }
       }
-      streamAndParse(source.url, source.id, source.name, onProgress).toM3uPlaylistItems()
+      runCatching { streamAndParse(source.url, source.id, source.name, onProgress) }
+        .getOrElse { fetchError ->
+          // A failed refresh must not empty the playlist: the stored copy is still good, and
+          // a failed fetch never overwrote it, so the viewer keeps their channels with stale
+          // data rather than losing them. The original failure is rethrown only when there is
+          // no usable cache to fall back to.
+          parseCached(source.id, source.name, onProgress) ?: throw fetchError
+        }
+        .toM3uPlaylistItems()
     }
   }
 
@@ -688,10 +696,16 @@ internal fun parseM3uLines(
         val title = pendingTitle ?: "Item ${index + 1}"
         val isVod = isM3uVodEntry(title, pendingGroup, pendingMediaType, pendingDuration, streamUrl)
         val group = pendingGroup
+        // The counter only feeds the "Item N" fallback title now: the id is derived from the
+        // channel itself (see below), so a reordered playlist no longer renames every channel.
+        index++
         items.add(
           MediaItem(
-            id = "$sourceId:${if (isVod) "vod" else "live"}:${index++}",
-            type = if (isVod) "movie" else "tv",
+            // Stable across parses and reorderings: the same channel in the same group keeps
+            // its id, so favourites and resume entries keyed by it survive a refresh. Two
+            // entries that are identical in URL, title and group are the same channel twice.
+            id = "$sourceId:${if (isVod) "vod" else "live"}:${(streamUrl + "\n" + title + "\n" + (group ?: "")).hashCode().toUInt().toString(16)}",
+            type = if (isVod) "movie" else "live",
             title = title,
             year = null,
             poster = pendingLogo,
@@ -702,7 +716,7 @@ internal fun parseM3uLines(
             titleLogo = pendingLogo,
             sourceAddonId = sourceId,
             sourceAddonName = sourceName,
-            sourceCatalogType = if (isVod) "movie" else "tv",
+            sourceCatalogType = if (isVod) "movie" else "live",
             sourceCatalogId = if (isVod) vodCatalogId else liveCatalogId,
             sourceCatalogName = group ?: if (isVod) vodFallbackCatalogName else sourceName,
             directStreamUrl = streamUrl,

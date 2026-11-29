@@ -422,6 +422,12 @@ data class CloudPlaybackPreferences(
   val decoderMode: String? = null,
   val renderSurface: String? = null,
   val playerEngine: String? = null,
+  val dialogueEnhancerEnabled: Boolean? = null,
+  val audioEnhancerProfile: String? = null,
+  val audioEnhancerVoiceDb: Float? = null,
+  val audioEnhancerBassDb: Float? = null,
+  val audioEnhancerLoudnessMb: Int? = null,
+  val backgroundPlaybackEnabled: Boolean? = null,
   val preferredAudioLanguage: String? = null,
   val introdbApiKey: String? = null,
   val skipIntroEnabled: Boolean? = null,
@@ -454,21 +460,6 @@ data class CloudPlaybackPreferences(
   val badgePosition: String? = null,
   val fusionBadgeUrls: List<String>? = null,
   val activeFusionBadgeUrl: String? = null,
-  val autoUpdateChecksEnabled: Boolean? = null,
-)
-
-data class UpdateManifest(
-  val versionCode: Int,
-  val versionName: String,
-  val apkUrl: String,
-  val releaseNotes: String,
-  val required: Boolean,
-  val minSupportedVersionCode: Int?,
-  val requiredReason: String?,
-  val packageName: String,
-  val assetName: String?,
-  val fileSizeBytes: Long?,
-  val checksumSha256: String?,
 )
 
 /**

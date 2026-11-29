@@ -215,9 +215,6 @@
   <string name="auth_reload_code">Ricarica il codice</string>
   <string name="handoff_continue_on_tv">Continuare su questo televisore?</string>
   <string name="exit_press_back_again">Premi di nuovo Indietro per uscire da StreamDek TV</string>
-  <string name="update_available">Aggiornamento disponibile</string>
-  <string name="update_whats_new">Novità</string>
-  <string name="update_check_failed">Controllo aggiornamenti non riuscito.</string>
   <string name="live_all_channels">Tutti i canali</string>
   <string name="live_favourites">Preferiti</string>
   <string name="live_favourite_channels">Canali preferiti</string>
@@ -263,9 +260,6 @@
     <item quantity="other">%1$d · tieni premuto OK per i preferiti</item>
   </plurals>
   <string name="detail_episode_short_with_title">S%1$d E%2$d  ·  %3$s</string>
-  <string name="update_checking">Ricerca aggiornamenti…</string>
-  <string name="update_download_failed">Download dell\'aggiornamento non riuscito.</string>
-  <string name="update_installer_failed">Il televisore non è riuscito ad aprire il programma di installazione dei pacchetti.</string>
   <string name="credential_storage_device_detail">Conservata su questo televisore. Gli altri dispositivi StreamDek hanno bisogno di una propria chiave.</string>
   <string name="credential_storage_account_detail">Salvata nel tuo account, così ogni dispositivo StreamDek la trova già dopo l\'accesso.</string>
   <string name="stream_live_source">Sorgente live</string>
@@ -434,9 +428,6 @@
   <string name="guest_merge_title">Spostare i tuoi dati in questo account?</string>
   <string name="guest_merge_detail">Prima di accedere avevi preferiti, una lista o add-on configurati. Vuoi spostarli nel nuovo account? Nulla di ciò che è già presente verrà sovrascritto.</string>
   <string name="guest_merge_confirm">Sposta i miei dati</string>
-  <string name="update_updating">Aggiornamento di StreamDek</string>
-  <string name="update_version_named">StreamDek %1$s</string>
-  <string name="update_percent_downloaded">%1$s scaricato</string>
   <string name="update_now">Aggiorna ora</string>
   <string name="action_view_details">Vedi i dettagli</string>
   <string name="browse_no_matching_titles">Nessun titolo corrispondente</string>
@@ -710,7 +701,6 @@
   <string name="sync_refresh_now">Aggiorna ora</string>
   <string name="sync_refresh_now_detail">Aggiorna questo profilo su StreamDek, add-on, servizi premium e Trakt.</string>
   <string name="a11y_refresh_sync">Aggiorna la sincronizzazione</string>
-  <string name="update_download_size">Dimensione del download %1$s</string>
   <plurals name="addons_home_rows_summary">
     <item quantity="one">%1$d riga della Home</item>
     <item quantity="other">%1$d righe della Home</item>
@@ -851,9 +841,6 @@
   <string name="settings_dest_sync_services_description">Servizi di tracciamento, dispositivi collegati e sessioni attive.</string>
   <string name="settings_dest_network">Rete</string>
   <string name="settings_dest_network_description">Privacy DNS e comportamento della connessione su questo televisore.</string>
-  <string name="settings_dest_about">Aggiornamenti e informazioni</string>
-  <string name="settings_dest_about_description">Versione, aggiornamenti, diagnostica e stato dell\'app.</string>
-  <string name="settings_m_about">Informazioni</string>
   <string name="settings_m_access_key">Chiave di accesso</string>
   <string name="settings_m_account">Account</string>
   <string name="settings_m_account_and_services">Account e servizi</string>
@@ -863,7 +850,6 @@
   <string name="settings_m_add_ons">Add-on</string>
   <string name="settings_m_allow_downloads">Consenti i download</string>
   <string name="settings_m_ambient_background">Sfondo ambientale</string>
-  <string name="settings_m_app_updates">Aggiornamenti dell\'app</string>
   <string name="settings_m_appearance">Aspetto</string>
   <string name="settings_m_appearance_and_language">Aspetto e lingua</string>
   <string name="settings_m_auto_load_subtitles">Carica automaticamente i sottotitoli</string>
@@ -885,7 +871,6 @@
   <string name="settings_m_channel_cards_categories_and_the_live_progress">Schede dei canali, categorie e barra di avanzamento live.</string>
   <string name="settings_m_channels">Canali</string>
   <string name="settings_m_check_automatically">Controlla automaticamente</string>
-  <string name="settings_m_check_for_updates">Cerca aggiornamenti</string>
   <string name="settings_m_choose_and_reorder_rows">Scegli e riordina le righe</string>
   <string name="settings_m_choose_how_a_title_s_page_is">Scegli come è organizzata la scheda di un titolo.</string>
   <string name="settings_m_choose_how_continue_watching_cards_appear_on">Scegli come appaiono le schede Continua a guardare nella Home.</string>
@@ -1170,7 +1155,6 @@
   <string name="settings_summary_doh_on">DNS over HTTPS - %1$s</string>
   <string name="settings_summary_doh_off">DNS over HTTPS è disattivato</string>
   <string name="settings_summary_version">Versione %1$s</string>
-  <string name="settings_summary_version_available">Versione %1$s disponibile</string>
   <string name="settings_row_background_mode">Modalità sfondo</string>
   <plurals name="settings_summary_profiles">
     <item quantity="one">%1$d profilo</item>
@@ -1234,10 +1218,6 @@
   <string name="settings_opt_timing_late">Tardi</string>
   <string name="settings_ratings_more_on">Altri attivi</string>
   <string name="settings_ratings_more_off">Altri disattivati</string>
-  <string name="settings_update_check_now">Interroga ora il servizio di aggiornamento StreamDek.</string>
-  <string name="settings_update_state_checking">Verifica in corso</string>
-  <string name="settings_update_state_available">Disponibile</string>
-  <string name="settings_update_state_current">Aggiornato</string>
   <string name="settings_notifications_off_notice">Le notifiche sono disattivate per StreamDek. Attivale nelle impostazioni di Android per riceverle.</string>
   <string name="settings_notify_new_episode">Avvisami quando esce un nuovo episodio di una serie che seguo o sto guardando.</string>
   <string name="settings_notify_before_release">Avvisami prima che esca un nuovo episodio.</string>
@@ -1275,7 +1255,6 @@
   <string name="settings_route_network_subtitle">Scegli la risoluzione DNS cifrata per le richieste di rete di StreamDek.</string>
   <string name="settings_route_account_subtitle">Aggiorna lo stato dell\'account oppure accedi ed esci.</string>
   <string name="settings_route_profiles_subtitle">Crea, cambia, proteggi e gestisci i profili di visione locali.</string>
-  <string name="settings_route_app_updates_subtitle">Vedi la versione dell\'app e cerca aggiornamenti.</string>
   <string name="home_card_text_show_full">Mostra tutto</string>
   <string name="home_card_text_show_year_only">Mostra solo l\'anno</string>
   <string name="home_card_text_off">Disattivato</string>
@@ -1503,13 +1482,6 @@
   <string name="sync_checked_just_now">Verificato proprio ora</string>
   <string name="a11y_hide_email">Nascondi l\'indirizzo e-mail</string>
   <string name="a11y_show_email">Mostra l\'indirizzo e-mail completo</string>
-  <string name="update_current_version">Versione attuale</string>
-  <string name="update_checking_for_updates">Ricerca di aggiornamenti...</string>
-  <string name="update_version_available">La versione %1$s è disponibile.</string>
-  <string name="update_already_latest">Hai già la versione più recente.</string>
-  <string name="update_allow_installs">Consenti le installazioni da StreamDek, poi tocca di nuovo Aggiorna ora.</string>
-  <string name="update_downloading_version">Download della versione %1$s...</string>
-  <string name="update_download_complete">Download completato. Apertura del programma di installazione...</string>
   <plurals name="sync_checked_minutes_ago">
     <item quantity="one">Verificato %1$d min fa</item>
     <item quantity="many">Verificato %1$d min fa</item>

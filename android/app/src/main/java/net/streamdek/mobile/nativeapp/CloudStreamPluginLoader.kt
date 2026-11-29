@@ -103,6 +103,9 @@ object CloudStreamPluginLoader {
     instance.filename = filePath
 
     if (requiresResources && instance is Plugin) {
+      // A plugin that declares it needs its bundled resources cannot run without them: its
+      // settings and catalogue code read those resources, so a failed attach fails the load
+      // instead of listing a broken plugin as working.
       @Suppress("DEPRECATION")
       runCatching {
         val assets = AssetManager::class.java.getDeclaredConstructor().newInstance()
@@ -110,7 +113,7 @@ object CloudStreamPluginLoader {
         // Deprecated constructor, but it is what CloudStream's own PluginManager uses for this
         // exact purpose (loading a plugin's bundled resources) — there is no replacement that fits.
         instance.resources = Resources(assets, context.resources.displayMetrics, context.resources.configuration)
-      }.onFailure { Log.w(TAG, "Failed to attach plugin resources for $name", it) }
+      }.onFailure { throw IllegalStateException("Failed to attach plugin resources for $name", it) }
     }
 
     // registerMainAPI() appends to the shared APIHolder list (and stamps each provider with the

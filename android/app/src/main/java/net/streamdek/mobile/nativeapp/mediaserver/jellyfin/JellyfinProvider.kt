@@ -850,6 +850,42 @@ internal class JellyfinProvider(
             MediaServerEpisodeProgress(season, number, progress)
         }
 
+    /**
+     * Records the stream that actually started playing, so progress reports name it rather than
+     * the first option [streams] offered.
+     *
+     * [streams] can only record the first offered version and mode (Direct Play, Direct Stream,
+     * Transcode): the viewer may pick another source from the list, playback may fail over to
+     * one, or a remembered server stream may play without [streams] running at all. The played
+     * stream carries both facts in itself — its mode in [AddonStream.source] and its media
+     * source and play session in its URL — so the stored session is corrected from it here.
+     * Until the app calls this when a media-server stream starts (or fails over), reports keep
+     * naming the first offered option; the transcode stop in [reportProgress] does not depend
+     * on it.
+     */
+    override suspend fun notePlayedStream(ref: MediaServerReference, episode: MediaServerEpisode?, stream: AddonStream) {
+        val itemId = playableId(ref, episode) ?: return
+        val url = stream.url?.toHttpUrlOrNull() ?: return
+        val mediaSourceId = url.queryParameter("mediaSourceId") ?: return
+        val method = when (stream.source?.substringAfterLast(':')?.lowercase(Locale.US)) {
+            "directplay" -> "DirectPlay"
+            "directstream" -> "DirectStream"
+            "transcode" -> "Transcode"
+            else -> null
+        }
+        val key = sessionKey(ref.serverId, itemId)
+        val existing = sessions[key]
+        sessions[key] = Session(
+            itemId = itemId,
+            mediaSourceId = mediaSourceId,
+            playSessionId = url.queryParameter("playSessionId")
+                ?: existing?.playSessionId
+                ?: UUID.randomUUID().toString().replace("-", ""),
+            method = method ?: existing?.method ?: "DirectPlay",
+            started = existing?.started ?: false,
+        )
+    }
+
     override suspend fun reportProgress(
         ref: MediaServerReference,
         episode: MediaServerEpisode?,
@@ -876,10 +912,14 @@ internal class JellyfinProvider(
             MediaServerPlaybackState.Stopped -> {
                 send(ref.serverId, "POST", "/Sessions/Playing/Stopped", body)
                 sessions.remove(key)?.let { ended ->
-                    // A transcode keeps running on the server until it is told the viewer has gone.
-                    if (ended.method != "DirectPlay") {
-                        send(ref.serverId, "DELETE", "/Videos/ActiveEncodings", query = mapOf("deviceId" to client.deviceId(), "playSessionId" to ended.playSessionId))
-                    }
+                    // The stored session names the first option offered, not necessarily the one
+                    // that played: the viewer may have picked another source, or playback may
+                    // have failed over to one. A transcode that actually ran keeps running on
+                    // the server until it is told the viewer has gone, so the encoding is
+                    // stopped whenever a session existed — as Plex does — rather than only when
+                    // the recorded method says it was not DirectPlay. With no encoding running
+                    // the delete is a no-op on the server.
+                    send(ref.serverId, "DELETE", "/Videos/ActiveEncodings", query = mapOf("deviceId" to client.deviceId(), "playSessionId" to ended.playSessionId))
                 }
                 forgetServerCaches(ref.serverId)
             }

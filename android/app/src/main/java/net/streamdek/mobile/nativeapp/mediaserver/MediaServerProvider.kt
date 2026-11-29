@@ -53,6 +53,13 @@ interface MediaServerProvider {
     /** Live playback only. Nothing stored is ever pushed to a server. */
     suspend fun reportProgress(ref: MediaServerReference, episode: MediaServerEpisode?, positionMs: Long, durationMs: Long, state: MediaServerPlaybackState)
 
+    /**
+     * Records the stream that actually started playing, so progress reports name it rather
+     * than the first option [streams] offered. Providers that keep a session per stream
+     * (Jellyfin, Emby) correct the stored session from the played stream; the rest ignore it.
+     */
+    suspend fun notePlayedStream(ref: MediaServerReference, episode: MediaServerEpisode?, stream: AddonStream) {}
+
     suspend fun setWatched(ref: MediaServerReference, episode: MediaServerEpisode?, watched: Boolean): Boolean
     suspend fun setSeasonWatched(ref: MediaServerReference, seasonNumber: Int, watched: Boolean): Boolean
     suspend fun removeFromContinueWatching(ref: MediaServerReference, episode: MediaServerEpisode?): Boolean

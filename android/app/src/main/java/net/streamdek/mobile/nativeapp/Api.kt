@@ -28,9 +28,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
-import java.net.URI
 import java.security.MessageDigest
+import java.net.URI
 import java.net.URLEncoder
 import java.time.Instant
 import java.util.concurrent.TimeUnit
@@ -737,6 +736,22 @@ class StreamDekApiClient(context: Context? = null) {
   var onSessionEnded: ((SessionEndReason, String) -> Unit)? = null
 
   /**
+   * Told when the access token is renewed, with the session that now holds the new tokens.
+   *
+   * Renewal happens underneath [execute], so without this the app's in-memory session keeps the
+   * dead token and every call pays a 401 plus a refresh until something re-reads the store.
+   */
+  var onAccessTokenRenewed: ((AuthSession) -> Unit)? = null
+
+  /**
+   * Whose session the last [endSession] ended, so the app can tell a late expiry for a signed-out
+   * account apart from the session it is currently signed in with. Null when the session that
+   * ended could not be identified from the store.
+   */
+  var lastEndedSessionUid: String? = null
+    private set
+
+  /**
    * The viewer's own content-service keys, for the device-only case.
    *
    * Held here rather than passed in per call because the attachment happens in an interceptor:
@@ -1026,11 +1041,19 @@ class StreamDekApiClient(context: Context? = null) {
         .build(),
     )
     if (!response.ok) {
-      sessionStore.clear()
+      // Only a rejected token ends the stored session. A 5xx or a rate limit is the server having
+      // a bad moment, and clearing the session for it would sign the viewer out for nothing.
+      if (response.statusCode == 401 || response.statusCode == 403) sessionStore.clear()
       return null
     }
     val user = parseSessionUser(response.json.optJSONObject("user") ?: JSONObject(), existing.token)
-    return AuthSession(existing.token, user, refreshToken = existing.refreshToken).also(sessionStore::save)
+    // The request may have renewed the token on the way through: the store then holds the token
+    // that actually worked, and returning the old one would both resurrect it in state and write
+    // it back over the renewed one — signing the viewer out on the next call when the spent
+    // refresh token is presented again.
+    val stored = sessionStore.load()
+    val session = stored?.copy(user = user) ?: AuthSession(existing.token, user, refreshToken = existing.refreshToken)
+    return session.also(sessionStore::save)
   }
 
   suspend fun login(email: String, password: String): Result<AuthSession> =
@@ -2655,77 +2678,6 @@ class StreamDekApiClient(context: Context? = null) {
     }
   }
 
-  suspend fun fetchLatestMobileUpdate(): Result<UpdateManifest> = withContext(Dispatchers.IO) {
-    runCatching {
-      val response = execute(Request.Builder().url("$apiBaseUrl/public/updates/android-mobile/latest").header("Accept", "application/json").build())
-      ensureOk(response, "Unable to check for updates right now")
-      val json = response.json
-      val versionCode = json.optInt("versionCode")
-      val versionName = json.optString("versionName")
-      val packageName = json.optString("packageName")
-      require(json.optString("platform") == "android-mobile") { "The update service returned the wrong platform" }
-      require(versionCode > 0 && versionName.isNotBlank() && packageName == BuildConfig.APPLICATION_ID) { "The update service returned invalid app metadata" }
-      UpdateManifest(
-        versionCode = versionCode,
-        versionName = versionName,
-        apkUrl = trustedUpdateUrl(json.optString("apkUrl")),
-        releaseNotes = json.optString("releaseNotes"),
-        required = json.optBoolean("required"),
-        minSupportedVersionCode = json.optInt("minSupportedVersionCode").takeIf { json.has("minSupportedVersionCode") && it > 0 },
-        requiredReason = json.optString("requiredReason").takeIf(String::isNotBlank),
-        packageName = packageName,
-        assetName = json.optString("assetName").takeIf(String::isNotBlank),
-        fileSizeBytes = json.optLong("fileSizeBytes").takeIf { json.has("fileSizeBytes") && it > 0L },
-        checksumSha256 = json.optString("checksumSha256").trim().lowercase().takeIf(String::isNotBlank),
-      )
-    }
-  }
-
-  suspend fun downloadUpdate(release: UpdateManifest, destination: File, onProgress: (Long, Long?) -> Unit): Result<File> = withContext(Dispatchers.IO) {
-    runCatching {
-      destination.parentFile?.mkdirs()
-      client.newCall(Request.Builder().url(trustedUpdateUrl(release.apkUrl)).build()).execute().use { response ->
-        if (!response.isSuccessful) error("Update download failed with HTTP ${response.code}")
-        val body = response.body ?: error("The update download was empty")
-        val total = body.contentLength().takeIf { it > 0L } ?: release.fileSizeBytes
-        body.byteStream().use { input ->
-          FileOutputStream(destination).use { output ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            var downloaded = 0L
-            while (true) {
-              val count = input.read(buffer)
-              if (count < 0) break
-              output.write(buffer, 0, count)
-              downloaded += count
-              onProgress(downloaded, total)
-            }
-          }
-        }
-      }
-      release.checksumSha256?.let { expected ->
-        val digest = MessageDigest.getInstance("SHA-256")
-        destination.inputStream().use { input ->
-          val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-          while (true) {
-            val count = input.read(buffer)
-            if (count < 0) break
-            digest.update(buffer, 0, count)
-          }
-        }
-        val actual = digest.digest().joinToString("") { "%02x".format(it) }
-        require(actual.equals(expected, ignoreCase = true)) { "The downloaded update failed its integrity check" }
-      }
-      destination
-    }.onFailure { destination.delete() }
-  }
-
-  private fun trustedUpdateUrl(rawUrl: String): String {
-    require(rawUrl.isNotBlank()) { "The update service did not provide a download URL" }
-    val parsed = URI(rawUrl)
-    val allowedHosts = setOf(URI(apiBaseUrl).host.orEmpty(), "github.com", "objects.githubusercontent.com", "github-releases.githubusercontent.com")
-    require(parsed.scheme == "https" && parsed.host in allowedHosts) { "The update download URL is not trusted" }
-    return parsed.toString()
-  }
 
   /**
    * Posts a batch of client funnel events.
@@ -4093,12 +4045,18 @@ class StreamDekApiClient(context: Context? = null) {
     )
 
     if (!response.ok) {
-      val suspended = errorCodeOf(response.json) == "ACCOUNT_SUSPENDED"
-      endSession(
-        if (suspended) SessionEndReason.SUSPENDED else SessionEndReason.EXPIRED,
-        errorMessageOf(response.json)
-          ?: if (suspended) "This account has been suspended." else "Your session has ended. Please sign in again.",
-      )
+      // A rejected refresh token ends the session; a transient server error does not. The
+      // distinction matters because ending the session wipes the account-bound device data, and a
+      // single 500 or 429 from /auth/refresh must never do that.
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        val suspended = errorCodeOf(response.json) == "ACCOUNT_SUSPENDED"
+        endSession(
+          if (suspended) SessionEndReason.SUSPENDED else SessionEndReason.EXPIRED,
+          errorMessageOf(response.json)
+            ?: if (suspended) "This account has been suspended." else "Your session has ended. Please sign in again.",
+          sessionUid = current.user.uid,
+        )
+      }
       return null
     }
 
@@ -4109,11 +4067,18 @@ class StreamDekApiClient(context: Context? = null) {
 
     // The rotated token replaces the one that was spent. Keeping the old one would mean the next
     // renewal presents a used token, which the server reads as theft.
-    store.save(current.copy(token = token, refreshToken = rotated))
+    val renewed = current.copy(token = token, refreshToken = rotated)
+    store.save(renewed)
+    // The store is not the session the app is using: the in-memory copy still carries the dead
+    // token until this lands, so the renewal is announced rather than left to be re-read.
+    runCatching { onAccessTokenRenewed?.invoke(renewed) }
     return token
   }
 
-  private fun endSession(reason: SessionEndReason, message: String) {
+  private fun endSession(reason: SessionEndReason, message: String, sessionUid: String? = null) {
+    // Whose session this was, recorded before the store goes: the app needs it to tell a late
+    // expiry for an old sign-in apart from the session it holds now.
+    lastEndedSessionUid = sessionUid ?: sessionStore?.load()?.user?.uid
     // The stored session goes first: whatever the app does in response, the token must already be
     // gone, or a request already in flight can put it back.
     sessionStore?.clear()

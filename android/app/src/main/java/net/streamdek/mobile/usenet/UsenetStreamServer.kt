@@ -233,6 +233,20 @@ object UsenetPlayback {
         .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
         .build()
 
+    /**
+     * Serialises the register step of [open] and [release]. Two overlapping opens used to both
+     * register a session while only the last id was ever tracked, orphaning the first one's
+     * download and cache file; and an open that finished after [release] re-registered a session
+     * for a player that had already closed. The slow work (NZB download, first article) stays
+     * outside the lock — only claiming the current slot is serialised — and each open takes a
+     * sequence number on entry, so a superseded open aborts instead of registering. [release]
+     * runs on the main thread, so it never waits on the slow work either.
+     */
+    private val openLock = Any()
+
+    /** Latest sequence handed out; an open whose number is no longer the latest has been superseded. */
+    private var openSequence = 0L
+
     @Volatile private var currentSessionId: String? = null
 
     /**
@@ -241,6 +255,7 @@ object UsenetPlayback {
      * @return a `http://127.0.0.1:…` URL to hand the player
      */
     fun open(context: Context, nzbUrl: String, serverUris: List<String>): String {
+        val mySequence = synchronized(openLock) { ++openSequence }
         val servers = serverUris.mapNotNull(::parseNntpServer)
         require(servers.isNotEmpty()) { "This usenet source did not name a news server to read from." }
         val nzb = downloadNzb(nzbUrl)
@@ -257,7 +272,6 @@ object UsenetPlayback {
         val file = document.primaryVideoFile()
             ?: throw IOException("This usenet post contains no playable file.")
 
-        currentSessionId?.let(server::release)
         val sessionId = java.util.UUID.randomUUID().toString().replace("-", "")
         val cacheFile = File(File(context.cacheDir, "usenet").apply { mkdirs() }, "$sessionId.part")
         val session = UsenetStreamSession(sessionId, servers, cacheFile)
@@ -267,14 +281,43 @@ object UsenetPlayback {
             session.close()
             throw error
         }
-        currentSessionId = sessionId
-        return server.register(session)
+        // The previous session is fully released — connections closed, cache file deleted — before
+        // this one registers, under the same lock that claims the current slot, so two overlapping
+        // opens can never both be registered with only the last id tracked.
+        val url = synchronized(openLock) {
+            if (mySequence != openSequence) {
+                null
+            } else {
+                currentSessionId?.let(server::release)
+                try {
+                    server.register(session).also { currentSessionId = sessionId }
+                } catch (error: Throwable) {
+                    // The previous session is already gone and this one never registered: do not
+                    // leave its download running, and do not leave the slot pointing at it.
+                    currentSessionId = null
+                    session.close()
+                    throw error
+                }
+            }
+        } ?: run {
+            // A newer open — or a close — won while this one was downloading. This session never
+            // registered, so stop its download and drop its cache file rather than orphaning it.
+            session.close()
+            throw IllegalStateException("This usenet source was superseded by a newer one before it could play.")
+        }
+        return url
     }
 
     /** Called when playback stops, so the connections close and the cache file goes away. */
     fun release() {
-        currentSessionId?.let(server::release)
-        currentSessionId = null
+        // Claim the current session and invalidate any open still downloading, under one lock, so
+        // it aborts instead of registering after the player has closed. The close itself runs
+        // outside the lock: it can wait on the download workers.
+        val id = synchronized(openLock) {
+            ++openSequence
+            currentSessionId.also { currentSessionId = null }
+        }
+        id?.let(server::release)
     }
 
     private fun downloadNzb(nzbUrl: String): String {

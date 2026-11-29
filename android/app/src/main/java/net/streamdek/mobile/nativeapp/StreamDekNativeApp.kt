@@ -20,7 +20,6 @@ import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
-import android.provider.Settings
 import android.util.Log
 import android.view.TextureView
 import android.webkit.WebChromeClient
@@ -328,7 +327,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.AndroidViewModel
@@ -826,7 +824,6 @@ internal enum class SettingsRoute(@StringRes val titleRes: Int, @StringRes val s
   Account(R.string.settings_dest_account, R.string.settings_route_account_subtitle),
   Profiles(R.string.nav_profiles, R.string.settings_route_profiles_subtitle),
   BackupRestore(R.string.settings_m_backup_restore, R.string.settings_route_backup_restore_subtitle),
-  AppUpdates(R.string.settings_m_app_updates, R.string.settings_route_app_updates_subtitle),
 }
 /** How a tracking service is connected. Trakt and SIMKL use a device code; MDBList uses a key. */
 private enum class SyncAuthKind { DeviceCode, ApiKey }
@@ -1119,6 +1116,14 @@ private data class PlaybackUiSettings(
   val recommendationItemCount: Int = 1,
   val timingProvider: String = "introdb",
   val timingProviderFallbackEnabled: Boolean = true,
+  /** Dialogue enhancement and its per-profile audio settings. Profile-scoped like the rest of playback. */
+  val dialogueEnhancerEnabled: Boolean = false,
+  val audioEnhancerProfile: String = "Clear Dialogue",
+  val audioEnhancerVoiceDb: Float = 5.0f,
+  val audioEnhancerBassDb: Float = 0.0f,
+  val audioEnhancerLoudnessMb: Int = 350,
+  /** Keep audio playing when the app leaves the foreground. */
+  val backgroundPlaybackEnabled: Boolean = false,
 )
 
 /**
@@ -1503,7 +1508,7 @@ private data class AppUiState(
   val trailerCacheClearHours: Int = DEFAULT_TRAILER_CACHE_CLEAR_HOURS,
   val trailerCacheSizeBytes: Long = 0L,
   val trailerCacheLastClearedAt: Long = 0L,
-  val defaultAppCatalogsEnabled: Boolean = false,
+  val defaultAppCatalogsEnabled: Boolean = true,
   val homeCatalogRows: List<HomeCatalogRow> = emptyList(),
   /**
    * How [homeCatalogRows] is read: grouped under the source that offers each row, or as one freely
@@ -1518,14 +1523,6 @@ private data class AppUiState(
   val catalogNextPages: Map<String, Int> = emptyMap(),
   val fusionBadgeUrls: List<String> = listOf(DEFAULT_FUSION_BADGE_URL),
   val activeFusionBadgeUrl: String? = null,
-  val autoUpdateChecksEnabled: Boolean = false,
-  val updateChecking: Boolean = false,
-  val updateDownloading: Boolean = false,
-  val updateProgress: Float? = null,
-  val availableUpdate: UpdateManifest? = null,
-  val updatePromptVisible: Boolean = false,
-  val updateStatusMessage: UpdateMessage? = null,
-  val updateErrorMessage: String? = null,
   val fusionBadgeSources: Map<String, FusionBadgeSourceState> = emptyMap(),
   val errorMessage: String? = null,
   val infoMessage: String? = null,
@@ -1584,6 +1581,12 @@ private data class AppUiState(
   val recommendationItemCount: Int get() = playbackSettings.recommendationItemCount
   val timingProvider: String get() = playbackSettings.timingProvider
   val timingProviderFallbackEnabled: Boolean get() = playbackSettings.timingProviderFallbackEnabled
+  val dialogueEnhancerEnabled: Boolean get() = playbackSettings.dialogueEnhancerEnabled
+  val audioEnhancerProfile: String get() = playbackSettings.audioEnhancerProfile
+  val audioEnhancerVoiceDb: Float get() = playbackSettings.audioEnhancerVoiceDb
+  val audioEnhancerBassDb: Float get() = playbackSettings.audioEnhancerBassDb
+  val audioEnhancerLoudnessMb: Int get() = playbackSettings.audioEnhancerLoudnessMb
+  val backgroundPlaybackEnabled: Boolean get() = playbackSettings.backgroundPlaybackEnabled
   val appAppearance: AppAppearance get() = appearanceSettings.appAppearance
   val animationSpeed: AnimationSpeed get() = appearanceSettings.animationSpeed
   val appLanguage: String get() = appearanceSettings.appLanguage
@@ -1640,18 +1643,6 @@ private data class AppUiState(
 
   val navigationBehaviour: NavigationBehaviour
     get() = NavigationBehaviour.from(collapsibleNavigationEnabled, navigationCollapsesOnScroll, expandedHeadersScrollAware)
-}
-
-/**
- * A line of update status, as a resource id rather than a finished sentence.
- *
- * The update flow lives in the view model, which has no composition to read a resource from. Making
- * the state carry the id and its argument keeps English out of the model, and means the line is
- * resolved when it is drawn - so it is in whatever language the app is in, and it follows a
- * language change rather than being stuck in the one that was set when the check ran.
- */
-internal data class UpdateMessage(@StringRes val textRes: Int, val arg: String? = null) {
-  @Composable fun resolve(): String = arg?.let { stringResource(textRes, it) } ?: stringResource(textRes)
 }
 
 internal data class HomeRow(
@@ -2209,9 +2200,15 @@ private class AppSettingsStore(
     profilePrefs = DurableSettingsPreferences(openPreferences(profileSettingsStorageName(ownerKey)), profileSettingKeys.intersect(SettingsSyncRegistry.syncedKeys), diagnostic)
     if (!profilePrefs.contains("__profile_keys_migrated_v2")) {
       val editor = profilePrefs.edit()
-      // Repair the incomplete old allow-list even when a profile already contains other settings.
-      device.all.filterKeys { accountKey == legacyAccountKey && it in profileSettingKeys && !profilePrefs.contains(it) }
-        .forEach { (key, value) -> editor.putSetting(key, value) }
+      // Only a profile that already holds its own settings is repaired from the device file: a
+      // brand-new profile holds nothing, so copying into it would hand it the first profile's
+      // settings as if they were its own. A profile with no stored keys is skipped either way —
+      // it has no custom values to lose, and the marker is still set so this is not retried.
+      if (profilePrefs.all.keys.any { it in profileSettingKeys }) {
+        // Repair the incomplete old allow-list even when a profile already contains other settings.
+        device.all.filterKeys { accountKey == legacyAccountKey && it in profileSettingKeys && !profilePrefs.contains(it) }
+          .forEach { (key, value) -> editor.putSetting(key, value) }
+      }
       editor.putBoolean("__profile_keys_migrated_v2", true).commit()
     }
     account.migrateOnce()
@@ -2273,7 +2270,7 @@ private class AppSettingsStore(
       runAsForegroundService = prefs.getBoolean("torrent_run_foreground", false),
     ),
     trailerCacheClearHours = profilePrefs.getInt("trailer_cache_clear_hours", DEFAULT_TRAILER_CACHE_CLEAR_HOURS),
-    defaultAppCatalogsEnabled = profilePrefs.getBoolean("default_app_catalogs_enabled", false),
+    defaultAppCatalogsEnabled = profilePrefs.getBoolean("default_app_catalogs_enabled", true),
     homeCatalogRows = parseHomeCatalogRows(profilePrefs.getString("home_catalog_rows", null)),
     homeRows = HomeRowArrangement(
       mode = HomeRowMode.fromKey(profilePrefs.getString(HOME_ROW_MODE_PREFERENCE, null)),
@@ -2281,7 +2278,6 @@ private class AppSettingsStore(
     ),
     fusionBadgeUrls = parseFusionBadgeUrls(profilePrefs.getString("fusion_badge_urls", null)),
     activeFusionBadgeUrl = profilePrefs.getString("active_fusion_badge_url", null),
-    autoUpdateChecksEnabled = prefs.getBoolean("auto_update_checks", false),
     playbackSettings = state.playbackSettings.copy(
       pictureInPictureEnabled = prefs.getBoolean("pip_enabled", true),
       decoderMode = normalizeDecoderModeSetting(prefs.getString("decoder_mode", "HW+") ?: "HW+"),
@@ -2337,6 +2333,12 @@ private class AppSettingsStore(
       recommendationItemCount = profilePrefs.getInt("recommendation_item_count", 1).coerceIn(1, 2),
       timingProvider = profilePrefs.getString("timing_provider", "introdb").takeIf { it in setOf("introdb", "theintrodb") } ?: "introdb",
       timingProviderFallbackEnabled = profilePrefs.getBoolean("timing_provider_fallback_enabled", true),
+      dialogueEnhancerEnabled = profilePrefs.getBoolean("dialogue_enhancer_enabled", false),
+      audioEnhancerProfile = profilePrefs.getString("audio_enhancer_profile", "Clear Dialogue") ?: "Clear Dialogue",
+      audioEnhancerVoiceDb = profilePrefs.getFloat("audio_enhancer_voice_db", 5.0f),
+      audioEnhancerBassDb = profilePrefs.getFloat("audio_enhancer_bass_db", 0.0f),
+      audioEnhancerLoudnessMb = profilePrefs.getInt("audio_enhancer_loudness_mb", 350),
+      backgroundPlaybackEnabled = profilePrefs.getBoolean("background_playback_enabled", false),
     ),
     appearanceSettings = state.appearanceSettings.copy(
       appAppearance = runCatching { AppAppearance.valueOf(prefs.getString("app_appearance", AppAppearance.Dark.name) ?: AppAppearance.Dark.name) }.getOrDefault(AppAppearance.Dark),
@@ -2428,7 +2430,6 @@ private class AppSettingsStore(
   )
   }
 
-  fun saveAutoUpdateChecks(value: Boolean) { prefs.edit().putBoolean("auto_update_checks", value).apply() }
   fun saveAppAppearance(value: AppAppearance) { prefs.edit().putString("app_appearance", value.name).apply() }
   /** Device prefs, never [profilePrefs]: the choice belongs to the installation, not the profile. */
   fun saveAnimationSpeed(value: AnimationSpeed) { prefs.edit().putString(ANIMATION_SPEED_PREFERENCE, value.key).apply() }
@@ -3520,8 +3521,8 @@ internal val streamDekFeatureRowIds: Set<String> = streamDekFeatureRows.mapTo(mu
 
 internal fun builtinHomeCatalogCandidates(definitions: List<CatalogDefinition>): List<HomeCatalogRow> =
   definitions.ifEmpty { fallbackCatalogDefinitions }.map { definition ->
-    HomeCatalogRow(definition.id, definition.title, subtitleRes = R.string.home_row_provided_by_streamdek, builtin = true, enabled = false)
-  } + streamDekFeatureRows.map { it.copy(enabled = false) }
+    HomeCatalogRow(definition.id, definition.title, subtitleRes = R.string.home_row_provided_by_streamdek, builtin = true)
+  } + streamDekFeatureRows
 
 /**
  * Home rows offered by CloudStream providers' main pages.
@@ -3776,7 +3777,7 @@ internal fun mergeHomeCatalogRows(
    */
   fun resolve(row: HomeCatalogRow): HomeCatalogRow? {
     val candidate = candidates[row.id] ?: candidatesByMatchKey[homeCatalogRowMatchKey(row.id)]
-    if (candidate != null) return if (candidate.builtin) candidate.copy(enabled = false) else candidate.copy(enabled = row.enabled)
+    if (candidate != null) return candidate.copy(enabled = row.enabled)
     val addonId = homeCatalogRowAddonId(row.id)
     return when {
       // The add-on is installed and switched on, and no longer offers this catalogue. Gone.
@@ -3882,7 +3883,9 @@ internal fun applyHomeCatalogLayout(sections: List<MediaSection>, rows: List<Hom
   val sectionMap = sections.associateBy { it.id }
   return rows.mapNotNull { row ->
     if (!row.enabled) return@mapNotNull null
-    if (row.builtin) return@mapNotNull null
+    // StreamDek's own rows render only under the master switch. The parameter existed for
+    // exactly this and was never read, so the rows were dropped in every layout.
+    if (row.builtin && !defaultBuiltinsEnabled) return@mapNotNull null
     sectionMap[row.id]
   }
 }
@@ -4123,6 +4126,16 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     // Wired once, here, because the HTTP layer is what discovers a session has ended and this is
     // the only object that can do anything about it.
     client.onSessionEnded = ::onSessionEnded
+    // Renewal happens underneath the HTTP layer, so the new tokens are handed back here rather
+    // than left in the store for the in-memory session to keep missing.
+    client.onAccessTokenRenewed = { renewed ->
+      viewModelScope.launch {
+        val current = uiState.session
+        if (current != null && current.user.uid == renewed.user.uid) {
+          uiState = uiState.copy(session = renewed)
+        }
+      }
+    }
   }
 
   /**
@@ -4446,19 +4459,31 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       keys.filter { it.refreshToken == null && it.provider !in connected }.forEach { addDebridAccount(it.provider, it.apiKey) }
     }
 
+    override fun restoreStarted() {
+      restoreInProgress = true
+    }
+
+    override fun restoreFinished() {
+      restoreInProgress = false
+    }
+
     /** The guest migration's reload, for the same reason: see [runGuestDataMigration]. */
     override suspend fun reloadAfterRestore() {
-      appSettingsStore.importDeviceProjection()
-      PlaybackCodecOptions.initialize(getApplication())
-      AudioSyncOptions.initialize(getApplication())
-      uiState = appSettingsStore.applyTo(uiState)
-      applyAppNightMode(getApplication())
-      // Before the refresh below, which takes the account's preferences over the local ones.
-      pushCloudPreferencesNow()
-      refreshProfileScopedData()
-      activeOwnerKey()?.let { uploadMigratedGuestData(it) }
-      loadHome(force = true, silent = true)
-      loadDebridAccounts()
+      try {
+        appSettingsStore.importDeviceProjection()
+        PlaybackCodecOptions.initialize(getApplication())
+        AudioSyncOptions.initialize(getApplication())
+        uiState = appSettingsStore.applyTo(uiState)
+        applyAppNightMode(getApplication())
+        // Before the refresh below, which takes the account's preferences over the local ones.
+        pushCloudPreferencesNow()
+        refreshProfileScopedData()
+        activeOwnerKey()?.let { ownerKey -> uploadMigratedGuestData(ownerKey, ownerKey, uiState.activeProfileId) }
+        loadHome(force = true, silent = true)
+        loadDebridAccounts()
+      } finally {
+        restoreInProgress = false
+      }
     }
   }
 
@@ -4539,6 +4564,17 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
 
   private var searchRequestGeneration: Long = 0L
   private var streamRequestGeneration: Long = 0L
+  /**
+   * A backup restore (or undo) is rewriting settings on disk. While it is set, the foreground
+   * refresh, the account watcher and any direct reconcile must not read the account's values
+   * over the ones just restored, and local edits must not flush until the reload has re-read
+   * and re-uploaded them. Set by [BackupViewModelHost.restoreStarted] before the engine
+   * commits, cleared at the end of [BackupViewModelHost.reloadAfterRestore] — always, so a
+   * failed reload cannot stall sync. The reload's own upload ([pushCloudPreferencesNow])
+   * flushes directly and is not gated by this.
+   */
+  @Volatile
+  private var restoreInProgress = false
   private var playbackRequestGeneration: Long = 0L
   private var watchlistMutationGeneration: Long = 0L
   private var addonMutationGeneration: Long = 0L
@@ -4799,6 +4835,10 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       // Already signed out: a second ended session is one late response from a request that was
       // already in flight, and re-running the teardown would wipe a sign-in in progress.
       if (uiState.session == null) return@launch
+      // A late expiry for the account that just signed out must not tear down the account that
+      // signed in since: the ended session is identified by uid, not by merely existing.
+      val endedUid = apiClient.lastEndedSessionUid
+      if (endedUid != null && uiState.session?.user?.uid != endedUid) return@launch
       signOut()
       uiState = uiState.copy(
         errorMessage = message,
@@ -4839,12 +4879,12 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     // A sign-in leaves a guest identity behind exactly as a registration does. This device may have
     // been somebody's StreamDek for months before the account it is about to be pointed at existed,
     // and that setup is no less theirs for the account having been made on a different device.
-    submitAuth(guestDataOwnerKey = departingGuestOwnerKey()) { apiClient.login(email, password) }
+    submitAuth(guestDataOwnerKey = departingGuestOwnerKey(), rememberSession = rememberSession) { apiClient.login(email, password) }
   }
 
   fun signUp(email: String, password: String, rememberSession: Boolean) {
     rememberAuthEmail(email)
-    submitAuth(guestDataOwnerKey = departingGuestOwnerKey()) { apiClient.register(email, password) }
+    submitAuth(guestDataOwnerKey = departingGuestOwnerKey(), rememberSession = rememberSession) { apiClient.register(email, password) }
   }
 
   /**
@@ -4859,21 +4899,24 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   private fun departingGuestOwnerKey(): String? =
     if (uiState.session != null) null else activeOwnerKey()
 
-  fun requestPasswordReset(email: String) {
+  fun requestPasswordReset(email: String, onSent: () -> Unit = {}) {
     launchWork(
-      onStart = { uiState = uiState.copy(errorMessage = null, infoMessage = null) },
+      onStart = { uiState = uiState.copy(authSubmitting = true, errorMessage = null, infoMessage = null) },
       block = { apiClient.requestPasswordReset(email) },
       onSuccess = { code ->
-        // A development backend hands the code straight back instead of emailing it; production
-        // never does. Showing it is what makes a local build testable without a mailbox.
         uiState = uiState.copy(
+          authSubmitting = false,
           infoMessage = if (code.isNullOrBlank()) {
             "We emailed you a reset code. It expires in 15 minutes."
           } else {
             "Reset code: $code"
           },
         )
+        // The code step opens only once the code was actually requested: advancing on the tap
+        // sent the viewer to a step for a code that was never sent.
+        onSent()
       },
+      onFailure = { message -> uiState = uiState.copy(authSubmitting = false, errorMessage = message) },
     )
   }
 
@@ -4886,12 +4929,15 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
    */
   fun confirmPasswordReset(email: String, token: String, newPassword: String) {
     launchWork(
-      onStart = { uiState = uiState.copy(errorMessage = null, infoMessage = null) },
+      onStart = { uiState = uiState.copy(authSubmitting = true, errorMessage = null, infoMessage = null) },
       block = { apiClient.confirmPasswordReset(email, token, newPassword) },
       onSuccess = {
         uiState = uiState.copy(infoMessage = routineNotice(strings.getString(R.string.notice_password_updated)))
         signIn(email, newPassword, true)
       },
+      // Without this the button's submitting guard never engages on this step either, and a
+      // double-tap spends the code twice.
+      onFailure = { message -> uiState = uiState.copy(authSubmitting = false, errorMessage = message) },
     )
   }
 
@@ -5357,6 +5403,17 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         uiState = uiState.copy(streamLoading = true, nextEpisodeLoading = true, nextEpisodeLoadingLabel = label, errorMessage = null)
       },
       block = {
+        // A media server series carries on from its own server, not from TMDB and the add-ons:
+        // fetchSeason on an sd-media: id finds nothing, and the add-on search has no server id.
+        val mediaServerRef = detailMediaServerRef?.takeIf { it.encode() == detail.id }
+        if (mediaServerRef != null) {
+          val provider = mediaServers.providerFor(mediaServerRef)
+            ?: return@launchWork Result.failure(IllegalStateException(strings.getString(R.string.plex_title_unavailable)))
+          val target = sameSeasonTarget ?: provider.season(mediaServerRef, adjacentSeason!!)?.let { episodes ->
+            if (direction > 0) episodes.minByOrNull { it.episodeNumber } else episodes.maxByOrNull { it.episodeNumber }
+          } ?: return@launchWork Result.failure(IllegalStateException("No adjacent episode was found."))
+          return@launchWork Result.success(target to provider.streams(mediaServerRef, target.asMediaServerEpisode(), mediaServerPlaybackContext()))
+        }
         val target = sameSeasonTarget ?: apiClient.fetchSeason(detail.id, adjacentSeason!!)
           .getOrElse { return@launchWork Result.failure(it) }
           .let { episodes -> if (direction > 0) episodes.minByOrNull { it.episodeNumber } else episodes.maxByOrNull { it.episodeNumber } }
@@ -5444,10 +5501,22 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     preparingNextEpisode = true
     nextEpisodePreparationJob = viewModelScope.launch {
       runCatching {
-        val target = loadedTarget ?: apiClient.fetchSeason(detail.id, nextSeason!!).getOrThrow().minByOrNull { it.episodeNumber }
-          ?: error("The next season has no playable episodes.")
-        val ids = streamLookupIds(detail).distinct().map { "$it:${target.seasonNumber}:${target.episodeNumber}" }
-        val ranked = rankedProfileStreams(mediaStreamsOnly(fetchStreamsForPlayback("series", ids, episode = target).getOrThrow(), detail))
+        // A media server series is sourced from its own server, not from TMDB and the add-ons.
+        val mediaServerRef = detailMediaServerRef?.takeIf { it.encode() == detail.id }
+        val target = loadedTarget ?: if (mediaServerRef != null) {
+          val provider = mediaServers.providerFor(mediaServerRef) ?: error(strings.getString(R.string.plex_title_unavailable))
+          provider.season(mediaServerRef, nextSeason!!)?.minByOrNull { it.episodeNumber }
+        } else {
+          apiClient.fetchSeason(detail.id, nextSeason!!).getOrThrow().minByOrNull { it.episodeNumber }
+        } ?: error("The next season has no playable episodes.")
+        val streams = if (mediaServerRef != null) {
+          val provider = mediaServers.providerFor(mediaServerRef) ?: error(strings.getString(R.string.plex_title_unavailable))
+          provider.streams(mediaServerRef, target.asMediaServerEpisode(), mediaServerPlaybackContext())
+        } else {
+          val ids = streamLookupIds(detail).distinct().map { "$it:${target.seasonNumber}:${target.episodeNumber}" }
+          fetchStreamsForPlayback("series", ids, episode = target).getOrThrow()
+        }
+        val ranked = rankedProfileStreams(mediaStreamsOnly(streams, detail))
         val binge = currentStream?.bingeGroup?.takeIf { it.isNotBlank() }?.let { group -> ranked.firstOrNull { it.bingeGroup == group } }
         val matching = currentStream?.let { source -> ranked.firstOrNull { it.addonId == source.addonId && it.quality == source.quality } }
         val selected = (if (player.preferBingeGroup) binge ?: matching ?: ranked.firstOrNull() else ranked.firstOrNull())
@@ -5499,7 +5568,10 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         // Renaming happens here, at the one place linked TVs enter app state, so every picker
         // that offers a TV shows the user's own label without knowing about the override store.
         .onSuccess { devices -> uiState = uiState.copy(handoffDevices = devices.filterNot { it.isCurrent }.map(::withTvDisplayName)) }
-        .onFailure { uiState = uiState.copy(handoffDevices = emptyList()) }
+        // A failed refresh keeps the last-known list: an unreachable server is not evidence
+        // the TVs unlinked, and emptying the picker for it strands a handoff the viewer
+        // could still have sent.
+        .onFailure { }
     }
   }
 
@@ -5673,7 +5745,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
               .onFailure { Log.w("StreamDekCloudStream", "Home row '${target.page.name}' from ${target.provider.name} failed: ${generateSequence(it) { cause -> cause.cause }.joinToString(" <- ") { cause -> "${cause.javaClass.simpleName}: ${cause.message}" }}", it) }
               .getOrNull()
               ?.takeIf { it.isNotEmpty() }
-              ?.let { items -> MediaSection(id = row.id, title = row.title, items = items.take(CLOUDSTREAM_ROW_MAX_ITEMS)) }
+              // The source is stamped on the items so "View All" can page this row through the
+              // same provider instead of treating it as a row with no source.
+              ?.let { items -> MediaSection(id = row.id, title = row.title, items = items.take(CLOUDSTREAM_ROW_MAX_ITEMS).map { it.copy(sourceAddonId = cloudStreamRowSourceId(target.provider.name)) }) }
           }
         }
       }.awaitAll().filterNotNull()
@@ -5705,6 +5779,11 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       mergeHomeCatalogRows(uiState.homeCatalogRows, uiState.addons, definitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()))
     }
     homeLoadGeneration += 1
+    // A Home load that succeeded is a new chance for the hero logos and add-on ratings: a
+    // failure recorded while the network was down must not suppress them forever, and the
+    // resolvers only take twelve at a time, so a retry here is bounded either way.
+    heroLogoFailedKeys.clear()
+    addonRatingFailedKeys.clear()
     val layout = homeLayoutSections(sections, mergedRows)
     // A reload that brings back exactly what is on screen changes nothing a viewer can see, so it
     // should not cost them anything either: publishing equal rows still recomposed all of Home.
@@ -5752,8 +5831,10 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   /** The parts of the add-on list Home's rows depend on. Anything else can change without a reload. */
   private fun addonHomeSignature(addons: List<InstalledAddon>): String =
     // Only add-ons that publish catalogues can put rows on Home, so only they count.
+    // The catalog name is part of the signature: a rename changes what Home shows, so it
+    // must trigger a reload the way adding or removing a catalog does.
     addons.filter { it.enabled && it.manifest.catalogs.isNotEmpty() }.joinToString("|") { addon ->
-      addon.id + ":" + addon.manifest.catalogs.joinToString(",") { catalog -> catalog.type + "/" + catalog.id }
+      addon.id + ":" + addon.manifest.catalogs.joinToString(",") { catalog -> catalog.type + "/" + catalog.id + "/" + catalog.name }
     }
 
   /**
@@ -5983,7 +6064,22 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
 
   fun search(query: String) {
     val normalized = query.trim()
-    if (normalized.length < 2) return
+    if (normalized.length < 2) {
+      // A query too short to search on leaves the last search's results on screen, which is
+      // worse than an empty list: they are answers to a query the viewer no longer has. The
+      // generation bump retires searches already in flight so their late answers cannot put
+      // the stale results back.
+      ++searchRequestGeneration
+      uiState = uiState.copy(
+        searchLoading = false,
+        searchResultQuery = normalized,
+        searchResults = emptyList(),
+        addonSearchResults = emptyList(),
+        addonSearchLoading = false,
+        pluginSearch = PluginSearchState(),
+      ).withMediaServer { it.copy(searchResults = emptyList()) }
+      return
+    }
     val generation = ++searchRequestGeneration
     uiState = uiState.copy(searchLoading = true, errorMessage = null)
     viewModelScope.launch {
@@ -5999,7 +6095,15 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         }
         .onFailure { error ->
           if (generation == searchRequestGeneration) {
-            uiState = uiState.copy(searchLoading = false, searchResultQuery = normalized, errorMessage = error.message ?: "Search failed.")
+            // A failed catalogue search must not raise a global error when another source
+            // already answered: the viewer has results, and an error banner on top of them
+            // reads as if the whole search failed.
+            val otherResultsExist = uiState.addonSearchResults.isNotEmpty() || uiState.pluginSearch.results.isNotEmpty() || uiState.mediaServerSearchResults.isNotEmpty()
+            uiState = uiState.copy(
+              searchLoading = false,
+              searchResultQuery = normalized,
+              errorMessage = if (otherResultsExist) null else error.message ?: "Search failed.",
+            )
           }
         }
     }
@@ -6133,6 +6237,30 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
         }
       }
+    } else if (isCloudStreamHomeRowId(rowId)) {
+      // A CloudStream main-page row pages through the provider's own main page, one page at a
+      // time. The first page is what Home showed, so the cursor starts at page 2 (or at the
+      // page the item count implies when the row was short).
+      val target = resolveCloudStreamHomeRow(rowId, loadedCloudStreamProviders())
+      if (target == null) {
+        android.util.Log.d("StreamDekPaging", "loadMoreRowItems row=$rowId: CloudStream provider no longer loaded")
+        emptyList()
+      } else {
+        val page = uiState.catalogNextPages[rowId] ?: ((skip / CLOUDSTREAM_ROW_MAX_ITEMS) + 1)
+        val sourceId = cloudStreamRowSourceId(target.provider.name)
+        android.util.Log.d("StreamDekPaging", "loadMoreRowItems row=$rowId: CloudStream path page=$page skip=$skip")
+        runCatching { CloudStreamProviderBridge.mainPageItems(target.provider, target.page, page) }
+          .onFailure { android.util.Log.w("StreamDekPaging", "mainPageItems failed row=$rowId page=$page", it) }
+          .onSuccess { result ->
+            // Only a page that produced something moves the cursor on; an empty answer means
+            // the end of the row, and "View All" stops asking.
+            if (result.isNotEmpty()) {
+              uiState = uiState.copy(catalogNextPages = uiState.catalogNextPages + (rowId to page + 1))
+            }
+          }
+          .map { items -> items.map { it.copy(sourceAddonId = sourceId) } }
+          .getOrDefault(emptyList())
+      }
     } else if (addonId != null) {
       val addon = uiState.addons.firstOrNull { it.id == addonId && it.enabled }
       if (addon == null) {
@@ -6179,7 +6307,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     return fetched
   }
   fun resumeContinueWatching(item: MediaItem, onUnavailable: () -> Unit): Boolean {
-    if (uiState.playerLaunching) return true
+    // False, not true: the player is busy, so nothing was resumed, and the caller falls back
+    // to opening the detail page. Returning true here swallowed the tap entirely.
+    if (uiState.playerLaunching) return false
     // streamLoading is also used by an ordinary detail page. It can still be true after the
     // viewer has returned Home, and must not turn a Continue Watching tap into a silent no-op.
     // Likewise, retire an orphaned resume left by a failed/empty metadata response before starting
@@ -6923,7 +7053,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           if (detailMediaServerRef != mediaServerRef) return@launchWork
           uiState = uiState.copy(seasonLoading = false, selectedSeasonEpisodes = episodes, selectedSeasonNumber = seasonNumber)
           val episode = episodes.firstOrNull { it.episodeNumber == preferredEpisodeNumber }
-            ?: episodes.firstOrNull()
+            // Only fall back to the first episode when no episode was asked for: a requested
+            // episode that is not in this season must never silently play a different one.
+            ?: if (preferredEpisodeNumber == null) episodes.firstOrNull() else null
             ?: pendingDirectContinueEpisode?.takeIf { it.seasonNumber == seasonNumber }
           episode?.let {
             if (!resumeKnownSource || !playPendingContinue(uiState.detail ?: return@let, it)) loadStreamsForCurrentDetail(it)
@@ -6940,7 +7072,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       val episodes = detailLocalEpisodes.filter { it.seasonNumber == seasonNumber }.sortedBy(EpisodeItem::episodeNumber)
       uiState = uiState.copy(seasonLoading = false, selectedSeasonEpisodes = episodes, selectedSeasonNumber = seasonNumber, errorMessage = null)
       val episode = episodes.firstOrNull { it.episodeNumber == preferredEpisodeNumber }
-        ?: episodes.firstOrNull()
+        // Only fall back to the first episode when no episode was asked for: a requested
+        // episode that is not in this season must never silently play a different one.
+        ?: if (preferredEpisodeNumber == null) episodes.firstOrNull() else null
         ?: pendingDirectContinueEpisode?.takeIf { it.seasonNumber == seasonNumber }
       episode?.let {
         if (!resumeKnownSource || !playPendingContinue(uiState.detail ?: return@let, it)) loadStreamsForCurrentDetail(it)
@@ -6953,7 +7087,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       onSuccess = { episodes ->
         uiState = uiState.copy(seasonLoading = false, selectedSeasonEpisodes = episodes, selectedSeasonNumber = seasonNumber)
         val episode = episodes.firstOrNull { it.episodeNumber == preferredEpisodeNumber }
-          ?: episodes.firstOrNull()
+          // Only fall back to the first episode when no episode was asked for: a requested
+          // episode that is not in this season must never silently play a different one.
+          ?: if (preferredEpisodeNumber == null) episodes.firstOrNull() else null
           ?: pendingDirectContinueEpisode?.takeIf { it.seasonNumber == seasonNumber }
         episode?.let {
           if (!resumeKnownSource || !playPendingContinue(uiState.detail ?: return@let, it)) loadStreamsForCurrentDetail(it)
@@ -7059,6 +7195,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           availableStreams = rankedProfileStreams(streams),
           selectedEpisode = episode,
         )
+        markDebridCachedStreams(generation)
       }
       return
     }
@@ -7132,6 +7269,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         selectedEpisode = episode,
         errorMessage = if (streams.isEmpty() && addons.isEmpty()) strings.getString(R.string.plex_title_unavailable) else null,
       )
+      markDebridCachedStreams(generation)
       if (addons.isNotEmpty()) loadAddonSourcesForMediaServerTitle(detail, episode, generation, streams, addons, label)
     }
   }
@@ -7194,6 +7332,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
             selectedEpisode = episode,
             errorMessage = if (all.isEmpty() && pending.isEmpty()) strings.getString(R.string.plex_title_unavailable) else null,
           )
+          // The add-on half arrives after the server's own streams: only now is the whole
+          // list in, so only now can cached badges (and their ranking points) be marked.
+          if (pending.isEmpty()) markDebridCachedStreams(generation)
         }
       }
     }
@@ -7497,8 +7638,10 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
    * subscription, so there is nothing to gate.
    */
   private fun markDebridCachedStreams(generation: Long) {
-    val session = uiState.session ?: return
-    if (uiState.debridAccounts.none { it.enabled }) return
+    val session = uiState.session
+    // Device keys mark streams without an account, the same as playback resolves without one.
+    val deviceDebrid = deviceDebrid()
+    if (deviceDebrid == null && (session == null || uiState.debridAccounts.none { it.enabled })) return
     // Streams fetched through StreamDek's servers already carry their markers.
     val hashes = uiState.availableStreams
       .filter { it.cachedBy.isEmpty() }
@@ -7518,10 +7661,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     viewModelScope.launch {
       // Same split as playback: a device that streams directly asks its own providers, so no list
       // of what this viewer is looking at goes anywhere it does not have to.
-      val deviceDebrid = deviceDebrid()
       val answer = if (deviceDebrid != null) {
         runCatching { deviceDebrid.checkCacheAll(hashes, releaseNames) }
-      } else if (uiState.serverSideStreamsEnabled) {
+      } else if (session != null && uiState.serverSideStreamsEnabled) {
         apiClient.fetchDebridCachedHashes(session, hashes, releaseNames)
       } else {
         return@launch
@@ -7847,6 +7989,14 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   private suspend fun resolvePlayback(stream: AddonStream, detail: MediaDetail, episode: EpisodeItem?, remembered: Boolean = false): Result<ResolvedPlayback> = runCatching {
     val playbackStream = refreshStreamForPlayback(stream, detail, episode, remembered)
     val directUrl = playbackStream.url?.takeIf { it.isNotBlank() && !it.startsWith("magnet:", ignoreCase = true) }
+    // A `.torrent` file is not playable media: a provider link to one carries no info hash,
+    // and handing the file itself to the player only fails there, cryptically. Refused here
+    // with a plain message instead; fetching the file to extract its hash is the follow-up.
+    val torrentFileUrl = directUrl?.substringBefore('?')?.substringBefore('#')
+      ?.endsWith(".torrent", ignoreCase = true) == true
+    if (torrentFileUrl) {
+      throw IllegalStateException("This source is a .torrent file, not a playable stream. It cannot be played directly.")
+    }
     if (directUrl != null) {
       val shouldPrepareBridgeHls = detailLocalStreamId != null && playbackStream.requestHeaders.isNotEmpty()
       val preparedUrl = if (shouldPrepareBridgeHls) {
@@ -7876,12 +8026,14 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     var debridDownloading: DebridDownloadingException? = null
 
     val maxSizeBytes = uiState.maxFileSizeGb.takeIf { it > 0 }?.toLong()?.times(1024L * 1024L * 1024L)
-    if (uiState.session != null && uiState.debridAccounts.any { it.enabled }) {
+    // Device keys resolve without an account: the gate is the keys, not the session. A viewer
+    // signed out with keys on the device still plays; only the server path needs the session.
+    val deviceDebrid = deviceDebrid()
+    val session = uiState.session
+    if (deviceDebrid != null || (session != null && uiState.debridAccounts.any { it.enabled })) {
       // Streaming directly means this device talks to its own premium services, so the provider
       // sees the viewer's address rather than one StreamDek server address shared by everyone.
       // The server path exists only when this account explicitly enabled Server-Side Streaming.
-      val deviceDebrid = deviceDebrid()
-
       if (deviceDebrid != null) {
         val magnet = buildPeerMagnet(playbackStream, infoHash)
         android.util.Log.d(
@@ -7907,8 +8059,8 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         } else {
           resolution.failures.firstOrNull()?.let { lastFailure = IllegalStateException(it.message) }
         }
-      } else if (uiState.serverSideStreamsEnabled) {
-        apiClient.resolveStream(uiState.session!!, playbackStream, maxSizeBytes)
+      } else if (session != null && uiState.serverSideStreamsEnabled) {
+        apiClient.resolveStream(session, playbackStream, maxSizeBytes)
           .onFailure { error ->
             lastFailure = error
             (error as? DebridDownloadingException)?.let { debridDownloading = it }
@@ -7927,7 +8079,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       "StreamDekPeer",
       "debrid produced nothing for $infoHash; peer-to-peer mode=${torrentSettings.streamingMode} enabled=${torrentSettings.enabled}",
     )
-    if (torrentSettings.streamingMode == "server") {
+    // Server mode with peer-to-peer switched off is a dead end, not a fallback: there is no
+    // engine to fall back to, and starting one would ignore the viewer's choice.
+    if (torrentSettings.enabled && torrentSettings.streamingMode == "server") {
       ensurePeerEngineReady(torrentSettings.toServiceConfig())
         .onFailure {
           android.util.Log.w("StreamDekPeer", "engine did not come up: ${it.message}")
@@ -7974,6 +8128,23 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     val raw = "v2|$owner|$enabledAddons|$owner|$accounts|$owner|${activeOwnerKey() ?: ""}"
     val md = MessageDigest.getInstance("SHA-256")
     return md.digest(raw.toByteArray(StandardCharsets.UTF_8)).joinToString("") { "%02x".format(it) }
+  }
+
+  /**
+   * Tells the media server which of its offered streams actually started playing, so its
+   * session names the played mode and media source instead of the first option offered.
+   * Only for titles the server itself (or a server copy of a catalogue title) supplied; a
+   * stream with no server behind it has nothing to correct. Failures are swallowed: the
+   * note is bookkeeping for the server, never a reason to stop playback.
+   */
+  private suspend fun notePlayedMediaServerStream(stream: AddonStream, detail: MediaDetail, episode: EpisodeItem?) {
+    val (ref, target) = MediaServerReference.decode(detail.id)
+      ?.let { it to episode.asMediaServerEpisode() }
+      ?: catalogueMediaServerStreams[addonStreamPlaybackIdentity(stream)]?.let { it.ref to it.episode }
+      ?: return
+    val provider = mediaServers.providerFor(ref) ?: return
+    runCatching { provider.notePlayedStream(ref, target, stream) }
+      .onFailure { Log.w("StreamDekMediaServer", "Could not record played stream for ${ref.serverId}", it) }
   }
 
   fun playStream(
@@ -8050,11 +8221,15 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         )
       },
       block = {
-        if (retainedUrl != null) {
+        val resolved = if (retainedUrl != null) {
           Result.success(ResolvedPlayback(retainedUrl, stream))
         } else {
           resolvePlayback(stream, detail, selectedEpisode, remembered)
         }
+        // The stream that actually plays, named to its server before the session is built:
+        // failover re-enters playStream, so a rolled-on source is noted again in its turn.
+        resolved.getOrNull()?.let { playback -> notePlayedMediaServerStream(playback.stream, detail, selectedEpisode) }
+        resolved
       },
       onSuccess = success@ { playback ->
         if (requestGeneration != playbackRequestGeneration || !attempt.owns(detail, selectedEpisode)) return@success
@@ -8320,6 +8495,12 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           }
           // Only the provider a CloudStream-described page came from knows its title, live or not.
           cloudStreamOrigin != null -> runCatching {
+            // A series with no chosen episode must not play here: the provider's origin page
+            // answers for the series, and without an episode that resolves to its first one —
+            // the same fail-closed guard the media-server branch above has.
+            if (detail.type == "tv" && !uiState.detailIsLive && selectedEpisode == null) {
+              throw IllegalStateException(strings.getString(R.string.error_choose_episode_first))
+            }
             withContext(Dispatchers.IO) {
               CloudStreamProviderBridge.originStreams(cloudStreamOrigin.provider, cloudStreamOrigin.url, selectedEpisode?.seasonNumber, selectedEpisode?.episodeNumber)
             }
@@ -8457,8 +8638,14 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     launchWork(
       onStart = { uiState = uiState.copy(profilesLoading = true, errorMessage = null) },
       block = { apiClient.createProfile(session, name) },
-      onSuccess = { profile ->
+      onSuccess = createDefault@ { profile ->
         creatingDefaultProfile = false
+        // A sign-out while this was in flight leaves a signed-out account's profile landing in
+        // guest state. The session is checked the way refreshProfiles checks it.
+        if (uiState.session?.user?.uid != session.user.uid) {
+          uiState = uiState.copy(profilesLoading = false)
+          return@createDefault
+        }
         guestMigrationJournal.markFreshProfile(watchedOwnerKey(session, profile.id))
         profileSelectionStore.save(session.user.uid, profile.id)
         uiState = uiState.copy(
@@ -8502,8 +8689,14 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     launchWork(
       onStart = { uiState = uiState.copy(profilesLoading = true, errorMessage = null) },
       block = { apiClient.verifyProfilePin(session, profileId, pin) },
-      onSuccess = { valid ->
+      onSuccess = pin@ { valid ->
         if (valid) {
+          // Same session guard as the profile creates: a sign-out while the PIN was being
+          // verified must not land the old account's profile in guest state.
+          if (uiState.session?.user?.uid != session.user.uid) {
+            uiState = uiState.copy(profilesLoading = false)
+            return@pin
+          }
           profileSelectionStore.save(session.user.uid, profileId)
           uiState = uiState.copy(profilesLoading = false, activeProfileId = profileId, showProfilePicker = false, pinPromptProfileId = null, pinPromptProfileName = null, profileTransitioning = true)
           refreshProfileScopedData()
@@ -8544,7 +8737,13 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     launchWork(
       onStart = { uiState = uiState.copy(profilesLoading = true, errorMessage = null) },
       block = { apiClient.createProfile(session, normalized, avatarIndex) },
-      onSuccess = { profile ->
+      onSuccess = create@ { profile ->
+        // Same session guard as refreshProfiles: a sign-out while the create was in flight
+        // must not land the old account's profile in guest state.
+        if (uiState.session?.user?.uid != session.user.uid) {
+          uiState = uiState.copy(profilesLoading = false)
+          return@create
+        }
         val profiles = uiState.profiles + profile
         // Made here and never opened: a guest setup brought into it may replace its defaults.
         guestMigrationJournal.markFreshProfile(watchedOwnerKey(session, profile.id))
@@ -8633,9 +8832,16 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       onStart = { uiState = uiState.copy(addonsLoading = true, errorMessage = null) },
       block = {
         // Local add-ons have no server keeping their manifest fresh, so "refresh" re-fetches
-        // each one directly from the device before merging in the backend-managed list.
-        LocalAddonManager.list().forEach { local -> runCatching { LocalAddonManager.refresh(local.id) } }
-        apiClient.fetchAddons(uiState.session, uiState.activeProfileId)
+        // each one directly from the device. That used to run one by one in front of the
+        // backend fetch, so one unreachable LAN add-on held the whole refresh up for its
+        // full timeout — and each further one added another 30s. Now the local re-fetch
+        // runs beside the backend fetch, each manifest capped at 5s.
+        coroutineScope {
+          val backend = async { apiClient.fetchAddons(uiState.session, uiState.activeProfileId) }
+          val locals = async { runCatching { LocalAddonManager.refreshAll() } }
+          locals.await()
+          backend.await()
+        }
       },
       onSuccess = { addons ->
         publishAddonList(addons, homeLoadSilent = false)
@@ -9469,10 +9675,13 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       DebridAccount(provider = key.provider, enabled = key.enabled, priority = key.priority, username = key.username)
     }
 
-  private fun applyLocalDebridKeys(keys: List<DebridKeyStore.StoredKey>) {
-    DebridKeyStore.save(getApplication(), keys.mapIndexed { index, key -> key.copy(priority = index) })
+  private fun applyLocalDebridKeys(keys: List<DebridKeyStore.StoredKey>): Boolean {
+    val saved = DebridKeyStore.save(getApplication(), keys.mapIndexed { index, key -> key.copy(priority = index) })
+    // A failed save leaves the old keys on disk: the state below must not claim the new ones.
+    if (!saved) return false
     deviceDebridManager = null
     uiState = uiState.copy(debridLoading = false, debridAccounts = localDebridAccounts())
+    return true
   }
 
   /**
@@ -9701,7 +9910,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   private suspend fun storeRealDebridCredentials(credentials: RealDebridDeviceAuth.Credentials) {
     val existing = DebridKeyStore.load(getApplication()).filterNot { it.provider == "real-debrid" }
     val username = runCatching { RealDebridClient(credentials.accessToken).validate() }.getOrNull()?.username
-    DebridKeyStore.save(
+    val stored = DebridKeyStore.save(
       getApplication(),
       existing + DebridKeyStore.StoredKey(
         provider = "real-debrid",
@@ -9714,9 +9923,34 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         oauthClientSecret = credentials.clientSecret,
       ),
     )
+    if (!stored) {
+      // The key never reached the device store: saying "Connected" would promise a service
+      // that is not there.
+      uiState = uiState.copy(
+        debridLoading = false,
+        debridSignIn = uiState.debridSignIn?.copy(waiting = false, outcome = "Real-Debrid could not be saved on this device."),
+      )
+      return
+    }
     deviceDebridManager = null
     if (uiState.debridCloudSync) {
-      uiState.session?.let { session -> apiClient.addDebridAccount(session, "real-debrid", credentials.accessToken) }
+      // The cloud add is awaited, not fired and forgotten: writing back the list as it was
+      // before this sign-in is what made the new account vanish from the page until the next
+      // reload, and a failed add must say so instead of "Connected".
+      val session = uiState.session
+      if (session != null) {
+        val added = apiClient.addDebridAccount(session, "real-debrid", credentials.accessToken)
+        if (added.isFailure) {
+          uiState = uiState.copy(
+            debridLoading = false,
+            debridSignIn = uiState.debridSignIn?.copy(
+              waiting = false,
+              outcome = added.exceptionOrNull()?.message ?: "Real-Debrid could not be added.",
+            ),
+          )
+          return
+        }
+      }
       loadDebridAccounts()
     }
     uiState = uiState.copy(
@@ -9747,7 +9981,13 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       while (System.currentTimeMillis() < deadline) {
         delay(intervalSeconds * 1000L)
         if (uiState.debridSignIn == null) return@launch
-        when (val poll = PremiumizeDeviceAuth.poll(BuildConfig.PREMIUMIZE_CLIENT_ID, started.deviceCode)) {
+        // The poll's own HTTP call throws on a network failure, and an uncaught throw here
+        // cancels this launch and strands the card at waiting=true with no error.
+        val poll = runCatching { PremiumizeDeviceAuth.poll(BuildConfig.PREMIUMIZE_CLIENT_ID, started.deviceCode) }.getOrElse { error ->
+          uiState = uiState.copy(debridSignIn = uiState.debridSignIn?.copy(waiting = false, outcome = error.message ?: "Premiumize could not be reached."))
+          return@launch
+        }
+        when (poll) {
           is PremiumizeDeviceAuth.Poll.Authorized -> {
             if (uiState.debridCloudSync) addDebridAccount("premiumize", poll.accessToken)
             else addDebridAccountOnDevice("premiumize", poll.accessToken)
@@ -9783,9 +10023,13 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         return@launch
       }
       val existing = DebridKeyStore.load(getApplication()).filterNot { it.provider == provider }
-      applyLocalDebridKeys(
-        existing + DebridKeyStore.StoredKey(provider, apiKey, existing.size, true, validation.username),
-      )
+      if (!applyLocalDebridKeys(
+          existing + DebridKeyStore.StoredKey(provider, apiKey, existing.size, true, validation.username),
+        )
+      ) {
+        showDebridNotice("Premium-service keys could not be saved on this device.", isError = true, loading = false)
+        return@launch
+      }
       if (validation.premium == false) {
         showDebridNotice("Connected, but this account is not premium. Peer-to-peer downloads need a premium subscription with this service.", isError = true, loading = false)
       } else {
@@ -9811,8 +10055,11 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
 
   fun removeDebridAccount(provider: String) {
     val session = debridSyncSession() ?: run {
-      applyLocalDebridKeys(DebridKeyStore.load(getApplication()).filterNot { it.provider == provider })
-      showDebridNotice("${debridProviderLabel(provider)} disconnected.${debridDeviceOnlySuffix()}", loading = false)
+      if (applyLocalDebridKeys(DebridKeyStore.load(getApplication()).filterNot { it.provider == provider })) {
+        showDebridNotice("${debridProviderLabel(provider)} disconnected.${debridDeviceOnlySuffix()}", loading = false)
+      } else {
+        showDebridNotice("Premium-service keys could not be saved on this device.", isError = true, loading = false)
+      }
       return
     }
     launchWork(
@@ -9825,15 +10072,19 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
 
   fun setDebridAccountEnabled(provider: String, enabled: Boolean) {
     val session = debridSyncSession() ?: run {
-      applyLocalDebridKeys(
+      val saved = applyLocalDebridKeys(
         DebridKeyStore.load(getApplication()).map { key ->
           if (key.provider == provider) key.copy(enabled = enabled) else key
         },
       )
-      showDebridNotice(
-        "${debridProviderLabel(provider)} ${if (enabled) "enabled" else "disabled"}.${debridDeviceOnlySuffix()}",
-        loading = false,
-      )
+      if (saved) {
+        showDebridNotice(
+          "${debridProviderLabel(provider)} ${if (enabled) "enabled" else "disabled"}.${debridDeviceOnlySuffix()}",
+          loading = false,
+        )
+      } else {
+        showDebridNotice("Premium-service keys could not be saved on this device.", isError = true, loading = false)
+      }
       return
     }
     val previous = uiState.debridAccounts
@@ -9850,7 +10101,18 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       // No reload on success. The list already shows exactly what was just saved, and re-fetching it
       // put the whole page through a loading pass for every flick of a switch — which is what made
       // it flicker, and what let two quick toggles land their answers out of order.
-      onSuccess = { showDebridNotice("${debridProviderLabel(provider)} ${if (enabled) "enabled" else "disabled"}.", loading = false) },
+      onSuccess = {
+        // The device resolver reads its own store, not the cloud list: without this the switch
+        // moves on screen and on the server, and the next playback still uses the old key.
+        DebridKeyStore.save(
+          getApplication(),
+          DebridKeyStore.load(getApplication()).map { key ->
+            if (key.provider == provider) key.copy(enabled = enabled) else key
+          },
+        )
+        deviceDebridManager = null
+        showDebridNotice("${debridProviderLabel(provider)} ${if (enabled) "enabled" else "disabled"}.", loading = false)
+      },
       onFailure = { message -> recoverDebridChange(provider, enabled, previous, message) },
     )
   }
@@ -9896,8 +10158,11 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       val target = (index + delta).coerceIn(0, (stored.size - 1).coerceAtLeast(0))
       if (index < 0 || index == target) return
       stored.add(target, stored.removeAt(index))
-      applyLocalDebridKeys(stored)
-      showDebridNotice("Premium service priority updated.${debridDeviceOnlySuffix()}", loading = false)
+      if (applyLocalDebridKeys(stored)) {
+        showDebridNotice("Premium service priority updated.${debridDeviceOnlySuffix()}", loading = false)
+      } else {
+        showDebridNotice("Premium-service keys could not be saved on this device.", isError = true, loading = false)
+      }
       return
     }
     val current = uiState.debridAccounts.sortedBy { it.priority }.toMutableList()
@@ -9913,7 +10178,17 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       onStart = { dismissDebridNotice() },
       block = { apiClient.reorderDebridAccounts(session, reordered.map { it.provider }) },
       // Same as the switch above: the order on screen is the order that was sent.
-      onSuccess = { showDebridNotice("Premium service priority updated.", loading = false) },
+      onSuccess = {
+        // The device resolver reads its own store, so the stored keys are reordered to match
+        // the cloud order rather than left in the order playback was using a moment ago.
+        val stored = DebridKeyStore.load(getApplication())
+        val order = reordered.map { it.provider }
+        val reorderedStored = order.mapNotNull { provider -> stored.firstOrNull { it.provider == provider } }
+          .mapIndexed { priority, key -> key.copy(priority = priority) } + stored.filter { it.provider !in order }
+        DebridKeyStore.save(getApplication(), reorderedStored)
+        deviceDebridManager = null
+        showDebridNotice("Premium service priority updated.", loading = false)
+      },
       onFailure = { message -> uiState = uiState.copy(debridAccounts = previous, debridNoticeMessage = message, debridNoticeIsError = true) },
     )
   }
@@ -10593,6 +10868,12 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     decoderMode?.let(appSettingsStore::saveDecoderMode)
     renderSurface?.let(appSettingsStore::saveRenderSurface)
     playerEngine?.let(appSettingsStore::savePlayerEngine)
+    preferences.dialogueEnhancerEnabled?.let(appSettingsStore::saveDialogueEnhancerEnabled)
+    preferences.audioEnhancerProfile?.let(appSettingsStore::saveAudioEnhancerProfile)
+    preferences.audioEnhancerVoiceDb?.let(appSettingsStore::saveAudioEnhancerVoiceDb)
+    preferences.audioEnhancerBassDb?.let(appSettingsStore::saveAudioEnhancerBassDb)
+    preferences.audioEnhancerLoudnessMb?.let(appSettingsStore::saveAudioEnhancerLoudnessMb)
+    preferences.backgroundPlaybackEnabled?.let(appSettingsStore::saveBackgroundPlaybackEnabled)
     preferredAudioLanguage?.let(appSettingsStore::savePreferredAudioLanguage)
     preferences.skipIntroEnabled?.let(appSettingsStore::saveSkipIntroEnabled)
     preferences.skipRecapEnabled?.let(appSettingsStore::saveSkipRecapEnabled)
@@ -10627,7 +10908,6 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     preferences.maxFileSizeGb?.let(appSettingsStore::saveMaxFileSizeGb)
     preferences.badgePosition?.let(appSettingsStore::saveBadgePosition)
     fusionBadgeUrls?.let { appSettingsStore.saveFusionBadgeUrls(it, activeFusionBadgeUrl) }
-    preferences.autoUpdateChecksEnabled?.let(appSettingsStore::saveAutoUpdateChecks)
 
     uiState = uiState.copy(
       syncOnCellular = preferences.syncOnCellular ?: uiState.syncOnCellular,
@@ -10643,7 +10923,6 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       favoriteSourceKeys = preferences.favoriteSourceKeys?.map(String::trim)?.filter(String::isNotBlank)?.take(250)?.toSet() ?: uiState.favoriteSourceKeys,
       fusionBadgeUrls = fusionBadgeUrls ?: uiState.fusionBadgeUrls,
       activeFusionBadgeUrl = if (fusionBadgeUrls != null) activeFusionBadgeUrl else uiState.activeFusionBadgeUrl,
-      autoUpdateChecksEnabled = preferences.autoUpdateChecksEnabled ?: uiState.autoUpdateChecksEnabled,
       playbackSettings = uiState.playbackSettings.copy(
         secondaryAudioLanguage = preferences.secondaryAudioLanguage?.let(Languages::normalize) ?: uiState.secondaryAudioLanguage,
         preferredSubtitleLanguage = preferences.preferredSubtitleLanguage?.let(Languages::normalize) ?: uiState.preferredSubtitleLanguage,
@@ -10656,6 +10935,12 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         decoderMode = decoderMode ?: uiState.decoderMode,
         renderSurface = renderSurface ?: uiState.renderSurface,
         playerEngine = playerEngine ?: uiState.playerEngine,
+        dialogueEnhancerEnabled = preferences.dialogueEnhancerEnabled ?: uiState.dialogueEnhancerEnabled,
+        audioEnhancerProfile = preferences.audioEnhancerProfile ?: uiState.audioEnhancerProfile,
+        audioEnhancerVoiceDb = preferences.audioEnhancerVoiceDb ?: uiState.audioEnhancerVoiceDb,
+        audioEnhancerBassDb = preferences.audioEnhancerBassDb ?: uiState.audioEnhancerBassDb,
+        audioEnhancerLoudnessMb = preferences.audioEnhancerLoudnessMb ?: uiState.audioEnhancerLoudnessMb,
+        backgroundPlaybackEnabled = preferences.backgroundPlaybackEnabled ?: uiState.backgroundPlaybackEnabled,
         preferredAudioLanguage = preferredAudioLanguage ?: uiState.preferredAudioLanguage,
         skipIntroEnabled = preferences.skipIntroEnabled ?: uiState.skipIntroEnabled,
         skipRecapEnabled = preferences.skipRecapEnabled ?: uiState.skipRecapEnabled,
@@ -11028,7 +11313,14 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       launchWork(
         onStart = {},
         block = { apiClient.syncWatchlist(session, profileId, item, remove) },
-        onSuccess = { if (mutationGeneration == watchlistMutationGeneration) refreshTraktData() },
+        onSuccess = {
+          if (mutationGeneration != watchlistMutationGeneration) return@launchWork
+          refreshTraktData()
+          // The fan-out runs only once Trakt has the change: fanning out first and then
+          // rolling Trakt back on failure left the other services holding a change Trakt
+          // never made, and the next sync put it straight back.
+          fanOutWatchlistToSyncServices(item, remove)
+        },
         onFailure = { message ->
           if (mutationGeneration != watchlistMutationGeneration) return@launchWork
           watchlistStore.save(ownerKey, previousLocal)
@@ -11039,8 +11331,10 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           )
         },
       )
+    } else {
+      // No Trakt sync to wait for: the other services get the change straight away.
+      fanOutWatchlistToSyncServices(item, remove)
     }
-    fanOutWatchlistToSyncServices(item, remove)
     // Adding or removing a series changes what there is to be reminded about. Called here rather
     // than at the top: uiState.mergedWatchlist above is what the reminder list is read from, so it
     // has to be the post-tap one.
@@ -11820,62 +12114,6 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       infoMessage = routineNotice(strings.getString(R.string.notice_title_restart, item.title)),
     )
   }
-  fun setAutoUpdateChecks(enabled: Boolean) {
-    appSettingsStore.saveAutoUpdateChecks(enabled)
-    uiState = uiState.copy(autoUpdateChecksEnabled = enabled)
-    syncCloudPreferences()
-    if (enabled) checkForUpdates(manual = false)
-  }
-
-  fun checkForUpdates(manual: Boolean = true) {
-    if (uiState.updateChecking) return
-    val gate = AppVersionPolicyRuntime.state.value as? AppVersionGateState.Ready
-    if (!manual && gate?.effectiveMode == AppUpdateMode.NONE) return
-    launchWork(
-      onStart = { uiState = uiState.copy(updateChecking = true, updateErrorMessage = null, updateStatusMessage = if (manual) UpdateMessage(R.string.update_checking_for_updates) else null) },
-      block = { apiClient.fetchLatestMobileUpdate() },
-      onSuccess = { release ->
-        val available = release.versionCode > BuildConfig.VERSION_CODE
-        val mandatory = release.required || (release.minSupportedVersionCode?.let { BuildConfig.VERSION_CODE < it } == true)
-        val recommended = gate?.effectiveMode == AppUpdateMode.RECOMMENDED
-        uiState = uiState.copy(updateChecking = false, availableUpdate = release.takeIf { available }, updatePromptVisible = available && (manual || uiState.autoUpdateChecksEnabled || mandatory || recommended), updateStatusMessage = if (available) UpdateMessage(R.string.update_version_available, release.versionName) else if (manual) UpdateMessage(R.string.update_already_latest) else null, updateErrorMessage = null)
-      },
-      onFailure = { message -> uiState = uiState.copy(updateChecking = false, updateStatusMessage = null, updateErrorMessage = message) },
-    )
-  }
-
-  fun dismissUpdatePrompt() {
-    val release = uiState.availableUpdate
-    val mandatory = release?.required == true || (release?.minSupportedVersionCode?.let { BuildConfig.VERSION_CODE < it } == true)
-    if (!mandatory && !uiState.updateDownloading) uiState = uiState.copy(updatePromptVisible = false)
-  }
-
-  fun startUpdate() {
-    val release = uiState.availableUpdate ?: return
-    if (uiState.updateDownloading) return
-    val context = getApplication<Application>()
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
-      context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${BuildConfig.APPLICATION_ID}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-      uiState = uiState.copy(updatePromptVisible = true, updateStatusMessage = UpdateMessage(R.string.update_allow_installs))
-      return
-    }
-    val safeName = release.assetName?.replace(Regex("[^a-zA-Z0-9._-]"), "-") ?: "streamdek-${release.versionCode}.apk"
-    val destination = java.io.File(context.cacheDir, "updates/$safeName")
-    launchWork(
-      onStart = { uiState = uiState.copy(updateDownloading = true, updateProgress = 0f, updatePromptVisible = false, updateErrorMessage = null, updateStatusMessage = UpdateMessage(R.string.update_downloading_version, release.versionName)) },
-      block = { apiClient.downloadUpdate(release, destination) { downloaded, total ->
-        val progress = total?.takeIf { it > 0L }?.let { (downloaded.toDouble() / it.toDouble()).toFloat().coerceIn(0f, 1f) }
-        viewModelScope.launch(Dispatchers.Main) { uiState = uiState.copy(updateProgress = progress) }
-      } },
-      onSuccess = { apk ->
-        val uri = FileProvider.getUriForFile(context, "${BuildConfig.APPLICATION_ID}.fileprovider", apk)
-        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        uiState = uiState.copy(updateDownloading = false, updateProgress = null, updateStatusMessage = UpdateMessage(R.string.update_download_complete))
-        context.startActivity(intent)
-      },
-      onFailure = { message -> uiState = uiState.copy(updateDownloading = false, updateProgress = null, updateErrorMessage = message, updateStatusMessage = null, updatePromptVisible = true) },
-    )
-  }
 
   fun apiBaseUrl(): String = apiClient.apiBaseUrl
 
@@ -11953,6 +12191,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       appSettingsStore.ownerGeneration == generation
 
   private fun syncCloudPreferences(force: Boolean = false) {
+    if (restoreInProgress) return
     val session = uiState.session ?: return
     val profileId = uiState.activeProfileId ?: return
     if (preferencesSyncJob?.isActive == true) return
@@ -11974,6 +12213,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
   private fun syncCloudPreferencesWhenSettled() = syncCloudPreferences()
 
   private suspend fun reconcileCloudPreferences(session: AuthSession, profileId: String?): Result<Unit> {
+    if (restoreInProgress) return Result.success(Unit)
     if (profileId == null) return Result.success(Unit)
     return preferencesSyncCoordinator.reconcile(SettingsSyncOwner(session.user.uid, profileId, appSettingsStore.ownerGeneration))
   }
@@ -12074,6 +12314,12 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       decoderMode = uiState.decoderMode,
       renderSurface = uiState.renderSurface,
       playerEngine = uiState.playerEngine,
+      dialogueEnhancerEnabled = uiState.dialogueEnhancerEnabled,
+      audioEnhancerProfile = uiState.audioEnhancerProfile,
+      audioEnhancerVoiceDb = uiState.audioEnhancerVoiceDb,
+      audioEnhancerBassDb = uiState.audioEnhancerBassDb,
+      audioEnhancerLoudnessMb = uiState.audioEnhancerLoudnessMb,
+      backgroundPlaybackEnabled = uiState.backgroundPlaybackEnabled,
       preferredAudioLanguage = uiState.preferredAudioLanguage,
       skipIntroEnabled = uiState.skipIntroEnabled,
       skipRecapEnabled = uiState.skipRecapEnabled,
@@ -12107,7 +12353,6 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       badgePosition = uiState.badgePosition,
       fusionBadgeUrls = uiState.fusionBadgeUrls,
       activeFusionBadgeUrl = uiState.activeFusionBadgeUrl ?: "",
-      autoUpdateChecksEnabled = uiState.autoUpdateChecksEnabled,
     )
   }
   fun setAppAppearance(value: AppAppearance) {
@@ -12401,6 +12646,11 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
   fun setIntrodbApiKey(value: String) {
     val trimmed = value.trim()
     appSettingsStore.saveIntrodbApiKey(trimmed)
+    // Playback reads the key from the vault, not the plaintext pref: a key typed here that
+    // never reaches the vault is invisible to the next playback until a bootstrap migration
+    // happens to run. Clearing the vault on a blank value is the same as having no key.
+    if (trimmed.isNotBlank()) credentials?.saveDeviceKey(ContentService.IntroDb, trimmed)
+    else credentials?.clearDeviceKey(ContentService.IntroDb)
     // A session already playing keeps its own copy, so update it too — the player refetches its
     // skip segments when the key changes.
     uiState = uiState.copy(playerSession = uiState.playerSession?.copy(introdbApiKey = trimmed), playbackSettings = uiState.playbackSettings.copy(introdbApiKey = trimmed))
@@ -12434,21 +12684,33 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
   }
   fun setDialogueEnhancerEnabled(value: Boolean) {
     appSettingsStore.saveDialogueEnhancerEnabled(value)
+    uiState = uiState.copy(playbackSettings = uiState.playbackSettings.copy(dialogueEnhancerEnabled = value))
+    syncCloudPreferences()
   }
   fun setAudioEnhancerProfile(value: String) {
     appSettingsStore.saveAudioEnhancerProfile(value)
+    uiState = uiState.copy(playbackSettings = uiState.playbackSettings.copy(audioEnhancerProfile = value))
+    syncCloudPreferences()
   }
   fun setAudioEnhancerVoiceDb(value: Float) {
     appSettingsStore.saveAudioEnhancerVoiceDb(value)
+    uiState = uiState.copy(playbackSettings = uiState.playbackSettings.copy(audioEnhancerVoiceDb = value))
+    syncCloudPreferences()
   }
   fun setAudioEnhancerBassDb(value: Float) {
     appSettingsStore.saveAudioEnhancerBassDb(value)
+    uiState = uiState.copy(playbackSettings = uiState.playbackSettings.copy(audioEnhancerBassDb = value))
+    syncCloudPreferences()
   }
   fun setAudioEnhancerLoudnessMb(value: Int) {
     appSettingsStore.saveAudioEnhancerLoudnessMb(value)
+    uiState = uiState.copy(playbackSettings = uiState.playbackSettings.copy(audioEnhancerLoudnessMb = value))
+    syncCloudPreferences()
   }
   fun setBackgroundPlaybackEnabled(value: Boolean) {
     appSettingsStore.saveBackgroundPlaybackEnabled(value)
+    uiState = uiState.copy(playbackSettings = uiState.playbackSettings.copy(backgroundPlaybackEnabled = value))
+    syncCloudPreferences()
   }
   fun setSecondaryAudioLanguage(value: String) {
     val normalized = Languages.normalize(value)
@@ -12990,7 +13252,11 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
   private fun restore() {
     launchWork(
       onStart = { uiState = uiState.copy(errorMessage = null) },
-      block = { Result.success(sessionStore.load()) },
+      // The stored token is validated against /auth/me rather than trusted blind: a token the
+      // server has revoked would otherwise land the viewer on an empty profile picker with no
+      // profiles, no sign-in form and no way back. A null here means no stored session, or one
+      // the server no longer recognises, and both take the guest path below.
+      block = { runCatching { apiClient.restoreSession(sessionStore) } },
       onSuccess = { session ->
         if (session == null) {
           val profiles = guestProfileStore.load()
@@ -13011,12 +13277,14 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
     )
   }
 
-  private fun submitAuth(guestDataOwnerKey: String? = null, block: suspend () -> Result<AuthSession>) {
+  private fun submitAuth(guestDataOwnerKey: String? = null, rememberSession: Boolean = true, block: suspend () -> Result<AuthSession>) {
     launchWork(
       onStart = { uiState = uiState.copy(authSubmitting = true, errorMessage = null, infoMessage = null) },
       block = block,
       onSuccess = { session ->
-        sessionStore.save(session)
+        // Only a session the viewer asked to remember is stored: without this the flag is a
+        // promise the app breaks on the next launch, when the session is restored anyway.
+        if (rememberSession) sessionStore.save(session)
         preferencesSyncJob?.cancel()
         preferencesSyncJob = null
         val restoredProfileId = profileSelectionStore.load(session.user.uid)
@@ -13045,6 +13313,11 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
         // empty library until the viewer happens to find Wi-Fi. The switch in Settings
         // still turns it off again afterwards.
         if (!uiState.syncOnCellular) setSyncOnCellular(true)
+        // Signing in turns "Remember last profile" on by itself as well: the sign-in
+        // just settled on a profile, so there is one to remember, and the next cold
+        // start should go straight to it instead of asking again. The switch in
+        // Settings > Profiles still turns it off again afterwards.
+        if (!uiState.rememberLastProfileAtStartup) setRememberLastProfileAtStartup(true)
         // Fetch the account's preferences now, without waiting for the profile list:
         // the restored profile is usually the one that settles, and the prefs are what
         // the first screen is drawn from. The profile-settle path reconciles again, so
@@ -13135,6 +13408,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
     if (uiState.guestTransfer.running) return
     val targetOwnerKey = activeOwnerKey() ?: return
     if (targetOwnerKey == sourceOwnerKey) return
+    val targetProfileId = uiState.activeProfileId
     uiState = uiState.copy(guestTransfer = uiState.guestTransfer.copy(running = true))
     viewModelScope.launch {
       val outcome = withContext(Dispatchers.IO) { guestMigrator.migrate(sourceOwnerKey, targetOwnerKey) }
@@ -13155,7 +13429,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       // playlists and preferences up to the account: each of those has an existing sync path that
       // sends whatever is local, and local is now the merged result.
       refreshProfileScopedData()
-      uploadMigratedGuestData(sourceOwnerKey)
+      uploadMigratedGuestData(sourceOwnerKey, targetOwnerKey, targetProfileId)
       loadHome(force = true, silent = true)
       if (outcome.completed) guestMigrationJournal.clearFreshProfile(targetOwnerKey)
       uiState = uiState.copy(
@@ -13229,11 +13503,16 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
    * Favourites, playlists and preferences ride their own existing sync paths out of
    * [refreshProfileScopedData]; these have nowhere else to go. Each is best-effort: the data is
    * safely on the device either way, and every one of these paths is retried on later launches.
+   *
+   * The target is passed in rather than re-read: a profile switch mid-migration must not redirect
+   * the upload at the profile the viewer just moved to, whose data was never merged.
    */
-  private suspend fun uploadMigratedGuestData(sourceOwnerKey: String) {
+  private suspend fun uploadMigratedGuestData(sourceOwnerKey: String, targetOwnerKey: String, targetProfileId: String?) {
     val session = uiState.session ?: return
-    val profileId = uiState.activeProfileId ?: return
-    val ownerKey = activeOwnerKey() ?: return
+    val profileId = targetProfileId ?: return
+    // A different account signing in mid-migration is not the migration's target either.
+    if (targetOwnerKey.substringBefore(":") != session.user.uid) return
+    val ownerKey = targetOwnerKey
 
     // Positions the account has never seen. An entry that already carries a syncedAt has been up
     // there before, under this profile, and sending it again would only re-stamp it.
@@ -13272,6 +13551,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
    * anything yet.
    */
   fun refreshCloudPreferences(force: Boolean = false) {
+    if (restoreInProgress) return
     val session = uiState.session ?: return
     if (!cloudSyncAllowed()) return
     // The activity's first ON_START lands moments after the fan-out in [bootstrapAfterAuth] has
@@ -13307,7 +13587,6 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
     refreshContentServices()
     uiState = uiState.copy(mergedWatchlist = loadLocalWatchlist(), favouriteChannels = loadLocalFavouriteChannels(), localContinueWatching = loadLocalContinueWatching(), localResumeEntries = loadResumeEntries())
     if (uiState.session != null) loadDebridAccounts()
-    if (uiState.autoUpdateChecksEnabled && uiState.availableUpdate == null) checkForUpdates(manual = false)
   }
 
   private fun refreshProfileScopedData() {
@@ -14814,11 +15093,6 @@ private fun StreamDekNativeAppContent(
       if (uiState.playerSession == null && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) viewModel.refreshNextUp()
     }
   }
-  val appVersionGate by AppVersionPolicyRuntime.state.collectAsState()
-  LaunchedEffect(appVersionGate) {
-    val ready = appVersionGate as? AppVersionGateState.Ready ?: return@LaunchedEffect
-    if (ready.effectiveMode == AppUpdateMode.RECOMMENDED) viewModel.checkForUpdates(manual = false)
-  }
   LaunchedEffect(uiState.playerSession?.url, uiState.session?.user?.uid) {
     if (uiState.playerSession != null) viewModel.refreshHandoffDevices()
   }
@@ -15616,8 +15890,9 @@ private fun AuthScene(
             else -> if (resetCodeSent) {
               viewModel.confirmPasswordReset(form.email.trim(), form.resetCode.trim(), form.newPassword)
             } else {
-              viewModel.requestPasswordReset(form.email.trim())
-              resetCodeSent = true
+              // The code step opens only when the request succeeds: the callback is what
+              // advances it, so a failed request leaves the viewer on this step with the error.
+              viewModel.requestPasswordReset(form.email.trim()) { resetCodeSent = true }
             }
           }
         },
@@ -15932,9 +16207,12 @@ private fun MainScene(
       viewModel.consumeEndRecommendation()
     }
   }
-  LaunchedEffect(pendingEpisodeNotification, uiState.booting, uiState.activeProfileId) {
+  LaunchedEffect(pendingEpisodeNotification, uiState.booting, uiState.activeProfileId, uiState.showProfilePicker, uiState.profileTransitioning) {
     val target = pendingEpisodeNotification ?: return@LaunchedEffect
-    if (uiState.booting || uiState.activeProfileId == null) return@LaunchedEffect
+    // Like the add-on link effect below, this waits out the profile picker and any profile
+    // transition: opening a detail while the picker is up strands it behind the picker, and
+    // the notification is then consumed with nowhere to go.
+    if (uiState.booting || uiState.activeProfileId == null || uiState.showProfilePicker || uiState.profileTransitioning) return@LaunchedEffect
     val fallback = MediaItem(
       id = target.mediaId, type = "tv", title = "", year = null, poster = null,
       backdrop = null, rating = null, description = "",
@@ -15979,9 +16257,6 @@ private fun MainScene(
   var navigationActivityKey by remember { mutableIntStateOf(0) }
   var showNavigationCaret by remember { mutableStateOf(false) }
   val showProfilePicker = uiState.showProfilePicker && openDetail == null && browseRow == null && networkBrowse == null
-  val updatePromptRouteEligible = !showAuth && !requireGuestProfile && !showProfilePicker &&
-    !uiState.profileTransitioning && uiState.pinPromptProfileId == null
-  var delayedUpdatePromptVisible by remember { mutableStateOf(false) }
   val activity = LocalContext.current.findActivity()
   if (openDetail != null && uiState.hideTitlePageBars && !showAuth && !showProfilePicker) {
     HideTitlePageStatusBar(activity)
@@ -16009,28 +16284,13 @@ private fun MainScene(
     navigationExpanded = !uiState.collapsibleNavigationEnabled
   }
 
-  LaunchedEffect(uiState.collapsibleNavigationEnabled, uiState.navigationCollapsesOnScroll, uiState.navigationAutoCollapseSeconds, navigationExpanded, navigationActivityKey, uiState.updateDownloading) {
+  LaunchedEffect(uiState.collapsibleNavigationEnabled, uiState.navigationCollapsesOnScroll, uiState.navigationAutoCollapseSeconds, navigationExpanded, navigationActivityKey) {
     // The timer belongs to Collapse After a Delay alone. Under Collapse While Scrolling the shared
     // scroll state decides, and a timer running alongside it would collapse a bar the viewer had
     // just scrolled back into view.
-    if (uiState.collapsibleNavigationEnabled && !uiState.navigationCollapsesOnScroll && navigationExpanded && !uiState.updateDownloading) {
+    if (uiState.collapsibleNavigationEnabled && !uiState.navigationCollapsesOnScroll && navigationExpanded) {
       delay(uiState.navigationAutoCollapseSeconds * 1_000L)
       navigationExpanded = false
-    }
-  }
-
-  LaunchedEffect(uiState.updateDownloading) {
-    if (uiState.updateDownloading && uiState.collapsibleNavigationEnabled) {
-      navigationActivityKey += 1
-      navigationExpanded = true
-    }
-  }
-
-  LaunchedEffect(uiState.updatePromptVisible, updatePromptRouteEligible, uiState.availableUpdate?.versionCode) {
-    delayedUpdatePromptVisible = false
-    if (uiState.updatePromptVisible && updatePromptRouteEligible && uiState.availableUpdate != null) {
-      delay(3_000L)
-      delayedUpdatePromptVisible = true
     }
   }
 
@@ -16250,15 +16510,6 @@ private fun MainScene(
     )
   }
 
-  if (false && delayedUpdatePromptVisible && uiState.updatePromptVisible && uiState.availableUpdate != null) {
-    UpdatePromptDialog(
-      uiState = uiState,
-      policy = (AppVersionPolicyRuntime.state.value as? AppVersionGateState.Ready)?.policy,
-      onUpdate = viewModel::startUpdate,
-      onDismiss = viewModel::dismissUpdatePrompt,
-    )
-  }
-
   // Held until the profile is actually settled on: over the picker, or mid-switch, this would be
   // asking about a profile the viewer has not arrived at yet.
   if (viewModel.guestMigrationPromptDue()) {
@@ -16363,7 +16614,7 @@ private fun MainScene(
               !uiState.collapsibleNavigationEnabled -> true
               // Read here, inside the bar, rather than in MainScene: it flips a few times per gesture
               // and should recompose the navigation, not every page underneath it.
-              scrollAwareNavigation -> !scrollChrome.navigationCollapsed || uiState.updateDownloading
+              scrollAwareNavigation -> !scrollChrome.navigationCollapsed
               else -> navigationExpanded
             }
             // Scroll-driven changes can reverse mid-flight, so they spring and retarget from wherever
@@ -16399,35 +16650,11 @@ private fun MainScene(
               label = "floating_navigation_corner",
             )
 
-            if (uiState.updateDownloading) {
-              // The glow behind the bar while an update downloads.
-              //
-              // Modifier.blur defaults to BlurredEdgeTreatment.Rectangle, which clips the blurred
-              // result to the node rectangular bounds -- so a soft halo drawn behind a pill was
-              // sliced off square at all four corners, and the update indicator was the one place
-              // in the app with hard angles. Unbounded lets the blur spread past the box, which is
-              // what a glow does and the only treatment whose edges cannot disagree with the shape
-              // casting it.
-              Box(
-                modifier = Modifier
-                  .width(navigationWidth)
-                  .height(56.dp)
-                  .blur(18.dp, BlurredEdgeTreatment.Unbounded)
-                  .background(LocalStreamDekThemeColors.current.glow, RoundedCornerShape(navigationCornerRadius)),
-              )
-            }
             val useLiquidGlassNav = LocalVisualEffects.current.liveBlur && isLiquidGlassSupported()
             val navBarShape = RoundedCornerShape(navigationCornerRadius)
             val navBarModifier = Modifier
               .width(navigationWidth)
               .height(56.dp)
-              .then(
-                if (uiState.updateDownloading) {
-                  Modifier.border(1.5.dp, LocalStreamDekThemeColors.current.navSelectionBorder, navBarShape)
-                } else {
-                  Modifier
-                },
-              )
             val navBarContent: @Composable BoxScope.() -> Unit = {
               AnimatedContent(
                 targetState = expanded,
@@ -16442,35 +16669,7 @@ private fun MainScene(
                 },
                 label = "floating_navigation_content",
               ) { showExpandedContent ->
-                if (showExpandedContent && uiState.updateDownloading) {
-                  Row(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    CircularProgressIndicator(
-                      progress = { uiState.updateProgress ?: 0f },
-                      modifier = Modifier.size(26.dp),
-                      strokeWidth = 2.5.dp,
-                      color = MaterialTheme.colorScheme.onSurface,
-                      trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
-                    )
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                      Text(stringResource(R.string.update_updating), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
-                      LinearProgressIndicator(
-                        progress = { uiState.updateProgress ?: 0f },
-                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(StreamDekRadius.pill),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
-                      )
-                    }
-                    Text(
-                      uiState.updateProgress?.let { "${(it * 100).toInt()}%" } ?: "…",
-                      style = MaterialTheme.typography.labelSmall,
-                      color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
-                    )
-                  }
-                } else if (showExpandedContent) {
+                if (showExpandedContent) {
                   // The highlight is one shape behind the row that travels to the chosen tab,
                   // rather than a background each tab switches on and off for itself.
                   val navOrder = if (plexNavigationVisible) {
@@ -16596,15 +16795,6 @@ private fun MainScene(
                       },
                     contentAlignment = Alignment.Center,
                   ) {
-                    if (uiState.updateDownloading) {
-                      CircularProgressIndicator(
-                        progress = { uiState.updateProgress ?: 0f },
-                        modifier = Modifier.fillMaxSize().padding(6.dp),
-                        strokeWidth = 2.5.dp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
-                      )
-                    }
                     if (activeProfile != null) {
                       Box(
                         modifier = Modifier.fillMaxSize().clip(CircleShape).background(profileAvatarColor(activeProfile.avatarIndex)),
@@ -16682,7 +16872,6 @@ private fun MainScene(
         .then(scrollChrome.touchObserver)
         .drawWithContent {
           drawContent()
-          if (uiState.updateDownloading) drawRect(Color.Black.copy(alpha = 0.62f))
         },
       transitionSpec = {
         when {
@@ -16970,66 +17159,6 @@ private data class PluginReconciliation(
 
 /** The three things the app's main area can be showing, which crossfade into one another. */
 private enum class SceneLayer { Auth, Picker, Main }
-
-
-@Composable
-private fun UpdatePromptDialog(uiState: AppUiState, policy: AppVersionPolicy? = null, onUpdate: () -> Unit, onDismiss: () -> Unit) {
-  val release = uiState.availableUpdate ?: return
-  val mandatory = release.required || (release.minSupportedVersionCode?.let { BuildConfig.VERSION_CODE < it } == true)
-  AlertDialog(
-    onDismissRequest = { if (!mandatory && !uiState.updateDownloading) onDismiss() },
-    title = {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(modifier = Modifier.clip(StreamDekRadius.pill).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)).padding(horizontal = 12.dp, vertical = 7.dp)) {
-          Text(if (mandatory) "Required update" else "Update available", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Black)
-        }
-        Text(policy?.title ?: stringResource(R.string.update_version_named, release.versionName), fontWeight = FontWeight.Black)
-      }
-    },
-    text = {
-      Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        policy?.message?.takeIf(String::isNotBlank)?.let { Text(it, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)) }
-        release.requiredReason?.let { Text(it, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold) }
-        if (release.releaseNotes.isNotBlank()) {
-          Text(stringResource(R.string.update_whats_new), fontWeight = FontWeight.Black)
-          // Authored as Markdown, so shown as Markdown -- see MarkdownText. Handed to a plain Text
-          // the notes arrived as their own punctuation: "## What's New" hashes and all.
-          MarkdownText(release.releaseNotes, bodyAlpha = 0.78f)
-        }
-        uiState.updateProgress?.let { progress ->
-          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-            stringResource(
-              R.string.update_percent_downloaded,
-              AppFormats.percent(LocalAppLanguage.current, progress.coerceIn(0f, 1f).toDouble()),
-            ),
-            color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.Bold,
-          )
-            LinearProgressIndicator(
-              progress = { progress },
-              modifier = Modifier.fillMaxWidth().height(7.dp).clip(StreamDekRadius.pill),
-              color = MaterialTheme.colorScheme.primary,
-              trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-            )
-          }
-        }
-        uiState.updateStatusMessage?.let { Text(it.resolve(), color = MaterialTheme.colorScheme.primary) }
-        uiState.updateErrorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-      }
-    },
-    confirmButton = {
-      Button(onClick = onUpdate, enabled = !uiState.updateDownloading, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)) {
-        if (uiState.updateDownloading) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-        else Text(stringResource(R.string.update_now), fontWeight = FontWeight.Black)
-      }
-    },
-    dismissButton = {
-      if (!mandatory) TextButton(onClick = onDismiss, enabled = !uiState.updateDownloading) { Text(stringResource(R.string.action_later)) }
-    },
-    containerColor = MaterialTheme.colorScheme.surface,
-  )
-}
 
 /**
  * "Bring your StreamDek setup with you?"
@@ -17502,7 +17631,9 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
       )
       layout.forEach { row ->
         if (!row.enabled) return@forEach
-        if (row.builtin) return@forEach
+        // StreamDek's own rows sit under the master switch as well as their own: off means
+        // the whole group stays home, on means the row's own switch decides.
+        if (row.builtin && !uiState.defaultAppCatalogsEnabled) return@forEach
         val built = assembled[row.id]?.invoke()
           ?: sectionsById[row.id]?.let { section ->
             // An add-on catalog is held complete rather than trimmed to the preview length, so the
@@ -23352,10 +23483,7 @@ private fun SettingsTab(
   val onDisconnectTrakt = playerSettingsViewModel::disconnectTrakt
   val onRefreshTrakt = playerSettingsViewModel::refreshTraktData
   val onRefreshSync = playerSettingsViewModel::refreshConnectedServices
-  val onAutoUpdateChecksChange = playerSettingsViewModel::setAutoUpdateChecks
-  val onCheckForUpdates = { playerSettingsViewModel.checkForUpdates(manual = true) }
   val onRefreshLinkedTvs: () -> Unit = playerSettingsViewModel::refreshHandoffDevices
-  val onStartUpdate = playerSettingsViewModel::startUpdate
   val settingsContext = LocalContext.current
   // Add-ons to draw the eye to when the Add-ons page is opened from somewhere that is asking about
   // them - Live TV's channel sources. Cleared once they have been shown.
@@ -23605,12 +23733,6 @@ private fun SettingsTab(
           SettingsNavRow("NET", Color(0xFF22C55E), stringResource(R.string.settings_m_network), if (dohEnabled) stringResource(R.string.settings_summary_doh_on, StreamDekDoHProviders.firstOrNull { it.id == dohProviderId }?.label.orEmpty()) else stringResource(R.string.settings_summary_doh_off), onClick = { onRouteChange(SettingsRoute.Network) })
         }
       }
-      item {
-        SettingsSection(stringResource(R.string.settings_m_about)) {
-          SettingsNavRow("UP", Color(0xFF22C55E), stringResource(R.string.settings_m_app_updates), uiState.availableUpdate?.let { stringResource(R.string.settings_summary_version_available, it.versionName) } ?: stringResource(R.string.settings_summary_version, BuildConfig.VERSION_NAME), onClick = { onRouteChange(SettingsRoute.AppUpdates) })
-        }
-      }
-
     } else {
       item { SettingsDetailHeader(route = route) }
       when (route) {
@@ -24426,7 +24548,6 @@ private fun SettingsTab(
         SettingsRoute.Mdblist -> item { ApiKeySyncServiceSummary(SyncService.Mdblist, uiState, uiState.contentServices.mdblist.maskedKey.orEmpty(), onConnectSyncServiceApiKey, onDisconnectSyncService, onRefreshSyncServices) }
         SettingsRoute.Profiles -> item { ProfilesSettingsSummary(uiState, profileCreateRequest, onSwitchProfile, onSelectProfile, onSubmitProfilePin, onCancelProfilePin, onCreateProfile, onUpdateProfile, onDeleteProfile, onMakeDefaultProfile, onRememberLastProfileAtStartupChange, onUpdateProfilePin) }
         SettingsRoute.Account -> item { AccountSettingsSummary(uiState, onSignOut, onSignIn, onRefreshSync, onMigrateGuestData) }
-        SettingsRoute.AppUpdates -> item { AppUpdatesSettingsSummary(uiState, onAutoUpdateChecksChange, onCheckForUpdates, onStartUpdate) }
         SettingsRoute.BackupRestore -> item {
           BackupRestoreSettings(
             playerSettingsViewModel.backupController,
@@ -26651,12 +26772,7 @@ private fun SettingsSegment(text: String, selected: Boolean, modifier: Modifier 
   }
 }
 
-private fun supportedHomeCatalogCount(addon: InstalledAddon): Int = addon.manifest.catalogs.count {
-  when (it.type.trim().lowercase()) {
-    "movie", "series" -> true
-    else -> false
-  }
-}
+private fun supportedHomeCatalogCount(addon: InstalledAddon): Int = addon.manifest.catalogs.count { it.hasHomePreview }
 
 private fun supportedHomeCatalogLabels(addon: InstalledAddon): List<String> = addon.manifest.catalogs.mapNotNull {
   when (it.type.trim().lowercase()) {
@@ -28338,6 +28454,15 @@ private fun CloudStreamCollectionsSection(refreshSignal: Int, highlightedSources
                   color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
                   style = MaterialTheme.typography.bodySmall,
                 )
+                // A startup load failure used to leave the row looking enabled and working.
+                // The recorded reason is a whole sentence already, so it is shown as-is.
+                provider.loadError?.takeIf { it.isNotBlank() }?.let { loadError ->
+                  Text(
+                    loadError,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                  )
+                }
               }
               IconButton(onClick = { detailsProvider = provider }) {
                 Icon(Icons.Rounded.Info, contentDescription = stringResource(R.string.a11y_details_named, provider.name))
@@ -28954,7 +29079,7 @@ private fun AddonsSettingsSummary(uiState: AppUiState, onRefreshAddons: () -> Un
 }
 
 @Composable
-private fun DebridServiceCard(providerLabel: String, account: DebridAccount, index: Int, total: Int, isActive: Boolean, onRemoveDebrid: (String) -> Unit, onSetDebridEnabled: (String, Boolean) -> Unit, onMoveDebrid: (String, Int) -> Unit) {
+private fun DebridServiceCard(providerLabel: String, account: DebridAccount, index: Int, total: Int, orderNumber: Int, isActive: Boolean, onRemoveDebrid: (String) -> Unit, onSetDebridEnabled: (String, Boolean) -> Unit, onMoveDebrid: (String, Int) -> Unit) {
   Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = StreamDekRadius.panelShape) {
     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
       Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -28963,11 +29088,11 @@ private fun DebridServiceCard(providerLabel: String, account: DebridAccount, ind
           Text(providerLabel, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
           val resolverStatus = when {
             !account.enabled -> "Disabled"
-            isActive -> "Used first"
+            isActive -> "First priority"
             else -> "Backup"
           }
           val accountLabel = account.username?.let { stringResource(R.string.sync_signed_in_as, it) } ?: stringResource(R.string.credential_status_connected)
-          Text(stringResource(R.string.debrid_status_line, resolverStatus, index + 1, accountLabel), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall)
+          Text(stringResource(R.string.debrid_status_line, resolverStatus, orderNumber, accountLabel), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall)
         }
         Switch(
           checked = account.enabled,
@@ -29210,9 +29335,14 @@ private fun DebridSettingsSummary(uiState: AppUiState, onRefreshDebrid: () -> Un
       SettingsSection(stringResource(R.string.debrid_connected_services)) { Text(stringResource(R.string.debrid_none_connected), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.74f), style = MaterialTheme.typography.bodyMedium) }
     } else {
       val activeProvider = accounts.firstOrNull { it.enabled }?.provider
+      // The order number counts enabled accounts only: a disabled account is not in the
+      // resolver's order, so numbering it in would put every account behind it one too high.
+      // Disabled accounts keep their list position, which their "Disabled" status makes plain.
+      var enabledCount = 0
       accounts.forEachIndexed { index, account ->
+        if (account.enabled) enabledCount++
         val label = debridProviderLabel(account.provider)
-        DebridServiceCard(providerLabel = label, account = account, index = index, total = accounts.size, isActive = account.provider == activeProvider, onRemoveDebrid = onRemoveDebrid, onSetDebridEnabled = onSetDebridEnabled, onMoveDebrid = onMoveDebrid)
+        DebridServiceCard(providerLabel = label, account = account, index = index, total = accounts.size, orderNumber = if (account.enabled) enabledCount else index + 1, isActive = account.provider == activeProvider, onRemoveDebrid = onRemoveDebrid, onSetDebridEnabled = onSetDebridEnabled, onMoveDebrid = onMoveDebrid)
       }
     }
   }
@@ -29880,55 +30010,7 @@ private fun RefreshSyncRow(refreshing: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun AppUpdatesSettingsSummary(uiState: AppUiState, onAutoCheckChange: (Boolean) -> Unit, onCheckNow: () -> Unit, onStartUpdate: () -> Unit) {
-  val release = uiState.availableUpdate
-  Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-    SettingsSection(stringResource(R.string.settings_m_app_updates)) {
-      SettingsStaticRow("APP", Color(0xFF94A3B8), stringResource(R.string.update_current_version), BuildConfig.VERSION_NAME)
-    }
-    if (release != null) {
-      Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = StreamDekRadius.sheetShape, border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))) {
-        Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-          Box(modifier = Modifier.clip(StreamDekRadius.pill).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)).border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.38f), StreamDekRadius.pill).padding(horizontal = 14.dp, vertical = 8.dp)) {
-            Text(if (release.required) "Required update" else "Update available", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Black)
-          }
-          Text(stringResource(R.string.update_version_named, release.versionName), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
-          release.fileSizeBytes?.let { Text(stringResource(R.string.update_download_size, formatBytesLabel(it).removeSuffix(" used")), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f), fontWeight = FontWeight.Bold) }
-          if (release.releaseNotes.isNotBlank()) {
-            Text(stringResource(R.string.update_whats_new), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f), fontWeight = FontWeight.Black)
-            MarkdownText(release.releaseNotes)
-          }
-          uiState.updateProgress?.let { progress ->
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-              Text(
-            stringResource(
-              R.string.update_percent_downloaded,
-              AppFormats.percent(LocalAppLanguage.current, progress.coerceIn(0f, 1f).toDouble()),
-            ),
-            color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.Bold,
-          )
-              LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.fillMaxWidth().height(8.dp).clip(StreamDekRadius.pill),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-              )
-            }
-          }
-          uiState.updateStatusMessage?.let { Text(it.resolve(), color = MaterialTheme.colorScheme.primary) }
-          uiState.updateErrorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-          Button(onClick = onStartUpdate, enabled = !uiState.updateDownloading, modifier = Modifier.fillMaxWidth().height(56.dp), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary), shape = StreamDekRadius.pill) {
-            if (uiState.updateDownloading) CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-            else Text(stringResource(R.string.update_now), fontWeight = FontWeight.Black)
-          }
-        }
-      }
-    }
-  }
-}
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable
 private fun DetailScreen(
   uiState: AppUiState,
   onBack: () -> Unit,

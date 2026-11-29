@@ -3,7 +3,11 @@ package net.streamdek.mobile.nativeapp
 import android.content.Context
 import android.content.SharedPreferences
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -209,6 +213,29 @@ object LocalAddonManager {
       val target = existing.firstOrNull { it.id == id } ?: throw IllegalStateException("This add-on is no longer installed.")
       val body = fetchManifestBody(target.manifestUrl)
       writeAll(existing.map { if (it.id == id) it.copy(manifestJson = body) else it })
+    }
+  }
+
+  /**
+   * Re-fetches every local manifest concurrently, each capped at [timeoutMs], and writes the
+   * results back in a single write. The old per-add-on loop ran them one by one in front of the
+   * backend fetch, so one unreachable LAN add-on held the whole Add-ons refresh up for its full
+   * 10s connect + 20s read timeout — and each further unreachable one added another 30s.
+   * A manifest that fails or times out simply keeps the copy already on disk.
+   */
+  suspend fun refreshAll(timeoutMs: Long = 5_000): Unit = withContext(Dispatchers.IO) {
+    val existing = readAll()
+    if (existing.isEmpty()) return@withContext
+    val fetched = coroutineScope {
+      existing.map { record ->
+        async {
+          runCatching { withTimeoutOrNull(timeoutMs) { fetchManifestBody(record.manifestUrl) } }
+            .getOrNull()?.let { record.id to it }
+        }
+      }.awaitAll().filterNotNull().toMap()
+    }
+    if (fetched.isNotEmpty()) {
+      writeAll(existing.map { it.copy(manifestJson = fetched[it.id] ?: it.manifestJson) })
     }
   }
 
