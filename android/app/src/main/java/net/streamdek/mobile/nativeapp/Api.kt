@@ -4760,12 +4760,26 @@ private fun parseTitleLogo(json: JSONObject): String? {
   json.optString("title_logo").ifBlank { null }?.let { return tmdbImageUrl(it, "w500") }
   json.optString("logo").ifBlank { null }?.let { return tmdbImageUrl(it, "w500") }
   val logos = json.optJSONObject("images")?.optJSONArray("logos") ?: json.optJSONArray("logos") ?: return null
+  // TMDB does not order logos by quality, and a logo with no usable path must not end the
+  // search: scan every English (or language-less) logo, skip the ones with no path, and keep
+  // the highest-voted one. With no votes anywhere this keeps the first usable logo.
+  var bestUrl: String? = null
+  var bestScore = -1.0
+  var bestVotes = -1
   for (index in 0 until logos.length()) {
     val logo = logos.optJSONObject(index) ?: continue
     val language = logo.optString("iso_639_1")
-    if (language.isBlank() || language == "en") return tmdbImageUrl(logo.optString("file_path"), "w500")
+    if (language.isNotBlank() && language != "en") continue
+    val url = tmdbImageUrl(logo.optString("file_path"), "w500") ?: continue
+    val score = logo.optDouble("vote_average", 0.0)
+    val votes = logo.optInt("vote_count", 0)
+    if (score > bestScore || (score == bestScore && votes > bestVotes)) {
+      bestUrl = url
+      bestScore = score
+      bestVotes = votes
+    }
   }
-  return null
+  return bestUrl
 }
 
 private fun trailerUrlFor(site: String?, key: String?): String? {
