@@ -1156,6 +1156,9 @@ private data class AppearanceUiSettings(
   val seasonTabStyle: SeasonTabStyle = SeasonTabStyle.Regular,
   val episodeLayout: EpisodeLayout = EpisodeLayout.Strip,
   val showNavLabels: Boolean = true,
+  val fleeksEnabled: Boolean = true,
+  val fleeksHideNavigation: Boolean = false,
+  val fleeksNavigationPosition: String = "bottom",
   val collapsibleNavigationEnabled: Boolean = false,
   /** Device-local: what triggers the collapse. See [NavigationBehaviour] for why it is a second key. */
   val navigationCollapsesOnScroll: Boolean = false,
@@ -1599,6 +1602,9 @@ private data class AppUiState(
   val seasonTabStyle: SeasonTabStyle get() = appearanceSettings.seasonTabStyle
   val episodeLayout: EpisodeLayout get() = appearanceSettings.episodeLayout
   val showNavLabels: Boolean get() = appearanceSettings.showNavLabels
+  val fleeksEnabled: Boolean get() = appearanceSettings.fleeksEnabled
+  val fleeksHideNavigation: Boolean get() = appearanceSettings.fleeksHideNavigation
+  val fleeksNavigationPosition: String get() = appearanceSettings.fleeksNavigationPosition
   val collapsibleNavigationEnabled: Boolean get() = appearanceSettings.collapsibleNavigationEnabled
   val navigationCollapsesOnScroll: Boolean get() = appearanceSettings.navigationCollapsesOnScroll
   val expandedHeadersScrollAware: Boolean get() = appearanceSettings.expandedHeadersScrollAware
@@ -2355,6 +2361,9 @@ private class AppSettingsStore(
       seasonTabStyle = runCatching { SeasonTabStyle.valueOf(profilePrefs.getString("season_tab_style", SeasonTabStyle.Regular.name) ?: SeasonTabStyle.Regular.name) }.getOrDefault(SeasonTabStyle.Regular),
       episodeLayout = runCatching { EpisodeLayout.valueOf(profilePrefs.getString("episode_layout", EpisodeLayout.Strip.name) ?: EpisodeLayout.Strip.name) }.getOrDefault(EpisodeLayout.Strip),
       showNavLabels = prefs.getBoolean("show_nav_labels", true),
+      fleeksEnabled = prefs.getBoolean("fleeks_enabled", true),
+      fleeksHideNavigation = prefs.getBoolean("fleeks_hide_navigation", false),
+      fleeksNavigationPosition = prefs.getString("fleeks_navigation_position", "bottom") ?: "bottom",
       collapsibleNavigationEnabled = prefs.getBoolean("collapsible_navigation_enabled", false),
       navigationCollapsesOnScroll = prefs.getString(NavigationBehaviour.TRIGGER_PREFERENCE, null) == NavigationBehaviour.TRIGGER_SCROLL,
       // Absent means scroll-aware: a header that makes room while scrolling is what the rest of the
@@ -2457,6 +2466,9 @@ private class AppSettingsStore(
   fun saveSeasonTabStyle(value: SeasonTabStyle) { profilePrefs.edit().putString("season_tab_style", value.name).apply() }
   fun saveEpisodeLayout(value: EpisodeLayout) { profilePrefs.edit().putString("episode_layout", value.name).apply() }
   fun saveShowNavLabels(value: Boolean) { prefs.edit().putBoolean("show_nav_labels", value).apply() }
+  fun saveFleeksEnabled(value: Boolean) { prefs.edit().putBoolean("fleeks_enabled", value).apply() }
+  fun saveFleeksHideNavigation(value: Boolean) { prefs.edit().putBoolean("fleeks_hide_navigation", value).apply() }
+  fun saveFleeksNavigationPosition(value: String) { prefs.edit().putString("fleeks_navigation_position", value).apply() }
   fun saveCollapsibleNavigationEnabled(value: Boolean) { prefs.edit().putBoolean("collapsible_navigation_enabled", value).apply() }
   /** Device prefs, never [profilePrefs] or the cloud payload: see [NavigationBehaviour]. */
   fun saveNavigationCollapsesOnScroll(value: Boolean) {
@@ -10824,6 +10836,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     appFont?.let(appSettingsStore::saveAppFont)
     headerStyle?.let(appSettingsStore::saveHeaderStyle)
     preferences.showNavLabels?.let(appSettingsStore::saveShowNavLabels)
+    preferences.fleeksEnabled?.let(appSettingsStore::saveFleeksEnabled)
+    preferences.fleeksHideNavigation?.let(appSettingsStore::saveFleeksHideNavigation)
+    preferences.fleeksNavigationPosition?.let(appSettingsStore::saveFleeksNavigationPosition)
     preferences.collapsibleNavigationEnabled?.let(appSettingsStore::saveCollapsibleNavigationEnabled)
     preferences.navigationAutoCollapseSeconds?.let(appSettingsStore::saveNavigationAutoCollapseSeconds)
     preferences.syncOnCellular?.let(appSettingsStore::saveSyncOnCellular)
@@ -12250,6 +12265,9 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       appFont = uiState.appFont.key,
       headerStyle = uiState.headerStyle.name,
       showNavLabels = uiState.showNavLabels,
+      fleeksEnabled = uiState.fleeksEnabled,
+      fleeksHideNavigation = uiState.fleeksHideNavigation,
+      fleeksNavigationPosition = uiState.fleeksNavigationPosition,
       collapsibleNavigationEnabled = uiState.collapsibleNavigationEnabled,
       navigationAutoCollapseSeconds = uiState.navigationAutoCollapseSeconds,
       syncOnCellular = uiState.syncOnCellular,
