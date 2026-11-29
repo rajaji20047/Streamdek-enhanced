@@ -2277,7 +2277,21 @@ private fun PlayerStalledLogo(
         contentScale = ContentScale.Fit,
       )
     } else {
-      Text(session.title, color = Color.White.copy(alpha = pulse), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
+      // No logo: same bold text logo as the hero (heavy, all-caps, white with a
+      // shadow), kept pulsing like the logo art so the stall still breathes.
+      Text(
+        text = session.title.uppercase(java.util.Locale.ROOT),
+        color = Color.White.copy(alpha = pulse),
+        style = MaterialTheme.typography.headlineMedium.copy(shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 2f), 8f)),
+        fontWeight = FontWeight.Black,
+        fontSize = 30.sp,
+        lineHeight = 34.sp,
+        letterSpacing = 0.5.sp,
+        textAlign = TextAlign.Center,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.fillMaxWidth(0.74f),
+      )
     }
   }
 }
@@ -2312,7 +2326,21 @@ private fun PlayerLoadingBackdrop(
           contentScale = ContentScale.Fit,
         )
       } else {
-        Text(session.title, color = Color.White.copy(alpha = pulse), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        // No logo: same bold text logo as the hero (heavy, all-caps, white with a
+        // shadow), kept pulsing like the logo art so the loading screen still breathes.
+        Text(
+          text = session.title.uppercase(java.util.Locale.ROOT),
+          color = Color.White.copy(alpha = pulse),
+          style = MaterialTheme.typography.headlineMedium.copy(shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 2f), 8f)),
+          fontWeight = FontWeight.Black,
+          fontSize = 30.sp,
+          lineHeight = 34.sp,
+          letterSpacing = 0.5.sp,
+          textAlign = TextAlign.Center,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.fillMaxWidth(0.74f),
+        )
       }
       session.synopsis?.takeIf { it.isNotBlank() }?.let {
         Text(
