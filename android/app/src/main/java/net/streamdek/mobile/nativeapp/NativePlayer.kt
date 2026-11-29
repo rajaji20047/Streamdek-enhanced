@@ -23,6 +23,9 @@ import android.provider.Settings
 import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -81,6 +84,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Surface
 import androidx.compose.material3.AlertDialog
@@ -469,7 +474,11 @@ fun NativePlayerScreen(
     clearKeyProtected = session.drmLicenseType.equals("clearkey", ignoreCase = true) && session.drmClearKeys.isNotEmpty(),
   )
   var activeEngine by remember(liveEngineKey, session.playerEngine, vlcBlocker) { mutableStateOf(routedPlaybackEngine(session.playerEngine, vlcBlocker)) }
-  var autoFallbackUsed by remember(liveEngineKey, session.playerEngine, vlcBlocker) { mutableStateOf(false) }
+  // Once per source, not once per live session: live channels share one decoder (see
+  // liveEngineKey above) but each channel is its own URL, so a fallback spent on one channel
+  // must not be spent for the next one. Non-live already keys this way (liveEngineKey is the
+  // URL there); keying on session.url makes live match.
+  var autoFallbackUsed by remember(session.url, session.playerEngine, vlcBlocker) { mutableStateOf(false) }
   // Which engines this source has been on and which could not play it, so none is tried twice.
   val engineTrail = remember(session.url, session.playerEngine, vlcBlocker) { PlaybackEngineTrail(activeEngine) }
   var pendingEngineResumeSeconds by source.pendingEngineResumeSeconds
@@ -647,6 +656,32 @@ fun NativePlayerScreen(
       abandonPlayerAudioFocus()
     }
   }
+  // Home, lock, or app switch pauses playback: without a foreground service or notification
+  // there is no visible player and no way to stop audio left running in the background. The
+  // "Listen in Background" setting opts out of the pause, and picture-in-picture is exempt
+  // too -- entering PiP pauses the activity without stopping it, but the guard covers an OEM
+  // that stops it anyway, so the PiP window is never paused out from under the viewer. No
+  // auto-resume on return: the viewer taps play again.
+  val lifecycleOwner = LocalLifecycleOwner.current
+  DisposableEffect(lifecycleOwner, activity, backgroundPlaybackEnabled, playback) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_STOP) {
+        if (!backgroundPlaybackEnabled && activity?.isInPictureInPictureMode != true) {
+          isPaused = true
+        }
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    // The stream can resolve while the app is already backgrounded (Home pressed on the
+    // resolving screen): the observer above never saw that stop, so pause at once instead
+    // of starting audio with no player on screen.
+    if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+      !backgroundPlaybackEnabled && activity?.isInPictureInPictureMode != true
+    ) {
+      isPaused = true
+    }
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
   LaunchedEffect(session.title, session.seasonNumber, session.episodeNumber) {
     nativeMediaSession.setMetadata(
       MediaMetadata.Builder()
@@ -746,6 +781,7 @@ fun NativePlayerScreen(
   var transitionClaimed by remember(playbackIdentity) { mutableStateOf(false) }
   var liveReconnectVersion by source.liveReconnectVersion
   var liveStalled by source.liveStalled
+  var midPlaybackStalled by source.midPlaybackStalled
   var liveRetryAttempts by source.liveRetryAttempts
   var lastLiveRetryAtMs by source.lastLiveRetryAtMs
   var showPausedInfo by source.showPausedInfo
@@ -851,7 +887,12 @@ fun NativePlayerScreen(
   fun progressPercent(): Double =
     if (duration > 0.0) ((currentTime / duration) * 100.0).coerceIn(0.0, 100.0) else 0.0
 
-  val isLoading = nextEpisodeLoading || (!hasLoaded && error.isNullOrBlank())
+  // A stall after the first frame is loading too: the picture is frozen and the viewer gets
+  // the same spinner as the first load, labelled Buffering rather than Preparing. Paused and
+  // errored playback are excluded -- a stall flag left over from before the pause, or from a
+  // source that has since errored, must not hide the controls or cover the error card.
+  val isLoading = nextEpisodeLoading || (!hasLoaded && error.isNullOrBlank()) ||
+    (midPlaybackStalled && hasLoaded && !isPaused && error.isNullOrBlank())
   val liveSourceAttempt: LiveSourceAttempt? = if (!session.isLive || availableStreams.size < 2) null else {
     val index = availableStreams.indexOfFirst { playerStreamIdentity(it) == playerStreamIdentity(session.currentStream) }
     if (index < 0) null else LiveSourceAttempt(index + 1, availableStreams.size, failingOver = failedSourceKeys.isNotEmpty())
@@ -1173,6 +1214,7 @@ fun NativePlayerScreen(
     hasLoaded = false
     error = null
     liveStalled = false
+    midPlaybackStalled = false
     audioTracks.clear()
     subtitleTracks.clear()
     selectedAudioTrackId = null
@@ -1250,6 +1292,10 @@ fun NativePlayerScreen(
     if (session.isLive) {
       liveStalled = stalled
     } else {
+      // The visual flag is set before the seek-grace gate below: a stall right after a seek
+      // still freezes the picture and deserves the spinner, even though it is not counted
+      // towards the smart switch. The gate only decides what counts, not what shows.
+      midPlaybackStalled = stalled
       val now = android.os.SystemClock.elapsedRealtime()
       if (!shouldReportPlaybackBuffering(stalled, seekIssuedAtMs, now)) return@playerStallCallback
       recentPlaybackStalls = (recentPlaybackStalls + now).filter { now - it <= 120_000L }
@@ -1490,6 +1536,7 @@ fun NativePlayerScreen(
       source = source,
       playback = playback,
       isLoading = isLoading,
+      isStalled = midPlaybackStalled && hasLoaded,
       liveSourceAttempt = liveSourceAttempt,
       peerSwarm = peerSwarm,
       peerSourceLabel = session.sourceLabel,
@@ -2363,6 +2410,7 @@ private fun PlayerCenterControls(isPaused: Boolean, onPauseToggle: () -> Unit, o
       verticalAlignment = Alignment.CenterVertically,
     ) {
       // Compact blur discs for play/pause and seek
+      if (showEpisodeNavigation) PlayerRoundAction(icon = Icons.Rounded.SkipPrevious, label = stringResource(R.string.player_previous_episode), onClick = onPreviousEpisode)
       if (showSeeking) PlayerRoundAction(icon = StreamDekPlayerIcons.Replay10, label = pluralStringResource(R.plurals.player_rewind_seconds, 10, 10), onClick = { onSeek(-10.0) }) else Spacer(modifier = Modifier.size(48.dp))
       val playPauseLabel = stringResource(if (isPaused) R.string.action_play else R.string.action_pause)
       Box(
@@ -2386,6 +2434,7 @@ private fun PlayerCenterControls(isPaused: Boolean, onPauseToggle: () -> Unit, o
         PlayerGlyph(if (isPaused) StreamDekPlayerIcons.Play else StreamDekPlayerIcons.Pause, playPauseLabel, if (isPaused) 34.dp else 36.dp)
       }
       if (showSeeking) PlayerRoundAction(icon = StreamDekPlayerIcons.Forward10, label = pluralStringResource(R.plurals.player_forward_seconds, 10, 10), onClick = { onSeek(10.0) }) else Spacer(modifier = Modifier.size(48.dp))
+      if (showEpisodeNavigation) PlayerRoundAction(icon = Icons.Rounded.SkipNext, label = stringResource(R.string.player_next_episode), onClick = onNextEpisode)
     }
   }
 }
@@ -3910,6 +3959,13 @@ private class PlayerSourceState {
   val controlActivityVersion = mutableIntStateOf(0)
   val liveReconnectVersion = mutableIntStateOf(0)
   val liveStalled = mutableStateOf(false)
+  /**
+   * The same stall, for a film or episode after its first frame: the engines report it
+   * (Media3 STATE_BUFFERING, libVLC Buffering, mpv paused-for-cache) but nothing on screen
+   * showed it until the third stall's smart-switch banner. Live keeps its own flag above --
+   * a live stall retries and fails over instead of showing the loading backdrop.
+   */
+  val midPlaybackStalled = mutableStateOf(false)
   val liveRetryAttempts = mutableIntStateOf(0)
   val lastLiveRetryAtMs = mutableStateOf(0L)
   val showPausedInfo = mutableStateOf(false)
@@ -5077,6 +5133,7 @@ private fun PlayerBehaviourEffects(
   var userPickedSubtitle by userPickedSubtitleState
   var adjustmentKind by adjustmentKindState
   var isPaused by playback.isPaused
+  var hasLoaded by playback.hasLoaded
   var currentTime by playback.currentTime
   var duration by playback.duration
   var playbackEnded by playback.playbackEnded
@@ -5131,12 +5188,23 @@ fun applyPlayerSystemUi() {
 }
 LaunchedEffect(session.fullscreenStatusBar, showControls, activePanel) { applyPlayerSystemUi() }
 
+// Picture-in-picture is only for playback that is actually playing: a paused, still
+// loading, or errored player entering PiP shows a frozen frame or an error card with no way
+// back except reopening the app. The setting alone used to open that gate.
+LaunchedEffect(session.pictureInPictureEnabled, isPaused, hasLoaded, error) {
+  MainActivity.pipShouldEnter = session.pictureInPictureEnabled && !isPaused && hasLoaded && error.isNullOrBlank()
+}
+
 DisposableEffect(activity) {
   val previous = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
   val previousBrightness = activity?.window?.attributes?.screenBrightness ?: -1f
   val decorView = activity?.window?.decorView
   val previousSystemUi = decorView?.systemUiVisibility ?: 0
-  MainActivity.pipShouldEnter = session.pictureInPictureEnabled
+  // Picture-in-picture is only for playback that is actually playing. A paused, still
+  // loading, or errored player entering PiP shows a frozen frame or an error card with no
+  // way back except reopening the app, so the flag -- not just the setting -- is the gate
+  // MainActivity.onUserLeaveHint reads.
+  // (The flag itself is driven by the effect above; this block only clears it on exit.)
   // Claimed before the rotation is requested: the activity re-applies its own orientation policy
   // on configuration changes, and the rotation asked for here arrives as one of those.
   MainActivity.playerOwnsOrientation = true
@@ -5310,22 +5378,26 @@ LaunchedEffect(playbackIdentity, session.autoLoadSubtitles, playerView, exoPlaye
   }
   subtitlesLoading = false
 }
-LaunchedEffect(activeEngine, playerView, vlcPlayerView, externalSubtitleNeedsReapply, selectedExternalSubtitleId, externalSubtitles) {
-  // mpv and libVLC both take an external subtitle as a file added beside the stream, so an
-  // engine switch into either has to hand the chosen one over again.
+LaunchedEffect(activeEngine, playerView, exoPlayerView, vlcPlayerView, externalSubtitleNeedsReapply, selectedExternalSubtitleId, externalSubtitles) {
+  // Every engine takes an external subtitle as a file added beside the stream, so an engine
+  // switch has to hand the chosen one over again -- mpv and libVLC as a file, Media3 as a
+  // parsed sidecar overlay (ExoPlaybackView.addSubtitleFile).
   val reapplyEngine = activeEngine
   val engineReady = when (reapplyEngine) {
     ActivePlaybackEngine.MPV -> playerView != null
     ActivePlaybackEngine.VLC -> vlcPlayerView != null
-    ActivePlaybackEngine.Media3 -> false
+    ActivePlaybackEngine.Media3 -> exoPlayerView != null
   }
   if (!engineReady || !externalSubtitleNeedsReapply) return@LaunchedEffect
   val subtitle = externalSubtitles.firstOrNull { it.id == selectedExternalSubtitleId } ?: return@LaunchedEffect
   delay(700)
   val localPath = downloadSubtitleToCache(playerContext, subtitle.url)
   if (localPath != null && activeEngine == reapplyEngine && selectedExternalSubtitleId == subtitle.id) {
-    if (reapplyEngine == ActivePlaybackEngine.VLC) vlcPlayerView?.addSubtitleFile(localPath, subtitle.language)
-    else playerView?.addSubtitleFile(localPath, subtitle.language)
+    when (reapplyEngine) {
+      ActivePlaybackEngine.VLC -> vlcPlayerView?.addSubtitleFile(localPath, subtitle.language)
+      ActivePlaybackEngine.Media3 -> exoPlayerView?.addSubtitleFile(localPath, subtitle.language)
+      ActivePlaybackEngine.MPV -> playerView?.addSubtitleFile(localPath, subtitle.language)
+    }
     externalSubtitleNeedsReapply = false
   }
 }
@@ -5476,6 +5548,8 @@ private fun BoxScope.PlayerSurfaceOverlays(
   source: PlayerSourceState,
   playback: PlayerPlaybackState,
   isLoading: Boolean,
+  /** True while a loaded, playing source is stalled on its buffer: the spinner says Buffering. */
+  isStalled: Boolean,
   /** Which of a live channel's sources is starting; null for a channel with one source. */
   liveSourceAttempt: LiveSourceAttempt?,
   peerSwarm: SwarmStats?,
@@ -5753,6 +5827,7 @@ private fun BoxScope.PlayerSurfaceOverlays(
           stringResource(R.string.player_live_connecting_source, liveSourceAttempt.position, liveSourceAttempt.total)
         session.isLive && slowLoadHintVisible -> stringResource(R.string.player_channel_slow_to_load)
         peerSwarm != null -> stringResource(R.string.player_buffering_peers)
+        isStalled -> stringResource(R.string.player_buffering)
         else -> stringResource(R.string.player_preparing_stream)
       },
       swarm = peerSwarm,
