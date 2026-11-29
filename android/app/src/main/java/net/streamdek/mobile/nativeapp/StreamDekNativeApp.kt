@@ -5380,6 +5380,17 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         uiState = uiState.copy(streamLoading = true, nextEpisodeLoading = true, nextEpisodeLoadingLabel = label, errorMessage = null)
       },
       block = {
+        // A media server series carries on from its own server, not from TMDB and the add-ons:
+        // fetchSeason on an sd-media: id finds nothing, and the add-on search has no server id.
+        val mediaServerRef = detailMediaServerRef?.takeIf { it.encode() == detail.id }
+        if (mediaServerRef != null) {
+          val provider = mediaServers.providerFor(mediaServerRef)
+            ?: return@launchWork Result.failure(IllegalStateException(strings.getString(R.string.plex_title_unavailable)))
+          val target = sameSeasonTarget ?: provider.season(mediaServerRef, adjacentSeason!!)?.let { episodes ->
+            if (direction > 0) episodes.minByOrNull { it.episodeNumber } else episodes.maxByOrNull { it.episodeNumber }
+          } ?: return@launchWork Result.failure(IllegalStateException("No adjacent episode was found."))
+          return@launchWork Result.success(target to provider.streams(mediaServerRef, target.asMediaServerEpisode(), mediaServerPlaybackContext()))
+        }
         val target = sameSeasonTarget ?: apiClient.fetchSeason(detail.id, adjacentSeason!!)
           .getOrElse { return@launchWork Result.failure(it) }
           .let { episodes -> if (direction > 0) episodes.minByOrNull { it.episodeNumber } else episodes.maxByOrNull { it.episodeNumber } }
@@ -5467,10 +5478,22 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     preparingNextEpisode = true
     nextEpisodePreparationJob = viewModelScope.launch {
       runCatching {
-        val target = loadedTarget ?: apiClient.fetchSeason(detail.id, nextSeason!!).getOrThrow().minByOrNull { it.episodeNumber }
-          ?: error("The next season has no playable episodes.")
-        val ids = streamLookupIds(detail).distinct().map { "$it:${target.seasonNumber}:${target.episodeNumber}" }
-        val ranked = rankedProfileStreams(mediaStreamsOnly(fetchStreamsForPlayback("series", ids, episode = target).getOrThrow(), detail))
+        // A media server series is sourced from its own server, not from TMDB and the add-ons.
+        val mediaServerRef = detailMediaServerRef?.takeIf { it.encode() == detail.id }
+        val target = loadedTarget ?: if (mediaServerRef != null) {
+          val provider = mediaServers.providerFor(mediaServerRef) ?: error(strings.getString(R.string.plex_title_unavailable))
+          provider.season(mediaServerRef, nextSeason!!)?.minByOrNull { it.episodeNumber }
+        } else {
+          apiClient.fetchSeason(detail.id, nextSeason!!).getOrThrow().minByOrNull { it.episodeNumber }
+        } ?: error("The next season has no playable episodes.")
+        val streams = if (mediaServerRef != null) {
+          val provider = mediaServers.providerFor(mediaServerRef) ?: error(strings.getString(R.string.plex_title_unavailable))
+          provider.streams(mediaServerRef, target.asMediaServerEpisode(), mediaServerPlaybackContext())
+        } else {
+          val ids = streamLookupIds(detail).distinct().map { "$it:${target.seasonNumber}:${target.episodeNumber}" }
+          fetchStreamsForPlayback("series", ids, episode = target).getOrThrow()
+        }
+        val ranked = rankedProfileStreams(mediaStreamsOnly(streams, detail))
         val binge = currentStream?.bingeGroup?.takeIf { it.isNotBlank() }?.let { group -> ranked.firstOrNull { it.bingeGroup == group } }
         val matching = currentStream?.let { source -> ranked.firstOrNull { it.addonId == source.addonId && it.quality == source.quality } }
         val selected = (if (player.preferBingeGroup) binge ?: matching ?: ranked.firstOrNull() else ranked.firstOrNull())
@@ -8415,6 +8438,12 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           }
           // Only the provider a CloudStream-described page came from knows its title, live or not.
           cloudStreamOrigin != null -> runCatching {
+            // A series with no chosen episode must not play here: the provider's origin page
+            // answers for the series, and without an episode that resolves to its first one —
+            // the same fail-closed guard the media-server branch above has.
+            if (detail.type == "tv" && !uiState.detailIsLive && selectedEpisode == null) {
+              throw IllegalStateException(strings.getString(R.string.error_choose_episode_first))
+            }
             withContext(Dispatchers.IO) {
               CloudStreamProviderBridge.originStreams(cloudStreamOrigin.provider, cloudStreamOrigin.url, selectedEpisode?.seasonNumber, selectedEpisode?.episodeNumber)
             }
