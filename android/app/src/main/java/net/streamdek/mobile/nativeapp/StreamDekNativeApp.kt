@@ -17515,7 +17515,7 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
     rawHeroItems.map { item ->
       val resolvedLogo = uiState.homeHeroTitleLogos[homeHeroMediaKey(item)]
       if (item.titleLogo.isNullOrBlank() && !resolvedLogo.isNullOrBlank()) item.copy(titleLogo = resolvedLogo) else item
-    }
+    }.filter { !it.titleLogo.isNullOrBlank() }
   }
   // Loops: see HomeHeroLoop.kt. Every read of the page below goes through homeHeroItemIndex.
   val pagerState = rememberPagerState(initialPage = homeHeroLoopStart(heroItems.size), pageCount = { homeHeroPageCount(heroItems.size) })
@@ -18173,15 +18173,9 @@ private fun HomeHeroTitle(item: MediaItem, lightMode: Boolean) {
       onError = { logoFailed = true },
     )
   } else {
-    Text(
-      item.title,
-      style = MaterialTheme.typography.displayMedium.copy(shadow = if (lightMode) Shadow(Color.Black.copy(alpha = 0.72f), Offset(0f, 2f), 5f) else null),
-      fontWeight = FontWeight.Black,
-      maxLines = 2,
-      overflow = TextOverflow.Ellipsis,
-      color = Color.White,
-      textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-    )
+    // No logo: show nothing (not the title as text) so the hero never falls
+    // back to plain text. The spacer keeps the rating and buttons in place.
+    Spacer(modifier = Modifier.height(92.dp))
   }
 }
 
