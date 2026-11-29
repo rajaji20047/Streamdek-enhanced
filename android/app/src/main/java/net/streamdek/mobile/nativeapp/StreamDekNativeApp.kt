@@ -8782,6 +8782,10 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     // guards this way; this one did not.
     val session = uiState.session
     val profileId = uiState.activeProfileId
+    // Like reconcileAddons: a mutation (install/uninstall/toggle) that lands while this
+    // refresh is in flight makes its answer stale — publishing it would resurrect an
+    // add-on the viewer just removed, or drop one just added.
+    val generation = addonMutationGeneration
     launchWork(
       onStart = { uiState = uiState.copy(addonsLoading = true, errorMessage = null) },
       block = {
@@ -8800,7 +8804,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       onSuccess = { addons ->
         // A refresh started for a profile that has since changed is stale: its answer must
         // not publish over the current profile's list (see the capture above).
-        if (uiState.activeProfileId == profileId) {
+        if (generation == addonMutationGeneration && uiState.activeProfileId == profileId) {
           publishAddonList(addons, homeLoadSilent = false)
           pendingStreamLoad?.let { pending ->
             val currentDetail = uiState.detail
@@ -8810,7 +8814,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         }
       },
       onFailure = { message ->
-        if (uiState.activeProfileId == profileId) {
+        if (generation == addonMutationGeneration && uiState.activeProfileId == profileId) {
           // Even if the backend call fails (e.g. offline), keep showing whatever backend add-ons
           // we already had plus a freshly re-read local add-on list.
           val previousBackend = uiState.addons.filterNot { LocalAddonManager.isLocalAddonId(it.id) }
@@ -8832,11 +8836,18 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
    */
   private fun publishAddonList(addons: List<InstalledAddon>, homeLoadSilent: Boolean) {
     val merged = mergeWithLocalAddons(addons)
-    val homeAddonsChanged = addonHomeSignature(merged) != addonHomeSignature(uiState.addons)
-    val mergedRows = mergeHomeCatalogRows(uiState.homeCatalogRows, merged, uiState.catalogDefinitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()))
+    // A local add-on only leaves the list through uninstall, which already removed it from
+    // uiState — so a local add-on still on screen but missing from this merge is a transient
+    // manifest re-read/parse gap, not a removal. Keep it, or the list flickers: the add-on
+    // vanishes and comes back on the next refresh.
+    val mergedIds = merged.map { it.id }.toSet()
+    val preserved = uiState.addons.filter { LocalAddonManager.isLocalAddonId(it.id) && it.id !in mergedIds }
+    val published = if (preserved.isEmpty()) merged else (merged + preserved).mapIndexed { index, addon -> addon.copy(position = index) }
+    val homeAddonsChanged = addonHomeSignature(published) != addonHomeSignature(uiState.addons)
+    val mergedRows = mergeHomeCatalogRows(uiState.homeCatalogRows, published, uiState.catalogDefinitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()))
     uiState = uiState.copy(
       addonsLoading = false,
-      addons = merged,
+      addons = published,
       homeCatalogRows = mergedRows,
       homeSections = homeLayoutSections(rows = mergedRows),
     )
