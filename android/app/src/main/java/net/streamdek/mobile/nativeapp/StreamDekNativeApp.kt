@@ -8570,6 +8570,11 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           // never sync for the profile that actually landed. Re-run both now that it has.
           refreshAddons()
           refreshProfilePlugins()
+          // The same gap covers the settings and home catalogues: bootstrapAfterAuth never
+          // downloads them, and no ON_START fires for an in-app sign-in to trigger the
+          // foreground refresh, so a fresh sign-in kept the device's own settings and rows
+          // instead of the account's. Fetch them now that the profile has settled.
+          refreshCloudPreferences(force = true)
         }
       },
       onFailure = { message ->
