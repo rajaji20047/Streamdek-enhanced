@@ -68,6 +68,12 @@ internal fun cloudPreferencesPayload(preferences: CloudPlaybackPreferences): JSO
     .put("decoderMode", preferences.decoderMode)
     .put("renderSurface", preferences.renderSurface)
     .put("playerEngine", preferences.playerEngine)
+    .put("dialogueEnhancerEnabled", preferences.dialogueEnhancerEnabled)
+    .put("audioEnhancerProfile", preferences.audioEnhancerProfile)
+    .put("audioEnhancerVoiceDb", preferences.audioEnhancerVoiceDb?.toDouble())
+    .put("audioEnhancerBassDb", preferences.audioEnhancerBassDb?.toDouble())
+    .put("audioEnhancerLoudnessMb", preferences.audioEnhancerLoudnessMb)
+    .put("backgroundPlaybackEnabled", preferences.backgroundPlaybackEnabled)
     .put("preferredAudioLanguage", preferences.preferredAudioLanguage)
     .put("preferredQuality", preferences.preferredQuality)
     .put("maxFileSizeGB", preferences.maxFileSizeGb)
@@ -185,6 +191,12 @@ internal fun cloudProfilePreferencesPayload(preferences: CloudPlaybackPreference
     .put("autoplayNextEpisode", preferences.autoPlayNextEpisode)
     .put("preferBingeGroupNextEpisode", preferences.preferBingeGroup)
     .put("autoLoadSubtitles", preferences.autoLoadSubtitles)
+    .put("dialogueEnhancerEnabled", preferences.dialogueEnhancerEnabled)
+    .put("audioEnhancerProfile", preferences.audioEnhancerProfile)
+    .put("audioEnhancerVoiceDb", preferences.audioEnhancerVoiceDb?.toDouble())
+    .put("audioEnhancerBassDb", preferences.audioEnhancerBassDb?.toDouble())
+    .put("audioEnhancerLoudnessMb", preferences.audioEnhancerLoudnessMb)
+    .put("backgroundPlaybackEnabled", preferences.backgroundPlaybackEnabled)
     // The same profile-scoped set the television writes (PreferenceScopes.kt there). A key
     // one client scopes to the profile and the other writes only to the account ends up
     // shadowed: the profile copy wins on read, so the account-only write never shows.
@@ -266,6 +278,11 @@ internal fun parseCloudSettings(accountPreferences: JSONObject, profilePreferenc
   fun optionalInt(source: JSONObject, key: String): Int? = when (val value = source.opt(key)) {
     is Number -> value.toDouble().takeIf { it.isFinite() && it % 1.0 == 0.0 && it >= Int.MIN_VALUE && it <= Int.MAX_VALUE }?.toInt()
     is String -> value.toIntOrNull()
+    else -> null
+  }
+  fun optionalFloat(source: JSONObject, key: String): Float? = when (val value = source.opt(key)) {
+    is Number -> value.toDouble().takeIf { it.isFinite() }?.toFloat()
+    is String -> value.toFloatOrNull()
     else -> null
   }
   fun optionalString(source: JSONObject, key: String): String? = if (source.has(key) && !source.isNull(key)) source.optString(key).takeIf(String::isNotBlank) else null
@@ -362,6 +379,12 @@ internal fun parseCloudSettings(accountPreferences: JSONObject, profilePreferenc
     decoderMode = optionalString(accountPlayback, "decoderMode"),
     renderSurface = optionalString(accountPlayback, "renderSurface"),
     playerEngine = optionalString(accountPlayback, "playerEngine"),
+    dialogueEnhancerEnabled = optionalBoolean(playback, "dialogueEnhancerEnabled"),
+    audioEnhancerProfile = optionalString(playback, "audioEnhancerProfile"),
+    audioEnhancerVoiceDb = optionalFloat(playback, "audioEnhancerVoiceDb"),
+    audioEnhancerBassDb = optionalFloat(playback, "audioEnhancerBassDb"),
+    audioEnhancerLoudnessMb = optionalInt(playback, "audioEnhancerLoudnessMb"),
+    backgroundPlaybackEnabled = optionalBoolean(playback, "backgroundPlaybackEnabled"),
     preferredAudioLanguage = optionalString(playback, "preferredAudioLanguage"),
     introdbApiKey = optionalStringAllowEmpty(playback, "introdbApiKey"),
     skipIntroEnabled = optionalBoolean(playback, "skipIntroEnabled"),

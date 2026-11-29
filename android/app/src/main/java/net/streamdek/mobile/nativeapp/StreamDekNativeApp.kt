@@ -10811,6 +10811,12 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     decoderMode?.let(appSettingsStore::saveDecoderMode)
     renderSurface?.let(appSettingsStore::saveRenderSurface)
     playerEngine?.let(appSettingsStore::savePlayerEngine)
+    preferences.dialogueEnhancerEnabled?.let(appSettingsStore::saveDialogueEnhancerEnabled)
+    preferences.audioEnhancerProfile?.let(appSettingsStore::saveAudioEnhancerProfile)
+    preferences.audioEnhancerVoiceDb?.let(appSettingsStore::saveAudioEnhancerVoiceDb)
+    preferences.audioEnhancerBassDb?.let(appSettingsStore::saveAudioEnhancerBassDb)
+    preferences.audioEnhancerLoudnessMb?.let(appSettingsStore::saveAudioEnhancerLoudnessMb)
+    preferences.backgroundPlaybackEnabled?.let(appSettingsStore::saveBackgroundPlaybackEnabled)
     preferredAudioLanguage?.let(appSettingsStore::savePreferredAudioLanguage)
     preferences.skipIntroEnabled?.let(appSettingsStore::saveSkipIntroEnabled)
     preferences.skipRecapEnabled?.let(appSettingsStore::saveSkipRecapEnabled)
@@ -10872,6 +10878,12 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         decoderMode = decoderMode ?: uiState.decoderMode,
         renderSurface = renderSurface ?: uiState.renderSurface,
         playerEngine = playerEngine ?: uiState.playerEngine,
+        dialogueEnhancerEnabled = preferences.dialogueEnhancerEnabled ?: uiState.dialogueEnhancerEnabled,
+        audioEnhancerProfile = preferences.audioEnhancerProfile ?: uiState.audioEnhancerProfile,
+        audioEnhancerVoiceDb = preferences.audioEnhancerVoiceDb ?: uiState.audioEnhancerVoiceDb,
+        audioEnhancerBassDb = preferences.audioEnhancerBassDb ?: uiState.audioEnhancerBassDb,
+        audioEnhancerLoudnessMb = preferences.audioEnhancerLoudnessMb ?: uiState.audioEnhancerLoudnessMb,
+        backgroundPlaybackEnabled = preferences.backgroundPlaybackEnabled ?: uiState.backgroundPlaybackEnabled,
         preferredAudioLanguage = preferredAudioLanguage ?: uiState.preferredAudioLanguage,
         skipIntroEnabled = preferences.skipIntroEnabled ?: uiState.skipIntroEnabled,
         skipRecapEnabled = preferences.skipRecapEnabled ?: uiState.skipRecapEnabled,
@@ -12243,6 +12255,12 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       decoderMode = uiState.decoderMode,
       renderSurface = uiState.renderSurface,
       playerEngine = uiState.playerEngine,
+      dialogueEnhancerEnabled = uiState.dialogueEnhancerEnabled,
+      audioEnhancerProfile = uiState.audioEnhancerProfile,
+      audioEnhancerVoiceDb = uiState.audioEnhancerVoiceDb,
+      audioEnhancerBassDb = uiState.audioEnhancerBassDb,
+      audioEnhancerLoudnessMb = uiState.audioEnhancerLoudnessMb,
+      backgroundPlaybackEnabled = uiState.backgroundPlaybackEnabled,
       preferredAudioLanguage = uiState.preferredAudioLanguage,
       skipIntroEnabled = uiState.skipIntroEnabled,
       skipRecapEnabled = uiState.skipRecapEnabled,
