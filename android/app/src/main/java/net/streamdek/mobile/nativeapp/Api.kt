@@ -735,6 +735,22 @@ class StreamDekApiClient(context: Context? = null) {
   var onSessionEnded: ((SessionEndReason, String) -> Unit)? = null
 
   /**
+   * Told when the access token is renewed, with the session that now holds the new tokens.
+   *
+   * Renewal happens underneath [execute], so without this the app's in-memory session keeps the
+   * dead token and every call pays a 401 plus a refresh until something re-reads the store.
+   */
+  var onAccessTokenRenewed: ((AuthSession) -> Unit)? = null
+
+  /**
+   * Whose session the last [endSession] ended, so the app can tell a late expiry for a signed-out
+   * account apart from the session it is currently signed in with. Null when the session that
+   * ended could not be identified from the store.
+   */
+  var lastEndedSessionUid: String? = null
+    private set
+
+  /**
    * The viewer's own content-service keys, for the device-only case.
    *
    * Held here rather than passed in per call because the attachment happens in an interceptor:
@@ -1024,7 +1040,9 @@ class StreamDekApiClient(context: Context? = null) {
         .build(),
     )
     if (!response.ok) {
-      sessionStore.clear()
+      // Only a rejected token ends the stored session. A 5xx or a rate limit is the server having
+      // a bad moment, and clearing the session for it would sign the viewer out for nothing.
+      if (response.statusCode == 401 || response.statusCode == 403) sessionStore.clear()
       return null
     }
     val user = parseSessionUser(response.json.optJSONObject("user") ?: JSONObject(), existing.token)
@@ -4020,12 +4038,18 @@ class StreamDekApiClient(context: Context? = null) {
     )
 
     if (!response.ok) {
-      val suspended = errorCodeOf(response.json) == "ACCOUNT_SUSPENDED"
-      endSession(
-        if (suspended) SessionEndReason.SUSPENDED else SessionEndReason.EXPIRED,
-        errorMessageOf(response.json)
-          ?: if (suspended) "This account has been suspended." else "Your session has ended. Please sign in again.",
-      )
+      // A rejected refresh token ends the session; a transient server error does not. The
+      // distinction matters because ending the session wipes the account-bound device data, and a
+      // single 500 or 429 from /auth/refresh must never do that.
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        val suspended = errorCodeOf(response.json) == "ACCOUNT_SUSPENDED"
+        endSession(
+          if (suspended) SessionEndReason.SUSPENDED else SessionEndReason.EXPIRED,
+          errorMessageOf(response.json)
+            ?: if (suspended) "This account has been suspended." else "Your session has ended. Please sign in again.",
+          sessionUid = current.user.uid,
+        )
+      }
       return null
     }
 
@@ -4036,11 +4060,18 @@ class StreamDekApiClient(context: Context? = null) {
 
     // The rotated token replaces the one that was spent. Keeping the old one would mean the next
     // renewal presents a used token, which the server reads as theft.
-    store.save(current.copy(token = token, refreshToken = rotated))
+    val renewed = current.copy(token = token, refreshToken = rotated)
+    store.save(renewed)
+    // The store is not the session the app is using: the in-memory copy still carries the dead
+    // token until this lands, so the renewal is announced rather than left to be re-read.
+    runCatching { onAccessTokenRenewed?.invoke(renewed) }
     return token
   }
 
-  private fun endSession(reason: SessionEndReason, message: String) {
+  private fun endSession(reason: SessionEndReason, message: String, sessionUid: String? = null) {
+    // Whose session this was, recorded before the store goes: the app needs it to tell a late
+    // expiry for an old sign-in apart from the session it holds now.
+    lastEndedSessionUid = sessionUid ?: sessionStore?.load()?.user?.uid
     // The stored session goes first: whatever the app does in response, the token must already be
     // gone, or a request already in flight can put it back.
     sessionStore?.clear()

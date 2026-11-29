@@ -4098,6 +4098,16 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     // Wired once, here, because the HTTP layer is what discovers a session has ended and this is
     // the only object that can do anything about it.
     client.onSessionEnded = ::onSessionEnded
+    // Renewal happens underneath the HTTP layer, so the new tokens are handed back here rather
+    // than left in the store for the in-memory session to keep missing.
+    client.onAccessTokenRenewed = { renewed ->
+      viewModelScope.launch {
+        val current = uiState.session
+        if (current != null && current.user.uid == renewed.user.uid) {
+          uiState = uiState.copy(session = renewed)
+        }
+      }
+    }
   }
 
   /**
@@ -4431,7 +4441,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       // Before the refresh below, which takes the account's preferences over the local ones.
       pushCloudPreferencesNow()
       refreshProfileScopedData()
-      activeOwnerKey()?.let { uploadMigratedGuestData(it) }
+      activeOwnerKey()?.let { ownerKey -> uploadMigratedGuestData(ownerKey, ownerKey, uiState.activeProfileId) }
       loadHome(force = true, silent = true)
       loadDebridAccounts()
     }
@@ -4774,6 +4784,10 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       // Already signed out: a second ended session is one late response from a request that was
       // already in flight, and re-running the teardown would wipe a sign-in in progress.
       if (uiState.session == null) return@launch
+      // A late expiry for the account that just signed out must not tear down the account that
+      // signed in since: the ended session is identified by uid, not by merely existing.
+      val endedUid = apiClient.lastEndedSessionUid
+      if (endedUid != null && uiState.session?.user?.uid != endedUid) return@launch
       signOut()
       uiState = uiState.copy(
         errorMessage = message,
@@ -4814,12 +4828,12 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     // A sign-in leaves a guest identity behind exactly as a registration does. This device may have
     // been somebody's StreamDek for months before the account it is about to be pointed at existed,
     // and that setup is no less theirs for the account having been made on a different device.
-    submitAuth(guestDataOwnerKey = departingGuestOwnerKey()) { apiClient.login(email, password) }
+    submitAuth(guestDataOwnerKey = departingGuestOwnerKey(), rememberSession = rememberSession) { apiClient.login(email, password) }
   }
 
   fun signUp(email: String, password: String, rememberSession: Boolean) {
     rememberAuthEmail(email)
-    submitAuth(guestDataOwnerKey = departingGuestOwnerKey()) { apiClient.register(email, password) }
+    submitAuth(guestDataOwnerKey = departingGuestOwnerKey(), rememberSession = rememberSession) { apiClient.register(email, password) }
   }
 
   /**
@@ -4834,21 +4848,24 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   private fun departingGuestOwnerKey(): String? =
     if (uiState.session != null) null else activeOwnerKey()
 
-  fun requestPasswordReset(email: String) {
+  fun requestPasswordReset(email: String, onSent: () -> Unit = {}) {
     launchWork(
-      onStart = { uiState = uiState.copy(errorMessage = null, infoMessage = null) },
+      onStart = { uiState = uiState.copy(authSubmitting = true, errorMessage = null, infoMessage = null) },
       block = { apiClient.requestPasswordReset(email) },
       onSuccess = { code ->
-        // A development backend hands the code straight back instead of emailing it; production
-        // never does. Showing it is what makes a local build testable without a mailbox.
         uiState = uiState.copy(
+          authSubmitting = false,
           infoMessage = if (code.isNullOrBlank()) {
             "We emailed you a reset code. It expires in 15 minutes."
           } else {
             "Reset code: $code"
           },
         )
+        // The code step opens only once the code was actually requested: advancing on the tap
+        // sent the viewer to a step for a code that was never sent.
+        onSent()
       },
+      onFailure = { message -> uiState = uiState.copy(authSubmitting = false, errorMessage = message) },
     )
   }
 
@@ -4861,12 +4878,15 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
    */
   fun confirmPasswordReset(email: String, token: String, newPassword: String) {
     launchWork(
-      onStart = { uiState = uiState.copy(errorMessage = null, infoMessage = null) },
+      onStart = { uiState = uiState.copy(authSubmitting = true, errorMessage = null, infoMessage = null) },
       block = { apiClient.confirmPasswordReset(email, token, newPassword) },
       onSuccess = {
         uiState = uiState.copy(infoMessage = routineNotice(strings.getString(R.string.notice_password_updated)))
         signIn(email, newPassword, true)
       },
+      // Without this the button's submitting guard never engages on this step either, and a
+      // double-tap spends the code twice.
+      onFailure = { message -> uiState = uiState.copy(authSubmitting = false, errorMessage = message) },
     )
   }
 
@@ -8432,8 +8452,14 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     launchWork(
       onStart = { uiState = uiState.copy(profilesLoading = true, errorMessage = null) },
       block = { apiClient.createProfile(session, name) },
-      onSuccess = { profile ->
+      onSuccess = createDefault@ { profile ->
         creatingDefaultProfile = false
+        // A sign-out while this was in flight leaves a signed-out account's profile landing in
+        // guest state. The session is checked the way refreshProfiles checks it.
+        if (uiState.session?.user?.uid != session.user.uid) {
+          uiState = uiState.copy(profilesLoading = false)
+          return@createDefault
+        }
         guestMigrationJournal.markFreshProfile(watchedOwnerKey(session, profile.id))
         profileSelectionStore.save(session.user.uid, profile.id)
         uiState = uiState.copy(
@@ -8477,8 +8503,14 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     launchWork(
       onStart = { uiState = uiState.copy(profilesLoading = true, errorMessage = null) },
       block = { apiClient.verifyProfilePin(session, profileId, pin) },
-      onSuccess = { valid ->
+      onSuccess = pin@ { valid ->
         if (valid) {
+          // Same session guard as the profile creates: a sign-out while the PIN was being
+          // verified must not land the old account's profile in guest state.
+          if (uiState.session?.user?.uid != session.user.uid) {
+            uiState = uiState.copy(profilesLoading = false)
+            return@pin
+          }
           profileSelectionStore.save(session.user.uid, profileId)
           uiState = uiState.copy(profilesLoading = false, activeProfileId = profileId, showProfilePicker = false, pinPromptProfileId = null, pinPromptProfileName = null, profileTransitioning = true)
           refreshProfileScopedData()
@@ -8519,7 +8551,13 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     launchWork(
       onStart = { uiState = uiState.copy(profilesLoading = true, errorMessage = null) },
       block = { apiClient.createProfile(session, normalized, avatarIndex) },
-      onSuccess = { profile ->
+      onSuccess = create@ { profile ->
+        // Same session guard as refreshProfiles: a sign-out while the create was in flight
+        // must not land the old account's profile in guest state.
+        if (uiState.session?.user?.uid != session.user.uid) {
+          uiState = uiState.copy(profilesLoading = false)
+          return@create
+        }
         val profiles = uiState.profiles + profile
         // Made here and never opened: a guest setup brought into it may replace its defaults.
         guestMigrationJournal.markFreshProfile(watchedOwnerKey(session, profile.id))
@@ -12913,7 +12951,11 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
   private fun restore() {
     launchWork(
       onStart = { uiState = uiState.copy(errorMessage = null) },
-      block = { Result.success(sessionStore.load()) },
+      // The stored token is validated against /auth/me rather than trusted blind: a token the
+      // server has revoked would otherwise land the viewer on an empty profile picker with no
+      // profiles, no sign-in form and no way back. A null here means no stored session, or one
+      // the server no longer recognises, and both take the guest path below.
+      block = { runCatching { apiClient.restoreSession(sessionStore) } },
       onSuccess = { session ->
         if (session == null) {
           val profiles = guestProfileStore.load()
@@ -12934,12 +12976,14 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
     )
   }
 
-  private fun submitAuth(guestDataOwnerKey: String? = null, block: suspend () -> Result<AuthSession>) {
+  private fun submitAuth(guestDataOwnerKey: String? = null, rememberSession: Boolean = true, block: suspend () -> Result<AuthSession>) {
     launchWork(
       onStart = { uiState = uiState.copy(authSubmitting = true, errorMessage = null, infoMessage = null) },
       block = block,
       onSuccess = { session ->
-        sessionStore.save(session)
+        // Only a session the viewer asked to remember is stored: without this the flag is a
+        // promise the app breaks on the next launch, when the session is restored anyway.
+        if (rememberSession) sessionStore.save(session)
         preferencesSyncJob?.cancel()
         preferencesSyncJob = null
         val restoredProfileId = profileSelectionStore.load(session.user.uid)
@@ -13063,6 +13107,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
     if (uiState.guestTransfer.running) return
     val targetOwnerKey = activeOwnerKey() ?: return
     if (targetOwnerKey == sourceOwnerKey) return
+    val targetProfileId = uiState.activeProfileId
     uiState = uiState.copy(guestTransfer = uiState.guestTransfer.copy(running = true))
     viewModelScope.launch {
       val outcome = withContext(Dispatchers.IO) { guestMigrator.migrate(sourceOwnerKey, targetOwnerKey) }
@@ -13083,7 +13128,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       // playlists and preferences up to the account: each of those has an existing sync path that
       // sends whatever is local, and local is now the merged result.
       refreshProfileScopedData()
-      uploadMigratedGuestData(sourceOwnerKey)
+      uploadMigratedGuestData(sourceOwnerKey, targetOwnerKey, targetProfileId)
       loadHome(force = true, silent = true)
       if (outcome.completed) guestMigrationJournal.clearFreshProfile(targetOwnerKey)
       uiState = uiState.copy(
@@ -13157,11 +13202,16 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
    * Favourites, playlists and preferences ride their own existing sync paths out of
    * [refreshProfileScopedData]; these have nowhere else to go. Each is best-effort: the data is
    * safely on the device either way, and every one of these paths is retried on later launches.
+   *
+   * The target is passed in rather than re-read: a profile switch mid-migration must not redirect
+   * the upload at the profile the viewer just moved to, whose data was never merged.
    */
-  private suspend fun uploadMigratedGuestData(sourceOwnerKey: String) {
+  private suspend fun uploadMigratedGuestData(sourceOwnerKey: String, targetOwnerKey: String, targetProfileId: String?) {
     val session = uiState.session ?: return
-    val profileId = uiState.activeProfileId ?: return
-    val ownerKey = activeOwnerKey() ?: return
+    val profileId = targetProfileId ?: return
+    // A different account signing in mid-migration is not the migration's target either.
+    if (targetOwnerKey.substringBefore(":") != session.user.uid) return
+    val ownerKey = targetOwnerKey
 
     // Positions the account has never seen. An entry that already carries a syncedAt has been up
     // there before, under this profile, and sending it again would only re-stamp it.
@@ -15538,8 +15588,9 @@ private fun AuthScene(
             else -> if (resetCodeSent) {
               viewModel.confirmPasswordReset(form.email.trim(), form.resetCode.trim(), form.newPassword)
             } else {
-              viewModel.requestPasswordReset(form.email.trim())
-              resetCodeSent = true
+              // The code step opens only when the request succeeds: the callback is what
+              // advances it, so a failed request leaves the viewer on this step with the error.
+              viewModel.requestPasswordReset(form.email.trim()) { resetCodeSent = true }
             }
           }
         },
