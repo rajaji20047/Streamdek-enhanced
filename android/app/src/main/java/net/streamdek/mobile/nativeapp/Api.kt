@@ -702,6 +702,25 @@ class StreamDekApiClient(context: Context? = null) {
   }
   private val pendingPluginSync = appContext?.getSharedPreferences("plugin_sync_pending", Context.MODE_PRIVATE)
 
+  // The last good add-on list, so the list is on screen at once instead of waiting on the
+  // network every cold start. Keyed by profile: add-ons belong to the profile, not the device.
+  private val addonListCache = appContext?.getSharedPreferences("addon_list_cache", Context.MODE_PRIVATE)
+  private fun addonCacheKey(profileId: String?): String = "addons:${profileId?.ifBlank { null } ?: "default"}"
+
+  /** The last add-on list this profile fetched, or empty when nothing was ever cached. */
+  fun cachedAddons(profileId: String?): List<InstalledAddon> {
+    val raw = addonListCache?.getString(addonCacheKey(profileId), null) ?: return emptyList()
+    return runCatching {
+      val arr = JSONArray(raw)
+      buildList {
+        for (index in 0 until arr.length()) {
+          val item = arr.optJSONObject(index) ?: continue
+          add(parseAddon(item))
+        }
+      }
+    }.getOrElse { emptyList() }
+  }
+
   fun hasUnsentProfilePlugins(session: AuthSession, profileId: String): Boolean =
     pendingPluginSync?.contains("${session.user.uid}:$profileId") == true
 
@@ -1705,6 +1724,9 @@ class StreamDekApiClient(context: Context? = null) {
         ?: response.json.optJSONArray("data")
         ?: response.json.optJSONArray("addons")
         ?: JSONArray()
+      // Cache the raw list so the next cold start shows it at once instead of waiting on the
+      // network. The parse below is what the screen reads; the cache is only the raw JSON.
+      addonListCache?.edit()?.putString(addonCacheKey(profileId), addons.toString())?.apply()
       buildList {
         for (index in 0 until addons.length()) {
           val item = addons.optJSONObject(index) ?: continue

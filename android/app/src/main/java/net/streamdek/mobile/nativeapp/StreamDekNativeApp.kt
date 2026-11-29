@@ -8797,7 +8797,18 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     // add-on the viewer just removed, or drop one just added.
     val generation = addonMutationGeneration
     launchWork(
-      onStart = { uiState = uiState.copy(addonsLoading = true, errorMessage = null) },
+      onStart = {
+        uiState = uiState.copy(addonsLoading = true, errorMessage = null)
+        // Show the last fetched list at once instead of an empty screen while the network
+        // answers. The refresh below replaces it with fresh data when it lands; until then
+        // the viewer sees their add-ons, and stream loading is not gated on an empty list.
+        if (uiState.addons.isEmpty()) {
+          val cached = apiClient.cachedAddons(profileId)
+          if (cached.isNotEmpty()) {
+            uiState = uiState.copy(addons = mergeWithLocalAddons(cached))
+          }
+        }
+      },
       block = {
         // Local add-ons have no server keeping their manifest fresh, so "refresh" re-fetches
         // each one directly from the device. That used to run one by one in front of the
