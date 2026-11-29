@@ -38,13 +38,19 @@ internal class SettingsSyncCoordinator(
 
   suspend fun reconcile(owner: SettingsSyncOwner): Result<Unit> = mutex.withLock {
     if (currentOwner() != owner) return@withLock Result.success(Unit)
+    // Captured before the flush: the flush acknowledges the keys it uploads, so reading the
+    // pending set after it would leave the download unprotected — and a download that lands
+    // before the server has applied the upload would then overwrite the values this device
+    // just set with the stale ones it just replaced (home rows turned on, then sign-in
+    // turned them off again). A key this device changed stays protected from the download
+    // in the same reconcile either way.
+    val protected = SettingsSyncRegistry.protectedKeys(pending().keys)
     val uploaded = flushLocked(owner)
     if (currentOwner() != owner) return@withLock Result.success(Unit)
     val fetched = download(owner)
     fetched.exceptionOrNull()?.let { if (it is CancellationException) throw it }
     fetched.onSuccess { remote ->
       if (currentOwner() == owner) {
-        val protected = SettingsSyncRegistry.protectedKeys(pending().keys)
         applyRemote(SettingsSyncRegistry.select(remote, SettingsSyncRegistry.syncedKeys - protected))
         diagnostic("cloud_hydrated protected=${protected.size}")
       } else diagnostic("stale_owner_response_ignored")

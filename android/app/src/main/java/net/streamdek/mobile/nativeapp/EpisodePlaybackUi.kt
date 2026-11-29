@@ -233,12 +233,19 @@ fun EpisodeWatchedSlider(
     val totalWidth = constraints.maxWidth.toFloat()
     val thumbWidthPx = with(density) { 44.dp.toPx() }
     val maxDragPx = (totalWidth - thumbWidthPx) / 2f - with(density) { 4.dp.toPx() }
+    // Each side label gets only the room between its edge and the centred thumb. Without this
+    // cap the long labels ("Mark Previous Watched" / "Mark Episode Watched") run underneath
+    // the 44dp thumb on a narrow phone and the thumb's check reads as part of the label.
+    val sideMaxWidth = with(density) {
+      ((totalWidth - thumbWidthPx) / 2f - 24.dp.toPx()).coerceAtLeast(0f).toDp()
+    }
 
     // Left action track (Mark previous)
     Row(
       modifier = Modifier
         .align(Alignment.CenterStart)
-        .padding(start = 16.dp),
+        .padding(start = 16.dp)
+        .widthIn(max = sideMaxWidth),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -254,6 +261,7 @@ fun EpisodeWatchedSlider(
         style = MaterialTheme.typography.labelSmall,
         fontWeight = FontWeight.Bold,
         maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
       )
     }
 
@@ -261,7 +269,8 @@ fun EpisodeWatchedSlider(
     Row(
       modifier = Modifier
         .align(Alignment.CenterEnd)
-        .padding(end = 16.dp),
+        .padding(end = 16.dp)
+        .widthIn(max = sideMaxWidth),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -271,6 +280,7 @@ fun EpisodeWatchedSlider(
         style = MaterialTheme.typography.labelSmall,
         fontWeight = FontWeight.Bold,
         maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
       )
       Icon(
         Icons.Rounded.Check,

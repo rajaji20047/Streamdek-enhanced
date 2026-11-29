@@ -52,6 +52,15 @@ internal fun declaresNsfw(tvTypes: Collection<String>): Boolean = tvTypes.any { 
  * its identity, name, address or its own description. The description counts here, unlike a film's
  * synopsis, because a plugin's description is the source describing what it serves.
  */
+/** Accepts the cloudstreamrepo:// deep-link form as well as plain http(s) URLs. */
+internal fun normalizeCloudStreamRepoUrl(rawUrl: String): String {
+  val trimmed = rawUrl.trim()
+  if (!trimmed.startsWith("cloudstreamrepo://", ignoreCase = true)) return trimmed
+  // Strip the scheme; what follows is either a bare host path or a full https URL.
+  val rest = trimmed.substring("cloudstreamrepo://".length)
+  return if (rest.startsWith("http://", ignoreCase = true) || rest.startsWith("https://", ignoreCase = true)) rest else "https://$rest"
+}
+
 internal fun isBlockedCsPlugin(
   repoUrl: String, internalName: String, name: String?, downloadUrl: String?, description: String?, tvTypes: Collection<String>, listUrl: String? = null,
 ): Boolean = AdultContentFilter.isBlockedEntity("plugin", internalName, name, downloadUrl, repoUrl, listUrl, description, declaredAdult = declaresNsfw(tvTypes))
@@ -69,10 +78,12 @@ internal fun isAdultOnlyCsRepo(url: String, name: String?, description: String?,
   return AdultContentFilter.isBlockedEntity("repository", url, name, description, declaredAdult = selfDeclared || everyPluginNsfw)
 }
 
-private fun CsProviderEntry.blockedBySafety(): Boolean = isBlockedCsPlugin(repoUrl, internalName, name, downloadUrl, description, tvTypes)
+private fun CsProviderEntry.blockedBySafety(allowAdult: Boolean = false): Boolean =
+  !allowAdult && isBlockedCsPlugin(repoUrl, internalName, name, downloadUrl, description, tvTypes)
 
 /** Installed collections that are adult-only under the policy in force, including ones added before it said so. */
-private fun CsPluginState.adultOnlyRepoUrls(): Set<String> = repos.filterTo(mutableListOf()) { repo ->
+private fun CsPluginState.adultOnlyRepoUrls(allowAdult: Boolean = false): Set<String> =
+  if (allowAdult) emptySet() else repos.filterTo(mutableListOf()) { repo ->
   isAdultOnlyCsRepo(repo.url, repo.name, repo.description, providers.filter { it.repoUrl == repo.url }.map { it.tvTypes })
 }.mapTo(HashSet()) { it.url }
 
@@ -103,16 +114,17 @@ internal fun collectRepoPluginListUrls(
   rootUrl: String,
   rootManifest: JSONObject,
   maxDepth: Int = MAX_REPO_NESTING,
+  allowAdult: Boolean = false,
   fetchManifest: (String) -> JSONObject?,
 ): List<String> {
   val listUrls = LinkedHashSet<String>()
   val visited = mutableSetOf(rootUrl)
 
   fun walk(manifest: JSONObject, depth: Int) {
-    listUrls += manifestUrlList(manifest.optJSONArray("pluginLists")).filterNot { AdultContentFilter.isBlocked(it) }
+    listUrls += manifestUrlList(manifest.optJSONArray("pluginLists")).filterNot { !allowAdult && AdultContentFilter.isBlocked(it) }
     if (depth >= maxDepth) return
     for (childUrl in manifestUrlList(manifest.optJSONArray("repos"))) {
-      if (!visited.add(childUrl) || AdultContentFilter.isBlocked(childUrl)) continue
+      if (!visited.add(childUrl) || (!allowAdult && AdultContentFilter.isBlocked(childUrl))) continue
       val childManifest = fetchManifest(childUrl) ?: continue
       walk(childManifest, depth + 1)
     }
@@ -162,6 +174,17 @@ class CloudStreamRepoManager(private val context: Context) {
   }
   private val prefs: SharedPreferences = context.durableSettingsPreferences("streamdek_cs_plugins")
   private val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+
+  /**
+   * Whether adult-only collections (CXXX, +18 repos) may be installed. Off by default; the
+   * content filter otherwise blocks them at install. The viewer turns this on from the
+   * Extensions settings when they want those collections.
+   */
+  var allowAdultCollections: Boolean
+    get() = prefs.getBoolean("allow_adult_collections", false)
+    set(value) {
+      prefs.edit().putBoolean("allow_adult_collections", value).apply()
+    }
 
   // Downloaded .cs3 files MUST live under the app-specific *external* files directory, not
   // context.filesDir. Android 14+ enforces W^X-style restrictions on dynamically loaded code
@@ -239,7 +262,9 @@ class CloudStreamRepoManager(private val context: Context) {
 
   suspend fun addRepo(rawUrl: String): Result<Unit> = withContext(Dispatchers.IO) {
     runCatching {
-      val url = rawUrl.trim()
+      // CloudStream shares collections as cloudstreamrepo:// links; the part after the scheme
+      // is an ordinary https URL, so normalise it before anything else rejects the scheme.
+      val url = normalizeCloudStreamRepoUrl(rawUrl.trim())
       require(url.startsWith("http://") || url.startsWith("https://")) { "Enter a valid repo URL." }
       require(state.repos.none { it.url.equals(url, ignoreCase = true) }) { "This collection is already installed." }
       val (repo, providers) = fetchRepo(url)
@@ -339,8 +364,8 @@ class CloudStreamRepoManager(private val context: Context) {
    * silently leave every enabled source unable to answer.
    */
   suspend fun loadEnabledProviders(): Unit = withContext(Dispatchers.IO) {
-    val enabledRepos = state.repos.filter { it.enabled }.mapTo(mutableSetOf()) { it.url } - state.adultOnlyRepoUrls()
-    val wanted = state.providers.filter { it.enabled && it.repoUrl in enabledRepos && !it.blockedBySafety() }
+    val enabledRepos = state.repos.filter { it.enabled }.mapTo(mutableSetOf()) { it.url } - state.adultOnlyRepoUrls(allowAdultCollections)
+    val wanted = state.providers.filter { it.enabled && it.repoUrl in enabledRepos && !it.blockedBySafety(allowAdultCollections) }
     val installedPaths = mutableMapOf<String, String>()
     // Startup load failures used to be only a log line, leaving the provider shown as enabled
     // with no error. They are recorded on the entry so the Extensions UI can show them.
@@ -383,14 +408,14 @@ class CloudStreamRepoManager(private val context: Context) {
 
   /** The providers usable right now — loaded, and belonging to an enabled source in an enabled repo. */
   fun activeProviders(): List<com.lagradost.cloudstream3.MainAPI> {
-    val adultOnly = state.adultOnlyRepoUrls()
+    val adultOnly = state.adultOnlyRepoUrls(allowAdultCollections)
     val enabledRepos = state.repos.filter { it.enabled && it.url !in adultOnly }.associateBy { it.url }
     return state.providers
-      .filter { it.enabled && it.repoUrl in enabledRepos && !it.blockedBySafety() }
+      .filter { it.enabled && it.repoUrl in enabledRepos && !it.blockedBySafety(allowAdultCollections) }
       .sortedWith(compareByDescending<CsProviderEntry> { enabledRepos[it.repoUrl]?.favourite == true }.thenBy { it.name.lowercase() })
       .mapNotNull { it.installedFilePath }
       .flatMap(CloudStreamPluginLoader::providersFor)
-      .filterNot { AdultContentFilter.isBlocked(it.name, it.mainUrl, it.javaClass.name) }
+      .filterNot { !allowAdultCollections && AdultContentFilter.isBlocked(it.name, it.mainUrl, it.javaClass.name) }
   }
 
   private fun loadFailureMessage(name: String, failure: Throwable): String {
@@ -405,7 +430,7 @@ class CloudStreamRepoManager(private val context: Context) {
   }
 
   private fun downloadPlugin(entry: CsProviderEntry): File {
-    check(!entry.blockedBySafety() && entry.repoUrl !in state.adultOnlyRepoUrls()) { "CONTENT_SAFETY_BLOCKED" }
+    check(!entry.blockedBySafety(allowAdultCollections) && entry.repoUrl !in state.adultOnlyRepoUrls(allowAdultCollections)) { "CONTENT_SAFETY_BLOCKED" }
     val safeName = entry.internalName.replace(Regex("[^A-Za-z0-9._-]"), "_") + "_" + entry.repoUrl.hashCode().toUInt().toString(16) + ".cs3"
     val file = File(pluginDir, safeName)
     // The loader marks installed plugins read-only (Android 14+ refuses to load writable code),
@@ -425,10 +450,10 @@ class CloudStreamRepoManager(private val context: Context) {
   }
 
   private fun fetchRepo(url: String): Pair<CsRepo, List<CsProviderEntry>> {
-    check(!AdultContentFilter.isBlocked(url)) { "CONTENT_SAFETY_BLOCKED" }
+    if (!allowAdultCollections) check(!AdultContentFilter.isBlocked(url)) { "CONTENT_SAFETY_BLOCKED" }
     val manifest = JSONObject(text(url))
     val name = manifest.optString("name").ifBlank { "CloudStream collection" }
-    val pluginListUrls = collectRepoPluginListUrls(url, manifest) { childUrl ->
+    val pluginListUrls = collectRepoPluginListUrls(url, manifest, allowAdult = allowAdultCollections) { childUrl ->
       // One unreachable collection inside an aggregate must not fail the whole install, which
       // matches how an unreadable plugins.json is already tolerated below.
       runCatching { JSONObject(text(childUrl)) }
@@ -454,7 +479,7 @@ class CloudStreamRepoManager(private val context: Context) {
           if (internalName.isBlank() || downloadUrl.isBlank()) continue
           val declaredTypes = item.optJSONArray("tvTypes").let { arr -> List(arr?.length() ?: 0) { k -> arr!!.optString(k) } }
           allTvTypes += listOf(declaredTypes)
-          if (isBlockedCsPlugin(url, internalName, item.optString("name"), downloadUrl, item.optString("description"), declaredTypes, listUrl)) continue
+          if (!allowAdultCollections && isBlockedCsPlugin(url, internalName, item.optString("name"), downloadUrl, item.optString("description"), declaredTypes, listUrl)) continue
           // SkyStream bundles advertise themselves through an identical manifest and are handled
           // by SkyStreamPluginManager. Skipping them here is what lets one aggregate carrying both
           // formats install into both engines, each taking only the entries it can actually run —
@@ -479,7 +504,7 @@ class CloudStreamRepoManager(private val context: Context) {
         }
       }
     }
-    check(!isAdultOnlyCsRepo(url, name, manifest.optString("description"), allTvTypes)) { "CONTENT_SAFETY_BLOCKED" }
+    if (!allowAdultCollections) check(!isAdultOnlyCsRepo(url, name, manifest.optString("description"), allTvTypes)) { "CONTENT_SAFETY_BLOCKED" }
     require(providers.isNotEmpty()) { "No providers found in that collection." }
     return CsRepo(url = url, name = name, description = manifest.optString("description").ifBlank { null }, iconUrl = manifest.optString("iconUrl").ifBlank { null }) to providers
   }
@@ -696,8 +721,8 @@ class CloudStreamRepoManager(private val context: Context) {
     // A source that has gone, or been switched off elsewhere, must stop answering here too --
     // a .cs3 stays live in the process until it is explicitly dropped.
     // A collection switched off elsewhere takes its sources with it, whatever their own switches say.
-    val enabledRepos = merged.repos.filter { it.enabled }.mapTo(HashSet()) { it.url } - merged.adultOnlyRepoUrls()
-    val keep = merged.providers.filter { it.enabled && it.repoUrl in enabledRepos && !it.blockedBySafety() }.mapNotNull { it.installedFilePath }.toSet()
+    val enabledRepos = merged.repos.filter { it.enabled }.mapTo(HashSet()) { it.url } - merged.adultOnlyRepoUrls(allowAdultCollections)
+    val keep = merged.providers.filter { it.enabled && it.repoUrl in enabledRepos && !it.blockedBySafety(allowAdultCollections) }.mapNotNull { it.installedFilePath }.toSet()
     state.providers.mapNotNull { it.installedFilePath }.distinct()
       .filterNot { it in keep }
       .forEach(CloudStreamPluginLoader::unload)

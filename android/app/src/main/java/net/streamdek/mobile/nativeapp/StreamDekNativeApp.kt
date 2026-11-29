@@ -1156,6 +1156,9 @@ private data class AppearanceUiSettings(
   val seasonTabStyle: SeasonTabStyle = SeasonTabStyle.Regular,
   val episodeLayout: EpisodeLayout = EpisodeLayout.Strip,
   val showNavLabels: Boolean = true,
+  val fleeksEnabled: Boolean = true,
+  val fleeksHideNavigation: Boolean = false,
+  val fleeksNavigationPosition: String = "bottom",
   val collapsibleNavigationEnabled: Boolean = false,
   /** Device-local: what triggers the collapse. See [NavigationBehaviour] for why it is a second key. */
   val navigationCollapsesOnScroll: Boolean = false,
@@ -1599,6 +1602,9 @@ private data class AppUiState(
   val seasonTabStyle: SeasonTabStyle get() = appearanceSettings.seasonTabStyle
   val episodeLayout: EpisodeLayout get() = appearanceSettings.episodeLayout
   val showNavLabels: Boolean get() = appearanceSettings.showNavLabels
+  val fleeksEnabled: Boolean get() = appearanceSettings.fleeksEnabled
+  val fleeksHideNavigation: Boolean get() = appearanceSettings.fleeksHideNavigation
+  val fleeksNavigationPosition: String get() = appearanceSettings.fleeksNavigationPosition
   val collapsibleNavigationEnabled: Boolean get() = appearanceSettings.collapsibleNavigationEnabled
   val navigationCollapsesOnScroll: Boolean get() = appearanceSettings.navigationCollapsesOnScroll
   val expandedHeadersScrollAware: Boolean get() = appearanceSettings.expandedHeadersScrollAware
@@ -2271,7 +2277,11 @@ private class AppSettingsStore(
     ),
     trailerCacheClearHours = profilePrefs.getInt("trailer_cache_clear_hours", DEFAULT_TRAILER_CACHE_CLEAR_HOURS),
     defaultAppCatalogsEnabled = profilePrefs.getBoolean("default_app_catalogs_enabled", true),
-    homeCatalogRows = parseHomeCatalogRows(profilePrefs.getString("home_catalog_rows", null)),
+    // The built-in catalog is gone: rows it used to offer are dead weight in a saved layout.
+    // Drop them here, at load, or the settings screen keeps a StreamDek group of rows Home can
+    // never fill — mergeHomeCatalogRows drops them too, but only when a merge runs. The Watchlist
+    // is a feature row, not a catalog row, so it stays.
+    homeCatalogRows = parseHomeCatalogRows(profilePrefs.getString("home_catalog_rows", null)).filterNot { isBuiltinHomeCatalog(it.id) && it.id !in streamDekFeatureRowIds },
     homeRows = HomeRowArrangement(
       mode = HomeRowMode.fromKey(profilePrefs.getString(HOME_ROW_MODE_PREFERENCE, null)),
       sourceOrder = parseHomeRowSourceOrder(profilePrefs.getString(HOME_ROW_SOURCE_ORDER_PREFERENCE, null)),
@@ -2355,6 +2365,9 @@ private class AppSettingsStore(
       seasonTabStyle = runCatching { SeasonTabStyle.valueOf(profilePrefs.getString("season_tab_style", SeasonTabStyle.Regular.name) ?: SeasonTabStyle.Regular.name) }.getOrDefault(SeasonTabStyle.Regular),
       episodeLayout = runCatching { EpisodeLayout.valueOf(profilePrefs.getString("episode_layout", EpisodeLayout.Strip.name) ?: EpisodeLayout.Strip.name) }.getOrDefault(EpisodeLayout.Strip),
       showNavLabels = prefs.getBoolean("show_nav_labels", true),
+      fleeksEnabled = prefs.getBoolean("fleeks_enabled", true),
+      fleeksHideNavigation = prefs.getBoolean("fleeks_hide_navigation", false),
+      fleeksNavigationPosition = prefs.getString("fleeks_navigation_position", "bottom") ?: "bottom",
       collapsibleNavigationEnabled = prefs.getBoolean("collapsible_navigation_enabled", false),
       navigationCollapsesOnScroll = prefs.getString(NavigationBehaviour.TRIGGER_PREFERENCE, null) == NavigationBehaviour.TRIGGER_SCROLL,
       // Absent means scroll-aware: a header that makes room while scrolling is what the rest of the
@@ -2457,6 +2470,9 @@ private class AppSettingsStore(
   fun saveSeasonTabStyle(value: SeasonTabStyle) { profilePrefs.edit().putString("season_tab_style", value.name).apply() }
   fun saveEpisodeLayout(value: EpisodeLayout) { profilePrefs.edit().putString("episode_layout", value.name).apply() }
   fun saveShowNavLabels(value: Boolean) { prefs.edit().putBoolean("show_nav_labels", value).apply() }
+  fun saveFleeksEnabled(value: Boolean) { prefs.edit().putBoolean("fleeks_enabled", value).apply() }
+  fun saveFleeksHideNavigation(value: Boolean) { prefs.edit().putBoolean("fleeks_hide_navigation", value).apply() }
+  fun saveFleeksNavigationPosition(value: String) { prefs.edit().putString("fleeks_navigation_position", value).apply() }
   fun saveCollapsibleNavigationEnabled(value: Boolean) { prefs.edit().putBoolean("collapsible_navigation_enabled", value).apply() }
   /** Device prefs, never [profilePrefs] or the cloud payload: see [NavigationBehaviour]. */
   fun saveNavigationCollapsesOnScroll(value: Boolean) {
@@ -3436,46 +3452,7 @@ internal fun isBuiltinHomeCatalog(id: String): Boolean = !id.startsWith("addon:"
  * empty "Home rows" screen. Ids and order match the server registry; titles are only a fallback,
  * since the manifest's titles win the moment it loads.
  */
-internal val fallbackCatalogDefinitions: List<CatalogDefinition> = listOf(
-  Triple("trending_movies", "Trending Movies", "movie"),
-  Triple("trending_series", "Trending Series", "tv"),
-  Triple("new_movies", "New Movies", "movie"),
-  Triple("in_theatres", "In Theatres", "movie"),
-  Triple("new_series", "New Series", "tv"),
-  Triple("tmdb_airing_today", "TMDB Airing Today", "tv"),
-  Triple("streaming_networks", "Streaming Networks", "network"),
-  Triple("tmdb_popular_movies", "TMDB Popular Movies", "movie"),
-  Triple("tmdb_popular_series", "TMDB Popular Series", "tv"),
-  Triple("top_100_movies", "Top 100 Movies", "movie"),
-  Triple("top_100_series", "Top 100 Series", "tv"),
-  Triple("acclaimed_this_year", "Critically Acclaimed", "movie"),
-  Triple("action_movies", "Action & Adventure", "movie"),
-  Triple("comedy_movies", "Comedy Movies", "movie"),
-  Triple("crime_series", "Crime Series", "tv"),
-  Triple("horror_movies", "Horror Movies", "movie"),
-  Triple("scifi_movies", "Sci-Fi & Fantasy", "movie"),
-  Triple("animated_movies", "Animated Movies", "movie"),
-  Triple("animated_series", "Animated Series", "tv"),
-  Triple("anime_series", "Anime", "tv"),
-  Triple("family_movies", "Family Movies", "movie"),
-  Triple("family_series", "Family Series", "tv"),
-  Triple("studio_a24", "A24", "movie"),
-  Triple("studio_blumhouse", "Blumhouse", "movie"),
-  Triple("studio_20th_century", "20th Century", "movie"),
-  Triple("documentary_movies", "Documentaries", "movie"),
-  Triple("hidden_gems_movies", "Hidden Gems", "movie"),
-  Triple("classic_movies", "Timeless Classics", "movie"),
-).map { (id, title, mediaType) ->
-  CatalogDefinition(
-    id = id,
-    title = title,
-    mediaType = mediaType,
-    group = "default",
-    previewLimit = 20,
-    maxItems = if (id.startsWith("top_100")) 100 else null,
-    paginated = mediaType != "network",
-  )
-}
+internal val fallbackCatalogDefinitions: List<CatalogDefinition> = emptyList()
 
 /** The five rows StreamDek shipped before the catalog registry, used to spot an old saved layout. */
 private val legacyDefaultCatalogIds = setOf(
@@ -3489,25 +3466,11 @@ private val legacyDefaultCatalogIds = setOf(
 /**
  * StreamDek rows that Home assembles itself rather than fetching from the catalog registry.
  *
- * They are listed as ordinary built-in rows so they can be switched on and off beside the rest,
- * under the same master switch -- but they are not catalog ids, so they must never be asked for
- * from `/tmdb/home`. See [streamDekFeatureRowIds].
+ * Only the viewer's own Watchlist remains: the built-in catalog is gone, so the
+ * StreamDek-provided rows (Recommended, Trending On Trakt) are gone with it. The Watchlist is
+ * not a catalog id, so it must never be asked for from `/tmdb/home`. See [streamDekFeatureRowIds].
  */
 internal val streamDekFeatureRows: List<HomeCatalogRow> = listOf(
-  HomeCatalogRow(
-    "recommended",
-    "Recommended For You",
-    titleRes = R.string.home_row_recommended_for_you,
-    subtitleRes = R.string.home_row_provided_by_streamdek,
-    builtin = true,
-  ),
-  HomeCatalogRow(
-    "trending",
-    "Trending On Trakt",
-    titleRes = R.string.home_row_trending_on_trakt,
-    subtitleRes = R.string.home_row_provided_by_streamdek,
-    builtin = true,
-  ),
   HomeCatalogRow(
     "watchlist",
     "Watchlist",
@@ -3785,6 +3748,10 @@ internal fun mergeHomeCatalogRows(
       // The add-on has not loaded, or is switched off. Keep the row and its switch: the viewer's
       // arrangement outlives a list that is merely absent.
       addonId != null -> row
+      // A built-in row with no candidate is a catalog row the app no longer offers (the
+      // built-in catalog is gone): drop it rather than keeping a row Home can never fill,
+      // whatever the registry said.
+      isBuiltinHomeCatalog(row.id) -> null
       // Same reasoning for the built-in registry.
       registryKnown -> null
       else -> row
@@ -3816,6 +3783,10 @@ internal fun mergeHomeCatalogRows(
   val builtinOrder = builtins.withIndex().associate { (index, row) -> row.id to index }
   candidates.values.forEach { candidate ->
     if (merged.any { it.id == candidate.id }) return@forEach
+    // The built-in catalog is gone: a server definition must not re-add a built-in catalog row
+    // (TMDB et al) the viewer never had — that is how TMDB kept coming back on Home while its
+    // section was gone from settings. Only a feature row (the Watchlist) may come back this way.
+    if (candidate.builtin && candidate.id !in streamDekFeatureRowIds) return@forEach
     val insertAt = when {
       // New live TV rows default to sitting just below Streaming Networks.
       // Users can still re-arrange them from the Home rows settings page —
@@ -3850,7 +3821,9 @@ internal fun mergeHomeCatalogRows(
     }
     merged.add(insertAt, candidate)
   }
-  return if (merged.isEmpty()) candidates.values.toList() else merged
+  // A fresh layout starts from the feature rows only, not the whole server catalog: the
+  // built-in catalog is gone, so its rows must not come back just because nothing is saved yet.
+  return if (merged.isEmpty()) candidates.values.filter { !it.builtin || it.id in streamDekFeatureRowIds } else merged
 }
 
 /**
@@ -3883,47 +3856,17 @@ internal fun applyHomeCatalogLayout(sections: List<MediaSection>, rows: List<Hom
   val sectionMap = sections.associateBy { it.id }
   return rows.mapNotNull { row ->
     if (!row.enabled) return@mapNotNull null
-    // StreamDek's own rows render only under the master switch. The parameter existed for
-    // exactly this and was never read, so the rows were dropped in every layout.
-    if (row.builtin && !defaultBuiltinsEnabled) return@mapNotNull null
+    // The built-in catalog is gone, so there is no master switch to gate on: the only
+    // built-in row left is the Watchlist, which is the viewer's own list and renders on
+    // its own switch.
     sectionMap[row.id]
   }
 }
 
 /** Provider-advertised catalogs worth fetching for the spotlight, independent of row visibility. */
 internal fun heroCatalogIds(definitions: List<CatalogDefinition>, limit: Int = 6): List<String> {
-  if (definitions.isEmpty()) {
-    // Compatibility with a backend predating the catalog registry. These are the legacy provider
-    // endpoints fetchHomeSections already knows how to resolve, and none implies a visible row.
-    return listOf("new_movies", "new_series", "trending_movies", "trending_series").take(limit.coerceAtLeast(1))
-  }
-  fun rank(definition: CatalogDefinition): Int {
-    val identity = "${definition.id} ${definition.title} ${definition.group}".lowercase()
-    return when {
-      "recommend" in identity -> 0
-      "trending" in identity -> 1
-      "popular" in identity -> 2
-      "new release" in identity || "new_release" in identity || "recent" in identity -> 3
-      "top rated" in identity || "top_rated" in identity -> 4
-      "theatre" in identity || "cinema" in identity -> 5
-      else -> 10
-    }
-  }
-  fun isEligible(definition: CatalogDefinition): Boolean {
-    if (!definition.mediaType.equals("movie", true) &&
-      !definition.mediaType.equals("tv", true) &&
-      !definition.mediaType.equals("series", true)
-    ) return false
-    val identity = "${definition.id} ${definition.title} ${definition.group}".lowercase()
-    return listOf("streaming_network", "streaming network", "live tv", "live_tv", "live-tv", "iptv", "channel").none { it in identity }
-  }
-  return definitions
-    .filter(::isEligible)
-    .withIndex()
-    .sortedWith(compareBy<IndexedValue<CatalogDefinition>>({ rank(it.value) }, { it.index }))
-    .map { it.value.id }
-    .distinct()
-    .take(limit.coerceAtLeast(1))
+  // The built-in catalog is gone: there is no hero to fetch from it.
+  return emptyList()
 }
 
 private fun normalizeFusionBadgeSource(json: JSONObject, url: String): FusionBadgeSource {
@@ -5914,13 +5857,15 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         val cloudStreamSections = viewModelScope.async(Dispatchers.IO) { fetchCloudStreamHomeSections(rows, cloudStreamProviders) }
         // Media server rows come from the viewer's own servers, on this device, alongside.
         val mediaServerSections = viewModelScope.async(Dispatchers.IO) { fetchMediaServerHomeSections() }
-        val visibleIds = if (!uiState.defaultAppCatalogsEnabled) emptyList() else rows
+        // The built-in catalog is gone, so there are no built-in catalog rows to fetch; the
+        // only built-in row left is the Watchlist, which is a feature row, not a catalog id.
+        val visibleIds = rows
           .filter { it.builtin && it.enabled && it.id !in streamDekFeatureRowIds }
           .map { it.id }
         // The spotlight is a consumer of the active catalog provider, not a Home row. Fetch a
         // small provider-ranked fallback set even when the matching visible row is switched off.
         // applyHomeCatalogLayout still decides which rows are actually rendered below it.
-        val heroIds = if (!uiState.defaultAppCatalogsEnabled) emptyList() else heroCatalogIds(
+        val heroIds = heroCatalogIds(
           definitions.ifEmpty { uiState.catalogDefinitions },
         )
         val wantedIds = (visibleIds + heroIds).distinct()
@@ -6613,7 +6558,11 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         homeCatalogRows = merged,
         homeSections = homeLayoutSections(rows = merged),
       )
-      appSettingsStore.saveHomeCatalogRows(merged)
+      // A derived merge, not a viewer edit: saving it as a local change would mark the rows
+      // pending and protect them from the account's copy in the next reconcile, so a fresh
+      // sign-in would keep the just-merged (rows off) layout instead of taking the switched-on
+      // rows the account already holds. publishHomeSections saves the same way.
+      appSettingsStore.receive { appSettingsStore.saveHomeCatalogRows(merged) }
     }
     val providersChanged = cloudStreamProviderSignature(loadedCloudStreamProviders()) != homeLoadCloudStreamSignature
     if (providersChanged && merged.any { it.enabled && isCloudStreamHomeRowId(it.id) }) {
@@ -8608,7 +8557,20 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         // until there is one. Rather than showing an empty picker to somebody who has just signed
         // up, StreamDek makes the profile itself.
         if (profiles.isEmpty()) createDefaultProfileForAccount(session)
-        if (refreshScopedData) refreshProfileScopedData()
+        if (refreshScopedData) {
+          refreshProfileScopedData()
+          // The profile just settled: reload Home with the settled profile, so the first
+          // Home after sign-in is drawn from the real profile instead of the profile-less
+          // bootstrap load. publishAddonList reloads again when the add-ons change; this
+          // covers the no-add-on / unchanged-add-on case where that reload never fires
+          // and the profile-less Home would stay on screen.
+          loadHome(force = true)
+          // The bootstrap's own refreshAddons / refreshProfilePlugins run before this profile
+          // settles, so they capture a null or stale profile id and the add-ons and plugins
+          // never sync for the profile that actually landed. Re-run both now that it has.
+          refreshAddons()
+          refreshProfilePlugins()
+        }
       },
       onFailure = { message ->
         routeAfterProfileRefresh = false
@@ -8828,37 +8790,62 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     (backendAddons.sortedBy { it.position } + LocalAddonManager.list()).mapIndexed { index, addon -> addon.copy(position = index) }
 
   fun refreshAddons() {
+    // Captured up front: two of these can be in flight at once after a sign-in (the bootstrap
+    // one and the one the profile settle starts), and the older one finishing last used to
+    // publish its own profile's list over the current one — an empty list for a profile with
+    // no add-ons wiping the list the newer refresh had just loaded. reconcileAddons already
+    // guards this way; this one did not.
+    val session = uiState.session
+    val profileId = uiState.activeProfileId
+    // Like reconcileAddons: a mutation (install/uninstall/toggle) that lands while this
+    // refresh is in flight makes its answer stale — publishing it would resurrect an
+    // add-on the viewer just removed, or drop one just added.
+    val generation = addonMutationGeneration
     launchWork(
-      onStart = { uiState = uiState.copy(addonsLoading = true, errorMessage = null) },
+      onStart = {
+        uiState = uiState.copy(addonsLoading = true, errorMessage = null)
+        // Show the last fetched list at once instead of an empty screen while the network
+        // answers. The refresh below replaces it with fresh data when it lands; until then
+        // the viewer sees their add-ons, and stream loading is not gated on an empty list.
+        if (uiState.addons.isEmpty()) {
+          val cached = apiClient.cachedAddons(profileId)
+          if (cached.isNotEmpty()) {
+            uiState = uiState.copy(addons = mergeWithLocalAddons(cached))
+          }
+        }
+      },
       block = {
         // Local add-ons have no server keeping their manifest fresh, so "refresh" re-fetches
         // each one directly from the device. That used to run one by one in front of the
-        // backend fetch, so one unreachable LAN add-on held the whole refresh up for its
-        // full timeout — and each further one added another 30s. Now the local re-fetch
-        // runs beside the backend fetch, each manifest capped at 5s.
-        coroutineScope {
-          val backend = async { apiClient.fetchAddons(uiState.session, uiState.activeProfileId) }
-          val locals = async { runCatching { LocalAddonManager.refreshAll() } }
-          locals.await()
-          backend.await()
-        }
+        // backend fetch, then beside it — but the list still waited for the slowest manifest
+        // (5s for an unreachable LAN add-on), and every screen waiting on addonsLoading waited
+        // with it. Now the re-fetch runs behind the list: the stored manifests are what the
+        // list reads, and the refresh only waits on the backend.
+        viewModelScope.launch { runCatching { LocalAddonManager.refreshAll() } }
+        apiClient.fetchAddons(session, profileId)
       },
       onSuccess = { addons ->
-        publishAddonList(addons, homeLoadSilent = false)
-        pendingStreamLoad?.let { pending ->
-          val currentDetail = uiState.detail
-          if (currentDetail?.id == pending.detailId) loadStreamsForCurrentDetail(pending.episode)
-          else pendingStreamLoad = null
+        // A refresh started for a profile that has since changed is stale: its answer must
+        // not publish over the current profile's list (see the capture above).
+        if (generation == addonMutationGeneration && uiState.activeProfileId == profileId) {
+          publishAddonList(addons, homeLoadSilent = false)
+          pendingStreamLoad?.let { pending ->
+            val currentDetail = uiState.detail
+            if (currentDetail?.id == pending.detailId) loadStreamsForCurrentDetail(pending.episode)
+            else pendingStreamLoad = null
+          }
         }
       },
       onFailure = { message ->
-        // Even if the backend call fails (e.g. offline), keep showing whatever backend add-ons
-        // we already had plus a freshly re-read local add-on list.
-        val previousBackend = uiState.addons.filterNot { LocalAddonManager.isLocalAddonId(it.id) }
-        uiState = uiState.copy(addonsLoading = false, errorMessage = message, addons = mergeWithLocalAddons(previousBackend))
-        pendingStreamLoad?.let { pending ->
-          if (uiState.detail?.id == pending.detailId) loadStreamsForCurrentDetail(pending.episode)
-          else pendingStreamLoad = null
+        if (generation == addonMutationGeneration && uiState.activeProfileId == profileId) {
+          // Even if the backend call fails (e.g. offline), keep showing whatever backend add-ons
+          // we already had plus a freshly re-read local add-on list.
+          val previousBackend = uiState.addons.filterNot { LocalAddonManager.isLocalAddonId(it.id) }
+          uiState = uiState.copy(addonsLoading = false, errorMessage = message, addons = mergeWithLocalAddons(previousBackend))
+          pendingStreamLoad?.let { pending ->
+            if (uiState.detail?.id == pending.detailId) loadStreamsForCurrentDetail(pending.episode)
+            else pendingStreamLoad = null
+          }
         }
       },
     )
@@ -8872,15 +8859,26 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
    */
   private fun publishAddonList(addons: List<InstalledAddon>, homeLoadSilent: Boolean) {
     val merged = mergeWithLocalAddons(addons)
-    val homeAddonsChanged = addonHomeSignature(merged) != addonHomeSignature(uiState.addons)
-    val mergedRows = mergeHomeCatalogRows(uiState.homeCatalogRows, merged, uiState.catalogDefinitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()))
+    // A local add-on only leaves the list through uninstall, which already removed it from
+    // uiState — so a local add-on still on screen but missing from this merge is a transient
+    // manifest re-read/parse gap, not a removal. Keep it, or the list flickers: the add-on
+    // vanishes and comes back on the next refresh.
+    val mergedIds = merged.map { it.id }.toSet()
+    val preserved = uiState.addons.filter { LocalAddonManager.isLocalAddonId(it.id) && it.id !in mergedIds }
+    val published = if (preserved.isEmpty()) merged else (merged + preserved).mapIndexed { index, addon -> addon.copy(position = index) }
+    val homeAddonsChanged = addonHomeSignature(published) != addonHomeSignature(uiState.addons)
+    val mergedRows = mergeHomeCatalogRows(uiState.homeCatalogRows, published, uiState.catalogDefinitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()))
     uiState = uiState.copy(
       addonsLoading = false,
-      addons = merged,
+      addons = published,
       homeCatalogRows = mergedRows,
       homeSections = homeLayoutSections(rows = mergedRows),
     )
-    appSettingsStore.saveHomeCatalogRows(mergedRows)
+    // A derived merge, not a viewer edit: saving it as a local change would mark the rows
+    // pending and protect them from the account's copy in the next reconcile, so a fresh
+    // sign-in would keep the just-merged (rows off) layout instead of taking the switched-on
+    // rows the account already holds. publishHomeSections saves the same way.
+    appSettingsStore.receive { appSettingsStore.saveHomeCatalogRows(mergedRows) }
     if (homeAddonsChanged) loadHome(force = true, silent = homeLoadSilent)
   }
 
@@ -10789,7 +10787,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     // keeps the name it already had here, or takes the one its loaded source gives it now - not the
     // bare id, which is what Home rows used to show until the next full home load. See
     // [withKnownHomeRowNames].
-    val homeCatalogRows = preferences.homeCatalogRowsJson?.let(::parseHomeCatalogRows)?.let { cloudRows ->
+    val homeCatalogRows = preferences.homeCatalogRowsJson?.let(::parseHomeCatalogRows)?.filterNot { isBuiltinHomeCatalog(it.id) && it.id !in streamDekFeatureRowIds }?.let { cloudRows ->
       withKnownHomeRowNames(
         cloudRows,
         uiState.homeCatalogRows +
@@ -10811,6 +10809,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     appFont?.let(appSettingsStore::saveAppFont)
     headerStyle?.let(appSettingsStore::saveHeaderStyle)
     preferences.showNavLabels?.let(appSettingsStore::saveShowNavLabels)
+    preferences.fleeksEnabled?.let(appSettingsStore::saveFleeksEnabled)
+    preferences.fleeksHideNavigation?.let(appSettingsStore::saveFleeksHideNavigation)
+    preferences.fleeksNavigationPosition?.let(appSettingsStore::saveFleeksNavigationPosition)
     preferences.collapsibleNavigationEnabled?.let(appSettingsStore::saveCollapsibleNavigationEnabled)
     preferences.navigationAutoCollapseSeconds?.let(appSettingsStore::saveNavigationAutoCollapseSeconds)
     preferences.syncOnCellular?.let(appSettingsStore::saveSyncOnCellular)
@@ -12171,8 +12172,11 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
         else apiClient.fetchCloudPlaybackPreferences(session, owner.profileId).mapCatching { preferences ->
           // Profile metadata is the language contract used by older clients. Read it in this
           // reconciliation too; a separately launched profile refresh may still be in flight.
-          val profiles = apiClient.fetchProfiles(session).getOrThrow()
-          if (settingsSyncOwner() == owner) uiState = uiState.copy(profiles = profiles)
+          // A profiles read that fails must not discard the settings document that already
+          // arrived, so it is best-effort here rather than part of the result.
+          apiClient.fetchProfiles(session).getOrNull()?.let { profiles ->
+            if (settingsSyncOwner() == owner) uiState = uiState.copy(profiles = profiles)
+          }
           preferences
         }
       },
@@ -12234,6 +12238,9 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       appFont = uiState.appFont.key,
       headerStyle = uiState.headerStyle.name,
       showNavLabels = uiState.showNavLabels,
+      fleeksEnabled = uiState.fleeksEnabled,
+      fleeksHideNavigation = uiState.fleeksHideNavigation,
+      fleeksNavigationPosition = uiState.fleeksNavigationPosition,
       collapsibleNavigationEnabled = uiState.collapsibleNavigationEnabled,
       navigationAutoCollapseSeconds = uiState.navigationAutoCollapseSeconds,
       syncOnCellular = uiState.syncOnCellular,
@@ -13702,6 +13709,10 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
             refreshCloudPreferences(force = true)
           }
         }
+        // A change made while sync was not allowed (cellular) stays pending until something
+        // asks for it: the version check above only reconciles when the remote document
+        // moves, so without this the local change would sit unsent after Wi-Fi returns.
+        if (appSettingsStore.pendingWrite().keys.isNotEmpty()) syncCloudPreferences()
       }
     }
   }
@@ -17631,9 +17642,6 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
       )
       layout.forEach { row ->
         if (!row.enabled) return@forEach
-        // StreamDek's own rows sit under the master switch as well as their own: off means
-        // the whole group stays home, on means the row's own switch decides.
-        if (row.builtin && !uiState.defaultAppCatalogsEnabled) return@forEach
         val built = assembled[row.id]?.invoke()
           ?: sectionsById[row.id]?.let { section ->
             // An add-on catalog is held complete rather than trimmed to the preview length, so the
@@ -25479,6 +25487,7 @@ private fun settingsGlyph(icon: String): ImageVector = when (icon) {
   // The mark StreamDek Fuse carries on the television, so one feature looks like itself on both.
   "HUB", "P2P", "TOR" -> StreamDekSettingsIcons.Hub
   "BG" -> StreamDekPlayerIcons.Lock
+  "18+" -> StreamDekPlayerIcons.Lock
   "SUB", "Aa" -> StreamDekPlayerIcons.Subtitles
   "BOLD", "EDGE", "FMT", "TTL", "SIZE" -> StreamDekSettingsIcons.Text
   "LBL", "DOC", "AMB" -> StreamDekSettingsIcons.Eye
@@ -27915,6 +27924,13 @@ private fun PluginsSettingsSummary(refreshing: Boolean, onRefresh: () -> Unit, h
   }
   var busy by remember { mutableStateOf(false) }
   var message by remember { mutableStateOf<String?>(null) }
+  // Adult-only collections (CXXX, +18 repos) are blocked by the content filter unless the viewer
+  // allows them. Read once the manager exists; the switch below writes it back.
+  var allowAdultCollections by remember { mutableStateOf(false) }
+  LaunchedEffect(Unit) {
+    CloudStreamPlugins.initialize(context.applicationContext)
+    allowAdultCollections = CloudStreamPlugins.manager.allowAdultCollections
+  }
   var expandedPluginUrl by rememberSaveable { mutableStateOf<String?>(null) }
   // Opened on a highlighted source, its collection has to be open for the source to be seen.
   LaunchedEffect(highlightedSources) {
@@ -28036,6 +28052,22 @@ private fun PluginsSettingsSummary(refreshing: Boolean, onRefresh: () -> Unit, h
       }
       message?.let {
         Text(it, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.76f), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+      }
+      // Adult-only CloudStream collections (CXXX, +18 repos) are blocked by the content filter
+      // unless this is on. Off by default; turning it on only affects adding collections.
+      if (addKind == CollectionKind.CloudStream) {
+        SettingsSwitchRow(
+          "18+",
+          Color(0xFFEF4444),
+          "Allow adult collections",
+          "Lets adult-only CloudStream collections (CXXX, +18 repos) be added.",
+          allowAdultCollections,
+          onCheckedChange = {
+            allowAdultCollections = it
+            CloudStreamPlugins.initialize(context.applicationContext)
+            CloudStreamPlugins.manager.allowAdultCollections = it
+          },
+        )
       }
     }
 
@@ -28973,6 +29005,16 @@ private fun AddonsSettingsSummary(uiState: AppUiState, onRefreshAddons: () -> Un
   var addonUrl by rememberSaveable { mutableStateOf("") }
   var showAddField by rememberSaveable { mutableStateOf(false) }
   val addons = uiState.addons.sortedWith(compareByDescending<InstalledAddon> { it.favourite }.thenBy { it.position })
+  // Opening this screen with an empty list re-tries the load once: the sign-in refresh can
+  // fail or be superseded, and until now the screen never retried on its own — it just showed
+  // "none installed". One attempt per visit; the refresh button stays for further retries.
+  var refreshAttempted by remember { mutableStateOf(false) }
+  LaunchedEffect(addons.isEmpty(), uiState.addonsLoading) {
+    if (addons.isEmpty() && !uiState.addonsLoading && !refreshAttempted) {
+      refreshAttempted = true
+      onRefreshAddons()
+    }
+  }
   val activeCount = addons.count { it.enabled }
   val catalogCount = addons.sumOf { supportedHomeCatalogCount(it) }
   val context = LocalContext.current

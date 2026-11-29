@@ -702,6 +702,25 @@ class StreamDekApiClient(context: Context? = null) {
   }
   private val pendingPluginSync = appContext?.getSharedPreferences("plugin_sync_pending", Context.MODE_PRIVATE)
 
+  // The last good add-on list, so the list is on screen at once instead of waiting on the
+  // network every cold start. Keyed by profile: add-ons belong to the profile, not the device.
+  private val addonListCache = appContext?.getSharedPreferences("addon_list_cache", Context.MODE_PRIVATE)
+  private fun addonCacheKey(profileId: String?): String = "addons:${profileId?.ifBlank { null } ?: "default"}"
+
+  /** The last add-on list this profile fetched, or empty when nothing was ever cached. */
+  fun cachedAddons(profileId: String?): List<InstalledAddon> {
+    val raw = addonListCache?.getString(addonCacheKey(profileId), null) ?: return emptyList()
+    return runCatching {
+      val arr = JSONArray(raw)
+      buildList {
+        for (index in 0 until arr.length()) {
+          val item = arr.optJSONObject(index) ?: continue
+          add(parseAddon(item))
+        }
+      }
+    }.getOrElse { emptyList() }
+  }
+
   fun hasUnsentProfilePlugins(session: AuthSession, profileId: String): Boolean =
     pendingPluginSync?.contains("${session.user.uid}:$profileId") == true
 
@@ -1705,6 +1724,9 @@ class StreamDekApiClient(context: Context? = null) {
         ?: response.json.optJSONArray("data")
         ?: response.json.optJSONArray("addons")
         ?: JSONArray()
+      // Cache the raw list so the next cold start shows it at once instead of waiting on the
+      // network. The parse below is what the screen reads; the cache is only the raw JSON.
+      addonListCache?.edit()?.putString(addonCacheKey(profileId), addons.toString())?.apply()
       buildList {
         for (index in 0 until addons.length()) {
           val item = addons.optJSONObject(index) ?: continue
@@ -1890,7 +1912,11 @@ class StreamDekApiClient(context: Context? = null) {
       .groupBy({ it.first }, { it.second!! })
       .mapValues { (_, values) -> values.toSet().size > 1 }
 
-    val catalogGate = Semaphore(14)
+    // The add-on fan-out was measured at 15.6 s against 0.9 s for the defaults on the same load,
+    // and it is the slow half of every home load. It was capped at 14 concurrent catalog fetches
+    // while the HTTP client allows 32 per host, so most of that time was the catalogs waiting
+    // their turn rather than the server answering. Raised to match the per-host limit.
+    val catalogGate = Semaphore(32)
     val catalogResults = supervisorScope {
       enabledAddons.flatMap { addon ->
         addon.manifest.catalogs.mapIndexedNotNull { index, catalog ->
@@ -2607,7 +2633,7 @@ class StreamDekApiClient(context: Context? = null) {
         .patch(JSONObject().put("preferences", payload).toString().toRequestBody(jsonMediaType))
         .headers(authHeaders(session))
         .build()
-      if (payload.length() > 0) ensureOk(execute(request), "Failed to sync app preferences")
+      if (payload.length() > 0) ensureStored(execute(request), "Failed to sync app preferences")
       if (!profileId.isNullOrBlank()) {
         removeEmptySettingsSections(profilePayload)
         if (profilePayload.length() == 0) return@runCatching
@@ -2627,7 +2653,7 @@ class StreamDekApiClient(context: Context? = null) {
             .put("merge", supportsSparseMerge).toString().toRequestBody(jsonMediaType))
           .headers(authHeaders(session, profileId = profileId))
           .build()
-        ensureOk(execute(profileRequest), "Failed to sync profile preferences")
+        ensureStored(execute(profileRequest), "Failed to sync profile preferences")
       }
     }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
   }
@@ -4125,6 +4151,21 @@ class StreamDekApiClient(context: Context? = null) {
         return
       }
       throw IllegalStateException(rawError.ifBlank { if (response.statusCode > 0) "$fallback (${response.statusCode})" else fallback })
+    }
+  }
+
+  /**
+   * Like [ensureOk], but a version refusal is a failure: the write did not land, so the change
+   * must stay pending (and upload again after the app updates) rather than be acknowledged as
+   * uploaded and lost. Only used for settings writes; reads treat the refusal as "nothing to
+   * apply", which is already safe.
+   */
+  private fun ensureStored(response: JsonResponse, fallback: String) {
+    ensureOk(response, fallback)
+    val code = response.json.optString("code")
+    val rawError = response.json.optString("error")
+    if (code == "CLIENT_VERSION_UNSUPPORTED" || rawError.contains("CLIENT_VERSION_UNSUPPORTED")) {
+      throw IllegalStateException(rawError.ifBlank { fallback })
     }
   }
 

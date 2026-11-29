@@ -41,6 +41,10 @@ import java.util.concurrent.ConcurrentHashMap
  * and JS plugins.
  */
 object CloudStreamProviderBridge {
+  // The viewer's opt-in for adult CloudStream collections, read from the manager. The content
+  // filters below must not strip an allowed adult provider's rows and results.
+  private val allowAdultCollections: Boolean
+    get() = CloudStreamPlugins.isInitialized && CloudStreamPlugins.manager.allowAdultCollections
   private const val TAG = "CloudStreamBridge"
   private const val PROVIDER_TIMEOUT_MS = 45_000L
   private const val MAX_PARALLEL_PROVIDERS = 4
@@ -84,7 +88,9 @@ object CloudStreamProviderBridge {
     onProviderResults: suspend (List<AddonStream>) -> Unit = {},
   ): List<AddonStream> {
     val wanted = wantedTypes(request.type)
-    val usable = providers.filter { provider -> !AdultContentFilter.isBlocked(provider.name, provider.mainUrl, provider.javaClass.name) && provider.supportedTypes.any { it in wanted } }
+    // An adult provider the viewer allowed in Extensions must be able to answer stream requests;
+    // the content filter would otherwise drop it here even after its switch is on.
+    val usable = providers.filter { provider -> (allowAdultCollections || !AdultContentFilter.isBlocked(provider.name, provider.mainUrl, provider.javaClass.name)) && provider.supportedTypes.any { it in wanted } }
     if (usable.isEmpty()) return emptyList()
     Log.i(TAG, "Resolving '${request.title}' (${request.type}) across ${usable.size} CloudStream provider(s)")
     return supervisorScope {
@@ -270,7 +276,7 @@ object CloudStreamProviderBridge {
   data class MainPageRow(val provider: MainAPI, val index: Int, val page: MainPageData)
 
   fun mainPageRows(provider: MainAPI): List<MainPageRow> = runCatching {
-    if (!provider.hasMainPage || AdultContentFilter.isBlocked(provider.name, provider.mainUrl, provider.javaClass.name)) emptyList() else provider.mainPage.mapIndexed { index, page -> MainPageRow(provider, index, page) }
+    if (!provider.hasMainPage || (!allowAdultCollections && AdultContentFilter.isBlocked(provider.name, provider.mainUrl, provider.javaClass.name))) emptyList() else provider.mainPage.mapIndexed { index, page -> MainPageRow(provider, index, page) }
   }.onFailure { Log.w(TAG, "${provider.name} main page could not be listed", it) }.getOrDefault(emptyList())
 
   /** The titles one main-page row holds, as StreamDek cards. */
@@ -284,9 +290,9 @@ object CloudStreamProviderBridge {
     val chosen = lists.firstOrNull { it.name.equals(page.name, ignoreCase = true) }?.let(::listOf) ?: lists
     // A provider says its row's pictures are wide on the request or on the list it answers with; either
     // way its cards are drawn landscape, as the provider designed them, on Home and in the Media Hub.
-    return chosen.filterNot { AdultContentFilter.isBlockedCategory(it.name) }
+    return chosen.filterNot { !allowAdultCollections && AdultContentFilter.isBlockedCategory(it.name) }
       .flatMap { list -> list.list.map { it to (page.horizontalImages || list.isHorizontalImages) } }
-      .filterNot { (it, _) -> AdultContentFilter.isBlockedItem(title = it.name) || AdultContentFilter.isBlocked(it.url, provider.name, provider.mainUrl) }
+      .filterNot { (it, _) -> !allowAdultCollections && (AdultContentFilter.isBlockedItem(title = it.name) || AdultContentFilter.isBlocked(it.url, provider.name, provider.mainUrl)) }
       .distinctBy { it.first.url }
       .map { (result, wide) -> toMediaItem(provider, result, horizontalImages = wide) }
       // What a provider without search of its own can still be searched against; see PluginCatalogSearch.
@@ -294,7 +300,7 @@ object CloudStreamProviderBridge {
   }
 
   suspend fun hubSearch(provider: MainAPI, query: String, pageNumber: Int = 1): List<MediaItem> = withTimeout(MAIN_PAGE_TIMEOUT_MS) {
-    provider.search(query, pageNumber)?.items.orEmpty().filterNot { AdultContentFilter.isBlockedItem(title = it.name) || AdultContentFilter.isBlocked(it.url, provider.name, provider.mainUrl) }.map { toMediaItem(provider, it) }
+    provider.search(query, pageNumber)?.items.orEmpty().filterNot { !allowAdultCollections && (AdultContentFilter.isBlockedItem(title = it.name) || AdultContentFilter.isBlocked(it.url, provider.name, provider.mainUrl)) }.map { toMediaItem(provider, it) }
   }
 
   fun toMediaItem(provider: MainAPI, result: SearchResponse, horizontalImages: Boolean = false): MediaItem {
