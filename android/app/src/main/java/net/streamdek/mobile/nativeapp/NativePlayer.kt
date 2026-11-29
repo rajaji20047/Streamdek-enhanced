@@ -2187,7 +2187,7 @@ private fun LiveFavouriteDrawer(
                   // long ones still ellipsize inside the drawer rather than pushing the dot off it.
                   modifier = Modifier.weight(1f, fill = false),
                 )
-                Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(if (selected) Color(0xFFE11D48) else Color.White.copy(alpha = 0.32f)))
+                Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.32f)))
               }
             }
           }
@@ -2892,7 +2892,7 @@ private fun PlayerDockButton(
             .playerGlass(
               shape = RoundedCornerShape(8.dp),
               borderAlpha = 0.35f,
-              baseColor = Color(0x400284C7),
+              baseColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
               borderWidth = 1.dp
             )
             .padding(horizontal = 6.dp, vertical = 3.dp)
@@ -2902,8 +2902,8 @@ private fun PlayerDockButton(
       )
       .combinedClickable(onClick = onClick, onLongClick = { Toast.makeText(context, label, Toast.LENGTH_SHORT).show() }),
   ) {
-    Icon(icon, contentDescription = label, tint = if (active) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.92f), modifier = Modifier.size(if (minimal) 16.dp else if (compact) 17.dp else 19.dp))
-    if (showLabel) Text(label, color = if (active) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.78f), fontSize = if (compact) 9.5.sp else 10.5.sp, maxLines = 1)
+    Icon(icon, contentDescription = label, tint = if (active) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.92f), modifier = Modifier.size(if (minimal) 16.dp else if (compact) 17.dp else 19.dp))
+    if (showLabel) Text(label, color = if (active) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.78f), fontSize = if (compact) 9.5.sp else 10.5.sp, maxLines = 1)
   }
 }
 
@@ -3317,7 +3317,7 @@ private fun PlayerOptionRow(label: String, selected: Boolean, supportingText: St
       .playerGlass(
         shape = StreamDekRadius.thumbShape,
         borderAlpha = if (selected) 0.35f else 0.16f,
-        baseColor = if (selected) Color(0xB02563EB) else Color(0x50141414),
+        baseColor = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.69f) else Color(0x50141414),
         borderWidth = 1.dp
       )
       .clickable(onClick = onClick)
@@ -3384,7 +3384,7 @@ private fun PlayerToggleRow(title: String, subtitle: String? = null, checked: Bo
       onCheckedChange = onCheckedChange,
       colors = SwitchDefaults.colors(
         checkedThumbColor = Color.White,
-        checkedTrackColor = Color(0xFF2563EB),
+        checkedTrackColor = MaterialTheme.colorScheme.primary,
         uncheckedThumbColor = Color.White.copy(alpha = 0.8f),
         uncheckedTrackColor = Color.White.copy(alpha = 0.16f)
       )
