@@ -3467,19 +3467,11 @@ private val legacyDefaultCatalogIds = setOf(
 /**
  * StreamDek rows that Home assembles itself rather than fetching from the catalog registry.
  *
- * Only the viewer's own Watchlist remains: the built-in catalog is gone, so the
- * StreamDek-provided rows (Recommended, Trending On Trakt) are gone with it. The Watchlist is
- * not a catalog id, so it must never be asked for from `/tmdb/home`. See [streamDekFeatureRowIds].
+ * None remain: the built-in catalog is gone, and the Watchlist went with it, so the StreamDek
+ * group has no rows left and does not appear in Home Rows at all. The Watchlist itself still
+ * lives in the Watchlist tab; only its Home row is gone. See [streamDekFeatureRowIds].
  */
-internal val streamDekFeatureRows: List<HomeCatalogRow> = listOf(
-  HomeCatalogRow(
-    "watchlist",
-    "Watchlist",
-    titleRes = R.string.nav_watchlist,
-    subtitleRes = R.string.home_row_provided_by_streamdek,
-    builtin = true,
-  ),
-)
+internal val streamDekFeatureRows: List<HomeCatalogRow> = emptyList()
 
 internal val streamDekFeatureRowIds: Set<String> = streamDekFeatureRows.mapTo(mutableSetOf()) { it.id }
 
