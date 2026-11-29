@@ -3448,46 +3448,7 @@ internal fun isBuiltinHomeCatalog(id: String): Boolean = !id.startsWith("addon:"
  * empty "Home rows" screen. Ids and order match the server registry; titles are only a fallback,
  * since the manifest's titles win the moment it loads.
  */
-internal val fallbackCatalogDefinitions: List<CatalogDefinition> = listOf(
-  Triple("trending_movies", "Trending Movies", "movie"),
-  Triple("trending_series", "Trending Series", "tv"),
-  Triple("new_movies", "New Movies", "movie"),
-  Triple("in_theatres", "In Theatres", "movie"),
-  Triple("new_series", "New Series", "tv"),
-  Triple("tmdb_airing_today", "TMDB Airing Today", "tv"),
-  Triple("streaming_networks", "Streaming Networks", "network"),
-  Triple("tmdb_popular_movies", "TMDB Popular Movies", "movie"),
-  Triple("tmdb_popular_series", "TMDB Popular Series", "tv"),
-  Triple("top_100_movies", "Top 100 Movies", "movie"),
-  Triple("top_100_series", "Top 100 Series", "tv"),
-  Triple("acclaimed_this_year", "Critically Acclaimed", "movie"),
-  Triple("action_movies", "Action & Adventure", "movie"),
-  Triple("comedy_movies", "Comedy Movies", "movie"),
-  Triple("crime_series", "Crime Series", "tv"),
-  Triple("horror_movies", "Horror Movies", "movie"),
-  Triple("scifi_movies", "Sci-Fi & Fantasy", "movie"),
-  Triple("animated_movies", "Animated Movies", "movie"),
-  Triple("animated_series", "Animated Series", "tv"),
-  Triple("anime_series", "Anime", "tv"),
-  Triple("family_movies", "Family Movies", "movie"),
-  Triple("family_series", "Family Series", "tv"),
-  Triple("studio_a24", "A24", "movie"),
-  Triple("studio_blumhouse", "Blumhouse", "movie"),
-  Triple("studio_20th_century", "20th Century", "movie"),
-  Triple("documentary_movies", "Documentaries", "movie"),
-  Triple("hidden_gems_movies", "Hidden Gems", "movie"),
-  Triple("classic_movies", "Timeless Classics", "movie"),
-).map { (id, title, mediaType) ->
-  CatalogDefinition(
-    id = id,
-    title = title,
-    mediaType = mediaType,
-    group = "default",
-    previewLimit = 20,
-    maxItems = if (id.startsWith("top_100")) 100 else null,
-    paginated = mediaType != "network",
-  )
-}
+internal val fallbackCatalogDefinitions: List<CatalogDefinition> = emptyList()
 
 /** The five rows StreamDek shipped before the catalog registry, used to spot an old saved layout. */
 private val legacyDefaultCatalogIds = setOf(
@@ -3501,25 +3462,11 @@ private val legacyDefaultCatalogIds = setOf(
 /**
  * StreamDek rows that Home assembles itself rather than fetching from the catalog registry.
  *
- * They are listed as ordinary built-in rows so they can be switched on and off beside the rest,
- * under the same master switch -- but they are not catalog ids, so they must never be asked for
- * from `/tmdb/home`. See [streamDekFeatureRowIds].
+ * Only the viewer's own Watchlist remains: the built-in catalog is gone, so the
+ * StreamDek-provided rows (Recommended, Trending On Trakt) are gone with it. The Watchlist is
+ * not a catalog id, so it must never be asked for from `/tmdb/home`. See [streamDekFeatureRowIds].
  */
 internal val streamDekFeatureRows: List<HomeCatalogRow> = listOf(
-  HomeCatalogRow(
-    "recommended",
-    "Recommended For You",
-    titleRes = R.string.home_row_recommended_for_you,
-    subtitleRes = R.string.home_row_provided_by_streamdek,
-    builtin = true,
-  ),
-  HomeCatalogRow(
-    "trending",
-    "Trending On Trakt",
-    titleRes = R.string.home_row_trending_on_trakt,
-    subtitleRes = R.string.home_row_provided_by_streamdek,
-    builtin = true,
-  ),
   HomeCatalogRow(
     "watchlist",
     "Watchlist",
@@ -3797,6 +3744,10 @@ internal fun mergeHomeCatalogRows(
       // The add-on has not loaded, or is switched off. Keep the row and its switch: the viewer's
       // arrangement outlives a list that is merely absent.
       addonId != null -> row
+      // A built-in row with no candidate is a catalog row the app no longer offers (the
+      // built-in catalog is gone): drop it rather than keeping a row Home can never fill,
+      // whatever the registry said.
+      isBuiltinHomeCatalog(row.id) -> null
       // Same reasoning for the built-in registry.
       registryKnown -> null
       else -> row
@@ -3895,47 +3846,17 @@ internal fun applyHomeCatalogLayout(sections: List<MediaSection>, rows: List<Hom
   val sectionMap = sections.associateBy { it.id }
   return rows.mapNotNull { row ->
     if (!row.enabled) return@mapNotNull null
-    // StreamDek's own rows render only under the master switch. The parameter existed for
-    // exactly this and was never read, so the rows were dropped in every layout.
-    if (row.builtin && !defaultBuiltinsEnabled) return@mapNotNull null
+    // The built-in catalog is gone, so there is no master switch to gate on: the only
+    // built-in row left is the Watchlist, which is the viewer's own list and renders on
+    // its own switch.
     sectionMap[row.id]
   }
 }
 
 /** Provider-advertised catalogs worth fetching for the spotlight, independent of row visibility. */
 internal fun heroCatalogIds(definitions: List<CatalogDefinition>, limit: Int = 6): List<String> {
-  if (definitions.isEmpty()) {
-    // Compatibility with a backend predating the catalog registry. These are the legacy provider
-    // endpoints fetchHomeSections already knows how to resolve, and none implies a visible row.
-    return listOf("new_movies", "new_series", "trending_movies", "trending_series").take(limit.coerceAtLeast(1))
-  }
-  fun rank(definition: CatalogDefinition): Int {
-    val identity = "${definition.id} ${definition.title} ${definition.group}".lowercase()
-    return when {
-      "recommend" in identity -> 0
-      "trending" in identity -> 1
-      "popular" in identity -> 2
-      "new release" in identity || "new_release" in identity || "recent" in identity -> 3
-      "top rated" in identity || "top_rated" in identity -> 4
-      "theatre" in identity || "cinema" in identity -> 5
-      else -> 10
-    }
-  }
-  fun isEligible(definition: CatalogDefinition): Boolean {
-    if (!definition.mediaType.equals("movie", true) &&
-      !definition.mediaType.equals("tv", true) &&
-      !definition.mediaType.equals("series", true)
-    ) return false
-    val identity = "${definition.id} ${definition.title} ${definition.group}".lowercase()
-    return listOf("streaming_network", "streaming network", "live tv", "live_tv", "live-tv", "iptv", "channel").none { it in identity }
-  }
-  return definitions
-    .filter(::isEligible)
-    .withIndex()
-    .sortedWith(compareBy<IndexedValue<CatalogDefinition>>({ rank(it.value) }, { it.index }))
-    .map { it.value.id }
-    .distinct()
-    .take(limit.coerceAtLeast(1))
+  // The built-in catalog is gone: there is no hero to fetch from it.
+  return emptyList()
 }
 
 private fun normalizeFusionBadgeSource(json: JSONObject, url: String): FusionBadgeSource {
@@ -5926,13 +5847,15 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         val cloudStreamSections = viewModelScope.async(Dispatchers.IO) { fetchCloudStreamHomeSections(rows, cloudStreamProviders) }
         // Media server rows come from the viewer's own servers, on this device, alongside.
         val mediaServerSections = viewModelScope.async(Dispatchers.IO) { fetchMediaServerHomeSections() }
-        val visibleIds = if (!uiState.defaultAppCatalogsEnabled) emptyList() else rows
+        // The built-in catalog is gone, so there are no built-in catalog rows to fetch; the
+        // only built-in row left is the Watchlist, which is a feature row, not a catalog id.
+        val visibleIds = rows
           .filter { it.builtin && it.enabled && it.id !in streamDekFeatureRowIds }
           .map { it.id }
         // The spotlight is a consumer of the active catalog provider, not a Home row. Fetch a
         // small provider-ranked fallback set even when the matching visible row is switched off.
         // applyHomeCatalogLayout still decides which rows are actually rendered below it.
-        val heroIds = if (!uiState.defaultAppCatalogsEnabled) emptyList() else heroCatalogIds(
+        val heroIds = heroCatalogIds(
           definitions.ifEmpty { uiState.catalogDefinitions },
         )
         val wantedIds = (visibleIds + heroIds).distinct()
@@ -17685,9 +17608,6 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
       )
       layout.forEach { row ->
         if (!row.enabled) return@forEach
-        // StreamDek's own rows sit under the master switch as well as their own: off means
-        // the whole group stays home, on means the row's own switch decides.
-        if (row.builtin && !uiState.defaultAppCatalogsEnabled) return@forEach
         val built = assembled[row.id]?.invoke()
           ?: sectionsById[row.id]?.let { section ->
             // An add-on catalog is held complete rather than trimmed to the preview length, so the
