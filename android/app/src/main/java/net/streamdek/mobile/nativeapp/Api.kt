@@ -38,56 +38,20 @@ import java.util.concurrent.TimeUnit
 const val API_PATH_PREFIX = "/api/v1"
 
 /**
- * Official version metadata sent to the StreamDek backend so custom or patched builds are
- * accepted as verified clients rather than failing with CLIENT_VERSION_UNSUPPORTED.
- *
- * Defaults to the latest official release (2.2.5, build 89) and self-heals dynamically
- * if the server updates its version policy or returns HTTP 426 Upgrade Required.
+ * The app's own version, sent to the StreamDek backend as-is (BuildConfig, from
+ * version.properties). No compat shim: the backend is sent this build's real version
+ * name and code, and the server's version policy never overwrites it.
  */
 object CompatVersionProvider {
-  private const val PREFS = "streamdek_compat_version"
-  private const val KEY_VERSION = "compat_version_name"
-  private const val KEY_BUILD = "compat_version_code"
-
-  const val DEFAULT_VERSION_NAME = "2.2.5"
-  const val DEFAULT_VERSION_CODE = "89"
-
-  @Volatile
-  var versionName: String = DEFAULT_VERSION_NAME
-    private set
-
-  @Volatile
-  var versionCode: String = DEFAULT_VERSION_CODE
-    private set
+  val versionName: String get() = BuildConfig.VERSION_NAME
+  val versionCode: String get() = BuildConfig.VERSION_CODE.toString()
 
   fun init(context: Context) {
-    runCatching {
-      val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-      val savedVersion = prefs.getString(KEY_VERSION, null)
-      val savedBuild = prefs.getString(KEY_BUILD, null)
-      if (!savedVersion.isNullOrBlank()) {
-        versionName = savedVersion
-      }
-      if (!savedBuild.isNullOrBlank()) {
-        versionCode = savedBuild
-      }
-    }
+    // Kept for the call site: nothing to load, the version comes from BuildConfig.
   }
 
   fun updateFromPolicy(latestVersion: String, latestBuild: String? = null, context: Context? = null) {
-    if (latestVersion.isNotBlank()) {
-      versionName = latestVersion
-      if (!latestBuild.isNullOrBlank()) {
-        versionCode = latestBuild
-      }
-      runCatching {
-        context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.apply {
-          putString(KEY_VERSION, versionName)
-          putString(KEY_BUILD, versionCode)
-          apply()
-        }
-      }
-    }
+    // Deliberately a no-op: the server's latest is not this build's version.
   }
 }
 
@@ -1002,31 +966,6 @@ class StreamDekApiClient(context: Context? = null) {
    * works.
    */
   val apiBaseUrl: String = BuildConfig.API_BASE_URL.trimEnd('/') + API_PATH_PREFIX
-
-  init {
-    val ctx = appContext
-    if (ctx != null) {
-      CompatVersionProvider.init(ctx)
-      Thread {
-        runCatching {
-          val req = Request.Builder()
-            .url("$apiBaseUrl/public/app-version-policy")
-            .header("X-StreamDek-Platform", "android-mobile")
-            .build()
-          client.newCall(req).execute().use { resp ->
-            if (resp.isSuccessful) {
-              val body = resp.body?.string().orEmpty()
-              val json = JSONObject(body)
-              val latest = json.optString("latestVersion").ifBlank { json.optString("minimumSupportedVersion") }
-              if (latest.isNotBlank()) {
-                CompatVersionProvider.updateFromPolicy(latest, context = ctx)
-              }
-            }
-          }
-        }
-      }.start()
-    }
-  }
 
   /**
    * Region used for theatrical listings and watch-provider catalogs. Taken from the device, which
