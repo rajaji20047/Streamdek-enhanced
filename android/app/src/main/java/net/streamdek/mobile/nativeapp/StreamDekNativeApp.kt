@@ -17516,7 +17516,7 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
     rawHeroItems.map { item ->
       val resolvedLogo = uiState.homeHeroTitleLogos[homeHeroMediaKey(item)]
       if (item.titleLogo.isNullOrBlank() && !resolvedLogo.isNullOrBlank()) item.copy(titleLogo = resolvedLogo) else item
-    }.filter { !it.titleLogo.isNullOrBlank() }
+    }
   }
   // Loops: see HomeHeroLoop.kt. Every read of the page below goes through homeHeroItemIndex.
   val pagerState = rememberPagerState(initialPage = homeHeroLoopStart(heroItems.size), pageCount = { homeHeroPageCount(heroItems.size) })
@@ -18174,9 +18174,27 @@ private fun HomeHeroTitle(item: MediaItem, lightMode: Boolean) {
       onError = { logoFailed = true },
     )
   } else {
-    // No logo: show nothing (not the title as text) so the hero never falls
-    // back to plain text. The spacer keeps the rating and buttons in place.
-    Spacer(modifier = Modifier.height(92.dp))
+    // No logo: render the title itself as a bold text logo (heavy, all-caps,
+    // white with a shadow, like a title card) so the hero never shows a blank
+    // space where the logo would be. Same 92dp block as the logo art, so the
+    // rating and buttons stay in place.
+    Box(
+      modifier = Modifier.fillMaxWidth(0.74f).height(92.dp),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(
+        text = item.title.uppercase(java.util.Locale.ROOT),
+        color = Color.White,
+        style = MaterialTheme.typography.headlineMedium.copy(shadow = Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 2f), 8f)),
+        fontWeight = FontWeight.Black,
+        fontSize = 30.sp,
+        lineHeight = 34.sp,
+        letterSpacing = 0.5.sp,
+        textAlign = TextAlign.Center,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
   }
 }
 
