@@ -4086,8 +4086,10 @@ class StreamDekApiClient(context: Context? = null) {
     if (!response.ok) {
       val rawError = response.json.optString("error")
       val code = response.json.optString("code")
+      // A version refusal is surfaced like any other failure, so the viewer sees it instead of
+      // a sync quietly returning nothing.
       if (code == "CLIENT_VERSION_UNSUPPORTED" || rawError.contains("CLIENT_VERSION_UNSUPPORTED")) {
-        return
+        throw IllegalStateException("Client version not supported by the server. Update the app.")
       }
       throw IllegalStateException(rawError.ifBlank { if (response.statusCode > 0) "$fallback (${response.statusCode})" else fallback })
     }
