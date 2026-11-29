@@ -1912,7 +1912,11 @@ class StreamDekApiClient(context: Context? = null) {
       .groupBy({ it.first }, { it.second!! })
       .mapValues { (_, values) -> values.toSet().size > 1 }
 
-    val catalogGate = Semaphore(14)
+    // The add-on fan-out was measured at 15.6 s against 0.9 s for the defaults on the same load,
+    // and it is the slow half of every home load. It was capped at 14 concurrent catalog fetches
+    // while the HTTP client allows 32 per host, so most of that time was the catalogs waiting
+    // their turn rather than the server answering. Raised to match the per-host limit.
+    val catalogGate = Semaphore(32)
     val catalogResults = supervisorScope {
       enabledAddons.flatMap { addon ->
         addon.manifest.catalogs.mapIndexedNotNull { index, catalog ->
