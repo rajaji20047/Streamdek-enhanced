@@ -4760,17 +4760,10 @@ private fun parseTitleLogo(json: JSONObject): String? {
   json.optString("title_logo").ifBlank { null }?.let { return tmdbImageUrl(it, "w500") }
   json.optString("logo").ifBlank { null }?.let { return tmdbImageUrl(it, "w500") }
   val logos = json.optJSONObject("images")?.optJSONArray("logos") ?: json.optJSONArray("logos") ?: return null
-  // Prefer an English (or language-less) logo, but fall back to a logo in any
-  // language rather than showing no logo at all.
   for (index in 0 until logos.length()) {
     val logo = logos.optJSONObject(index) ?: continue
     val language = logo.optString("iso_639_1")
     if (language.isBlank() || language == "en") return tmdbImageUrl(logo.optString("file_path"), "w500")
-  }
-  for (index in 0 until logos.length()) {
-    val logo = logos.optJSONObject(index) ?: continue
-    val filePath = logo.optString("file_path")
-    if (filePath.isNotBlank()) return tmdbImageUrl(filePath, "w500")
   }
   return null
 }
