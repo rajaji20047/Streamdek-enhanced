@@ -4459,19 +4459,31 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       keys.filter { it.refreshToken == null && it.provider !in connected }.forEach { addDebridAccount(it.provider, it.apiKey) }
     }
 
+    override fun restoreStarted() {
+      restoreInProgress = true
+    }
+
+    override fun restoreFinished() {
+      restoreInProgress = false
+    }
+
     /** The guest migration's reload, for the same reason: see [runGuestDataMigration]. */
     override suspend fun reloadAfterRestore() {
-      appSettingsStore.importDeviceProjection()
-      PlaybackCodecOptions.initialize(getApplication())
-      AudioSyncOptions.initialize(getApplication())
-      uiState = appSettingsStore.applyTo(uiState)
-      applyAppNightMode(getApplication())
-      // Before the refresh below, which takes the account's preferences over the local ones.
-      pushCloudPreferencesNow()
-      refreshProfileScopedData()
-      activeOwnerKey()?.let { ownerKey -> uploadMigratedGuestData(ownerKey, ownerKey, uiState.activeProfileId) }
-      loadHome(force = true, silent = true)
-      loadDebridAccounts()
+      try {
+        appSettingsStore.importDeviceProjection()
+        PlaybackCodecOptions.initialize(getApplication())
+        AudioSyncOptions.initialize(getApplication())
+        uiState = appSettingsStore.applyTo(uiState)
+        applyAppNightMode(getApplication())
+        // Before the refresh below, which takes the account's preferences over the local ones.
+        pushCloudPreferencesNow()
+        refreshProfileScopedData()
+        activeOwnerKey()?.let { ownerKey -> uploadMigratedGuestData(ownerKey, ownerKey, uiState.activeProfileId) }
+        loadHome(force = true, silent = true)
+        loadDebridAccounts()
+      } finally {
+        restoreInProgress = false
+      }
     }
   }
 
@@ -4552,6 +4564,17 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
 
   private var searchRequestGeneration: Long = 0L
   private var streamRequestGeneration: Long = 0L
+  /**
+   * A backup restore (or undo) is rewriting settings on disk. While it is set, the foreground
+   * refresh, the account watcher and any direct reconcile must not read the account's values
+   * over the ones just restored, and local edits must not flush until the reload has re-read
+   * and re-uploaded them. Set by [BackupViewModelHost.restoreStarted] before the engine
+   * commits, cleared at the end of [BackupViewModelHost.reloadAfterRestore] — always, so a
+   * failed reload cannot stall sync. The reload's own upload ([pushCloudPreferencesNow])
+   * flushes directly and is not gated by this.
+   */
+  @Volatile
+  private var restoreInProgress = false
   private var playbackRequestGeneration: Long = 0L
   private var watchlistMutationGeneration: Long = 0L
   private var addonMutationGeneration: Long = 0L
@@ -12168,6 +12191,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       appSettingsStore.ownerGeneration == generation
 
   private fun syncCloudPreferences(force: Boolean = false) {
+    if (restoreInProgress) return
     val session = uiState.session ?: return
     val profileId = uiState.activeProfileId ?: return
     if (preferencesSyncJob?.isActive == true) return
@@ -12189,6 +12213,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
   private fun syncCloudPreferencesWhenSettled() = syncCloudPreferences()
 
   private suspend fun reconcileCloudPreferences(session: AuthSession, profileId: String?): Result<Unit> {
+    if (restoreInProgress) return Result.success(Unit)
     if (profileId == null) return Result.success(Unit)
     return preferencesSyncCoordinator.reconcile(SettingsSyncOwner(session.user.uid, profileId, appSettingsStore.ownerGeneration))
   }
@@ -13526,6 +13551,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
    * anything yet.
    */
   fun refreshCloudPreferences(force: Boolean = false) {
+    if (restoreInProgress) return
     val session = uiState.session ?: return
     if (!cloudSyncAllowed()) return
     // The activity's first ON_START lands moments after the fan-out in [bootstrapAfterAuth] has

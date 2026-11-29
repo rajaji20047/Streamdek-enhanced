@@ -630,36 +630,49 @@ internal class BackupEngine(context: Context) {
   }
 
   /**
+   * The outcome of handing a plugin document to the engines: which repositories could not be
+   * fetched, and which whole engines refused the document at all. The two are kept apart: a
+   * repository that could not be reached is a name the restore report can list, while an
+   * engine that threw is a failure the undo path must treat as incomplete rather than success.
+   */
+  internal data class PluginDocumentOutcome(
+    val failedRepositories: List<String> = emptyList(),
+    val engineFailures: List<String> = emptyList(),
+  )
+
+  /**
    * Hands a plugin document to the three plugin engines, for the profile that is selected.
    *
    * The same entry points the account sync uses, so a restore takes exactly the path a document
    * arriving from another device would: the engines keep any file they already have, fetch what
    * they do not, and bring switched-on sources up.
    *
-   * @return the names of repositories whose scripts could not be fetched.
+   * @return the repositories whose scripts could not be fetched, and the engines that refused
+   * the document outright.
    */
-  suspend fun applyPluginDocument(document: JSONObject): List<String> {
+  suspend fun applyPluginDocument(document: JSONObject): PluginDocumentOutcome {
     val failed = mutableListOf<String>()
+    val engineFailures = mutableListOf<String>()
     runCatching {
       val manager = StreamDekPlugins.manager
       manager.restoreCloudState(document.toString())
       manager.state.repos
         .filter { repo -> manager.state.providers.none { it.repoUrl == repo.url } || manager.state.providers.any { it.repoUrl == repo.url && it.code.isBlank() } }
         .forEach { repo -> manager.refresh(repo.url).onFailure { failed += repo.name.ifBlank { repo.url } } }
-    }.onFailure { Log.w(TAG, "Could not restore plugin collections", it) }
+    }.onFailure { Log.w(TAG, "Could not restore plugin collections", it); engineFailures += "plugin collections" }
     if (CloudStreamPlugins.isInitialized) {
       runCatching {
         val manager = CloudStreamPlugins.manager
         document.optJSONObject("cloudstream")?.let { manager.restoreCloudState(it.toString()) }
         document.optJSONArray(CLOUDSTREAM_SOURCE_SETTINGS_KEY)?.let { manager.mergeCloudSourceSettings(it) }
         manager.loadEnabledProviders()
-      }.onFailure { Log.w(TAG, "Could not restore CloudStream collections", it) }
+      }.onFailure { Log.w(TAG, "Could not restore CloudStream collections", it); engineFailures += "CloudStream collections" }
     }
     if (SkyStreamPlugins.isInitialized) {
       runCatching { document.optJSONObject("skystream")?.let { SkyStreamPlugins.manager.restoreCloudState(it.toString()) } }
-        .onFailure { Log.w(TAG, "Could not restore SkyStream collections", it) }
+        .onFailure { Log.w(TAG, "Could not restore SkyStream collections", it); engineFailures += "SkyStream collections" }
     }
-    return failed
+    return PluginDocumentOutcome(failed, engineFailures)
   }
 
   /**
