@@ -107,7 +107,9 @@ internal class PremiumizeClient(private val apiKey: String) : DebridProviderClie
       return parsed.optJSONArray("content")?.objects().orEmpty().mapNotNull { entry -> toLink(entry) }
     }
 
-    val transfer = pollUntilReady(parsed?.optString("id").orEmpty(), 60_000)
+    val transferId = parsed?.optString("id").orEmpty()
+    if (transferId.isBlank()) return emptyList()
+    val transfer = pollUntilReady(transferId, 60_000)
     val folderId = transfer.optString("folder_id").ifBlank { return emptyList() }
     val data = DebridHttp.json(request("/folder/list", mapOf("id" to folderId)).get().build())
     return data.optJSONArray("content")?.objects().orEmpty()
@@ -151,10 +153,14 @@ internal class PremiumizeClient(private val apiKey: String) : DebridProviderClie
   private suspend fun pollUntilReady(transferId: String, timeoutMs: Long): JSONObject {
     val deadline = System.currentTimeMillis() + timeoutMs
     while (System.currentTimeMillis() < deadline) {
-      val transfer = findTransfer(transferId) ?: throw IllegalStateException("Premiumize: transfer not found")
-      when (transfer.optString("status")) {
-        "finished" -> return transfer
-        "error" -> throw IllegalStateException("Premiumize: transfer error")
+      // A transfer created moments ago may not be listed yet; that is lag, not absence — keep
+      // waiting for it instead of failing on the first poll.
+      val transfer = findTransfer(transferId)
+      if (transfer != null) {
+        when (transfer.optString("status")) {
+          "finished" -> return transfer
+          "error" -> throw IllegalStateException("Premiumize: transfer error")
+        }
       }
       delay(3000)
     }
