@@ -13052,6 +13052,11 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
         // empty library until the viewer happens to find Wi-Fi. The switch in Settings
         // still turns it off again afterwards.
         if (!uiState.syncOnCellular) setSyncOnCellular(true)
+        // Signing in turns "Remember last profile" on by itself as well: the sign-in
+        // just settled on a profile, so there is one to remember, and the next cold
+        // start should go straight to it instead of asking again. The switch in
+        // Settings > Profiles still turns it off again afterwards.
+        if (!uiState.rememberLastProfileAtStartup) setRememberLastProfileAtStartup(true)
         // Fetch the account's preferences now, without waiting for the profile list:
         // the restored profile is usually the one that settles, and the prefs are what
         // the first screen is drawn from. The profile-settle path reconciles again, so
