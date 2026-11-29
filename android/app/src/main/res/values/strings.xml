@@ -1262,6 +1262,7 @@
     <string name="settings_route_network_subtitle">Choose encrypted DNS resolution for StreamDek network requests.</string>
     <string name="settings_route_account_subtitle">Refresh account state or sign in and out.</string>
     <string name="settings_route_profiles_subtitle">Create, switch, secure, and manage local viewing profiles.</string>
+    <string name="settings_route_about_subtitle">App version and information.</string>
     <string name="home_card_text_show_full">Show Full</string>
     <string name="home_card_text_show_year_only">Show Year Only</string>
     <string name="home_card_text_off">Off</string>

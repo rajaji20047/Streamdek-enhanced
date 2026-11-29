@@ -824,6 +824,7 @@ internal enum class SettingsRoute(@StringRes val titleRes: Int, @StringRes val s
   Account(R.string.settings_dest_account, R.string.settings_route_account_subtitle),
   Profiles(R.string.nav_profiles, R.string.settings_route_profiles_subtitle),
   BackupRestore(R.string.settings_m_backup_restore, R.string.settings_route_backup_restore_subtitle),
+  About(R.string.settings_category_about, R.string.settings_route_about_subtitle),
 }
 /** How a tracking service is connected. Trakt and SIMKL use a device code; MDBList uses a key. */
 private enum class SyncAuthKind { DeviceCode, ApiKey }
@@ -23729,6 +23730,8 @@ private fun SettingsTab(
           SettingsDivider()
           SettingsNavRow("M3U", Color(0xFFEC4899), stringResource(R.string.settings_m_playlists), if (uiState.m3uSources.isEmpty()) stringResource(R.string.settings_summary_add_playlist) else stringResource(R.string.settings_summary_playlists_on, uiState.m3uSources.count { it.enabled }, uiState.m3uSources.size), onClick = { onRouteChange(SettingsRoute.M3uPlaylists) })
           SettingsDivider()
+          SettingsNavRow("DB", Color(0xFF8B5CF6), stringResource(R.string.settings_m_premium_services), if (uiState.debridAccounts.any { it.enabled }) stringResource(R.string.debrid_connected_services) else stringResource(R.string.settings_state_off), onClick = { onRouteChange(SettingsRoute.Debrid) })
+          SettingsDivider()
           SettingsNavRow("P2P", Color(0xFF94A3B8), stringResource(R.string.settings_m_peer_to_peer), if (uiState.peerStreamSettings.enabled) stringResource(R.string.settings_summary_p2p_on, uiState.peerStreamStatus.cacheSizeGb) else stringResource(R.string.settings_state_off), onClick = { onRouteChange(SettingsRoute.PeerToPeer) })
         }
       }
@@ -23741,6 +23744,11 @@ private fun SettingsTab(
           SettingsNavRow("TV", Color(0xFF38BDF8), stringResource(R.string.settings_m_connect_to_tv), stringResource(R.string.settings_m_scan_or_enter_a_pairing_code_and), onClick = { onRouteChange(SettingsRoute.ConnectTv) })
           SettingsDivider()
           SettingsNavRow("NET", Color(0xFF22C55E), stringResource(R.string.settings_m_network), if (dohEnabled) stringResource(R.string.settings_summary_doh_on, StreamDekDoHProviders.firstOrNull { it.id == dohProviderId }?.label.orEmpty()) else stringResource(R.string.settings_summary_doh_off), onClick = { onRouteChange(SettingsRoute.Network) })
+        }
+      }
+      item {
+        SettingsSection(stringResource(R.string.settings_category_about)) {
+          SettingsNavRow("APP", Color(0xFF38BDF8), stringResource(R.string.settings_category_about), stringResource(R.string.settings_summary_version, BuildConfig.VERSION_NAME), onClick = { onRouteChange(SettingsRoute.About) })
         }
       }
     } else {
@@ -24563,6 +24571,15 @@ private fun SettingsTab(
             playerSettingsViewModel.backupController,
             uiState.profiles.firstOrNull { it.id == uiState.activeProfileId }?.name ?: stringResource(R.string.profile_default_name),
           )
+        }
+        SettingsRoute.About -> item {
+          SettingsSection(stringResource(R.string.settings_category_about)) {
+            SettingsInfoRow(
+              title = stringResource(R.string.backup_summary_app_version),
+              value = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+              subtitle = stringResource(R.string.app_version_brand),
+            )
+          }
         }
       }
     }
