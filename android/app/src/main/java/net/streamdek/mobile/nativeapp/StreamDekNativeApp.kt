@@ -2277,7 +2277,10 @@ private class AppSettingsStore(
     ),
     trailerCacheClearHours = profilePrefs.getInt("trailer_cache_clear_hours", DEFAULT_TRAILER_CACHE_CLEAR_HOURS),
     defaultAppCatalogsEnabled = profilePrefs.getBoolean("default_app_catalogs_enabled", true),
-    homeCatalogRows = parseHomeCatalogRows(profilePrefs.getString("home_catalog_rows", null)),
+    // The built-in catalog is gone: rows it used to offer are dead weight in a saved layout.
+    // Drop them here, at load, or the settings screen keeps a StreamDek group of rows Home can
+    // never fill — mergeHomeCatalogRows drops them too, but only when a merge runs.
+    homeCatalogRows = parseHomeCatalogRows(profilePrefs.getString("home_catalog_rows", null)).filterNot { isBuiltinHomeCatalog(it.id) },
     homeRows = HomeRowArrangement(
       mode = HomeRowMode.fromKey(profilePrefs.getString(HOME_ROW_MODE_PREFERENCE, null)),
       sourceOrder = parseHomeRowSourceOrder(profilePrefs.getString(HOME_ROW_SOURCE_ORDER_PREFERENCE, null)),
@@ -10764,7 +10767,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     // keeps the name it already had here, or takes the one its loaded source gives it now - not the
     // bare id, which is what Home rows used to show until the next full home load. See
     // [withKnownHomeRowNames].
-    val homeCatalogRows = preferences.homeCatalogRowsJson?.let(::parseHomeCatalogRows)?.let { cloudRows ->
+    val homeCatalogRows = preferences.homeCatalogRowsJson?.let(::parseHomeCatalogRows)?.filterNot { isBuiltinHomeCatalog(it.id) }?.let { cloudRows ->
       withKnownHomeRowNames(
         cloudRows,
         uiState.homeCatalogRows +
