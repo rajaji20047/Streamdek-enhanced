@@ -150,6 +150,23 @@ class DebridManager private constructor(private val providers: List<DebridProvid
     return answer
   }
 
+  /**
+   * The providers in the order [resolve] would try them for this hash, as names.
+   *
+   * The provider that already holds the hash comes first, then the rest in the account holder's
+   * priority order; providers cooling down after a rate limit are left out, because [resolve]
+   * skips them instead of trying them. Read-only: it asks the same cache question [resolve]
+   * asks first, but adds no magnet and starts no transfer.
+   *
+   * Suspends because finding the cached provider is a cache check, which is network work — call
+   * it once per hash, not per frame. Returns an empty list when no providers are configured.
+   */
+  suspend fun effectiveResolveOrder(infoHash: String, filename: String?): List<String> {
+    val preferred = bestCachedProvider(infoHash, filename)
+    val ordered = listOfNotNull(preferred) + providers.filterNot { it === preferred }
+    return ordered.filterNot { isCoolingDown(it.name) }.map { it.name }
+  }
+
   /** The first provider, in priority order, that already holds this hash. */
   private suspend fun bestCachedProvider(infoHash: String, filename: String?): DebridProviderClient? {
     // Passed straight through: a provider matching on hash ignores it, and the one that can only
