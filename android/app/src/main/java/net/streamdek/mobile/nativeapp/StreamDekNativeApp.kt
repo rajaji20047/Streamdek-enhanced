@@ -7587,8 +7587,10 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
    * subscription, so there is nothing to gate.
    */
   private fun markDebridCachedStreams(generation: Long) {
-    val session = uiState.session ?: return
-    if (uiState.debridAccounts.none { it.enabled }) return
+    val session = uiState.session
+    // Device keys mark streams without an account, the same as playback resolves without one.
+    val deviceDebrid = deviceDebrid()
+    if (deviceDebrid == null && (session == null || uiState.debridAccounts.none { it.enabled })) return
     // Streams fetched through StreamDek's servers already carry their markers.
     val hashes = uiState.availableStreams
       .filter { it.cachedBy.isEmpty() }
@@ -7608,10 +7610,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     viewModelScope.launch {
       // Same split as playback: a device that streams directly asks its own providers, so no list
       // of what this viewer is looking at goes anywhere it does not have to.
-      val deviceDebrid = deviceDebrid()
       val answer = if (deviceDebrid != null) {
         runCatching { deviceDebrid.checkCacheAll(hashes, releaseNames) }
-      } else if (uiState.serverSideStreamsEnabled) {
+      } else if (session != null && uiState.serverSideStreamsEnabled) {
         apiClient.fetchDebridCachedHashes(session, hashes, releaseNames)
       } else {
         return@launch
@@ -7966,12 +7967,14 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     var debridDownloading: DebridDownloadingException? = null
 
     val maxSizeBytes = uiState.maxFileSizeGb.takeIf { it > 0 }?.toLong()?.times(1024L * 1024L * 1024L)
-    if (uiState.session != null && uiState.debridAccounts.any { it.enabled }) {
+    // Device keys resolve without an account: the gate is the keys, not the session. A viewer
+    // signed out with keys on the device still plays; only the server path needs the session.
+    val deviceDebrid = deviceDebrid()
+    val session = uiState.session
+    if (deviceDebrid != null || (session != null && uiState.debridAccounts.any { it.enabled })) {
       // Streaming directly means this device talks to its own premium services, so the provider
       // sees the viewer's address rather than one StreamDek server address shared by everyone.
       // The server path exists only when this account explicitly enabled Server-Side Streaming.
-      val deviceDebrid = deviceDebrid()
-
       if (deviceDebrid != null) {
         val magnet = buildPeerMagnet(playbackStream, infoHash)
         android.util.Log.d(
@@ -7997,8 +8000,8 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         } else {
           resolution.failures.firstOrNull()?.let { lastFailure = IllegalStateException(it.message) }
         }
-      } else if (uiState.serverSideStreamsEnabled) {
-        apiClient.resolveStream(uiState.session!!, playbackStream, maxSizeBytes)
+      } else if (session != null && uiState.serverSideStreamsEnabled) {
+        apiClient.resolveStream(session, playbackStream, maxSizeBytes)
           .onFailure { error ->
             lastFailure = error
             (error as? DebridDownloadingException)?.let { debridDownloading = it }
@@ -8017,7 +8020,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       "StreamDekPeer",
       "debrid produced nothing for $infoHash; peer-to-peer mode=${torrentSettings.streamingMode} enabled=${torrentSettings.enabled}",
     )
-    if (torrentSettings.streamingMode == "server") {
+    // Server mode with peer-to-peer switched off is a dead end, not a fallback: there is no
+    // engine to fall back to, and starting one would ignore the viewer's choice.
+    if (torrentSettings.enabled && torrentSettings.streamingMode == "server") {
       ensurePeerEngineReady(torrentSettings.toServiceConfig())
         .onFailure {
           android.util.Log.w("StreamDekPeer", "engine did not come up: ${it.message}")
@@ -9584,10 +9589,13 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       DebridAccount(provider = key.provider, enabled = key.enabled, priority = key.priority, username = key.username)
     }
 
-  private fun applyLocalDebridKeys(keys: List<DebridKeyStore.StoredKey>) {
-    DebridKeyStore.save(getApplication(), keys.mapIndexed { index, key -> key.copy(priority = index) })
+  private fun applyLocalDebridKeys(keys: List<DebridKeyStore.StoredKey>): Boolean {
+    val saved = DebridKeyStore.save(getApplication(), keys.mapIndexed { index, key -> key.copy(priority = index) })
+    // A failed save leaves the old keys on disk: the state below must not claim the new ones.
+    if (!saved) return false
     deviceDebridManager = null
     uiState = uiState.copy(debridLoading = false, debridAccounts = localDebridAccounts())
+    return true
   }
 
   /**
@@ -9816,7 +9824,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   private suspend fun storeRealDebridCredentials(credentials: RealDebridDeviceAuth.Credentials) {
     val existing = DebridKeyStore.load(getApplication()).filterNot { it.provider == "real-debrid" }
     val username = runCatching { RealDebridClient(credentials.accessToken).validate() }.getOrNull()?.username
-    DebridKeyStore.save(
+    val stored = DebridKeyStore.save(
       getApplication(),
       existing + DebridKeyStore.StoredKey(
         provider = "real-debrid",
@@ -9829,9 +9837,34 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         oauthClientSecret = credentials.clientSecret,
       ),
     )
+    if (!stored) {
+      // The key never reached the device store: saying "Connected" would promise a service
+      // that is not there.
+      uiState = uiState.copy(
+        debridLoading = false,
+        debridSignIn = uiState.debridSignIn?.copy(waiting = false, outcome = "Real-Debrid could not be saved on this device."),
+      )
+      return
+    }
     deviceDebridManager = null
     if (uiState.debridCloudSync) {
-      uiState.session?.let { session -> apiClient.addDebridAccount(session, "real-debrid", credentials.accessToken) }
+      // The cloud add is awaited, not fired and forgotten: writing back the list as it was
+      // before this sign-in is what made the new account vanish from the page until the next
+      // reload, and a failed add must say so instead of "Connected".
+      val session = uiState.session
+      if (session != null) {
+        val added = apiClient.addDebridAccount(session, "real-debrid", credentials.accessToken)
+        if (added.isFailure) {
+          uiState = uiState.copy(
+            debridLoading = false,
+            debridSignIn = uiState.debridSignIn?.copy(
+              waiting = false,
+              outcome = added.exceptionOrNull()?.message ?: "Real-Debrid could not be added.",
+            ),
+          )
+          return
+        }
+      }
       loadDebridAccounts()
     }
     uiState = uiState.copy(
@@ -9862,7 +9895,13 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       while (System.currentTimeMillis() < deadline) {
         delay(intervalSeconds * 1000L)
         if (uiState.debridSignIn == null) return@launch
-        when (val poll = PremiumizeDeviceAuth.poll(BuildConfig.PREMIUMIZE_CLIENT_ID, started.deviceCode)) {
+        // The poll's own HTTP call throws on a network failure, and an uncaught throw here
+        // cancels this launch and strands the card at waiting=true with no error.
+        val poll = runCatching { PremiumizeDeviceAuth.poll(BuildConfig.PREMIUMIZE_CLIENT_ID, started.deviceCode) }.getOrElse { error ->
+          uiState = uiState.copy(debridSignIn = uiState.debridSignIn?.copy(waiting = false, outcome = error.message ?: "Premiumize could not be reached."))
+          return@launch
+        }
+        when (poll) {
           is PremiumizeDeviceAuth.Poll.Authorized -> {
             if (uiState.debridCloudSync) addDebridAccount("premiumize", poll.accessToken)
             else addDebridAccountOnDevice("premiumize", poll.accessToken)
@@ -9898,9 +9937,13 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         return@launch
       }
       val existing = DebridKeyStore.load(getApplication()).filterNot { it.provider == provider }
-      applyLocalDebridKeys(
-        existing + DebridKeyStore.StoredKey(provider, apiKey, existing.size, true, validation.username),
-      )
+      if (!applyLocalDebridKeys(
+          existing + DebridKeyStore.StoredKey(provider, apiKey, existing.size, true, validation.username),
+        )
+      ) {
+        showDebridNotice("Premium-service keys could not be saved on this device.", isError = true, loading = false)
+        return@launch
+      }
       if (validation.premium == false) {
         showDebridNotice("Connected, but this account is not premium. Peer-to-peer downloads need a premium subscription with this service.", isError = true, loading = false)
       } else {
@@ -9940,15 +9983,19 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
 
   fun setDebridAccountEnabled(provider: String, enabled: Boolean) {
     val session = debridSyncSession() ?: run {
-      applyLocalDebridKeys(
+      val saved = applyLocalDebridKeys(
         DebridKeyStore.load(getApplication()).map { key ->
           if (key.provider == provider) key.copy(enabled = enabled) else key
         },
       )
-      showDebridNotice(
-        "${debridProviderLabel(provider)} ${if (enabled) "enabled" else "disabled"}.${debridDeviceOnlySuffix()}",
-        loading = false,
-      )
+      if (saved) {
+        showDebridNotice(
+          "${debridProviderLabel(provider)} ${if (enabled) "enabled" else "disabled"}.${debridDeviceOnlySuffix()}",
+          loading = false,
+        )
+      } else {
+        showDebridNotice("Premium-service keys could not be saved on this device.", isError = true, loading = false)
+      }
       return
     }
     val previous = uiState.debridAccounts
@@ -9965,7 +10012,18 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       // No reload on success. The list already shows exactly what was just saved, and re-fetching it
       // put the whole page through a loading pass for every flick of a switch — which is what made
       // it flicker, and what let two quick toggles land their answers out of order.
-      onSuccess = { showDebridNotice("${debridProviderLabel(provider)} ${if (enabled) "enabled" else "disabled"}.", loading = false) },
+      onSuccess = {
+        // The device resolver reads its own store, not the cloud list: without this the switch
+        // moves on screen and on the server, and the next playback still uses the old key.
+        DebridKeyStore.save(
+          getApplication(),
+          DebridKeyStore.load(getApplication()).map { key ->
+            if (key.provider == provider) key.copy(enabled = enabled) else key
+          },
+        )
+        deviceDebridManager = null
+        showDebridNotice("${debridProviderLabel(provider)} ${if (enabled) "enabled" else "disabled"}.", loading = false)
+      },
       onFailure = { message -> recoverDebridChange(provider, enabled, previous, message) },
     )
   }
@@ -10011,8 +10069,11 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       val target = (index + delta).coerceIn(0, (stored.size - 1).coerceAtLeast(0))
       if (index < 0 || index == target) return
       stored.add(target, stored.removeAt(index))
-      applyLocalDebridKeys(stored)
-      showDebridNotice("Premium service priority updated.${debridDeviceOnlySuffix()}", loading = false)
+      if (applyLocalDebridKeys(stored)) {
+        showDebridNotice("Premium service priority updated.${debridDeviceOnlySuffix()}", loading = false)
+      } else {
+        showDebridNotice("Premium-service keys could not be saved on this device.", isError = true, loading = false)
+      }
       return
     }
     val current = uiState.debridAccounts.sortedBy { it.priority }.toMutableList()
@@ -10028,7 +10089,17 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       onStart = { dismissDebridNotice() },
       block = { apiClient.reorderDebridAccounts(session, reordered.map { it.provider }) },
       // Same as the switch above: the order on screen is the order that was sent.
-      onSuccess = { showDebridNotice("Premium service priority updated.", loading = false) },
+      onSuccess = {
+        // The device resolver reads its own store, so the stored keys are reordered to match
+        // the cloud order rather than left in the order playback was using a moment ago.
+        val stored = DebridKeyStore.load(getApplication())
+        val order = reordered.map { it.provider }
+        val reorderedStored = order.mapNotNull { provider -> stored.firstOrNull { it.provider == provider } }
+          .mapIndexed { priority, key -> key.copy(priority = priority) } + stored.filter { it.provider !in order }
+        DebridKeyStore.save(getApplication(), reorderedStored)
+        deviceDebridManager = null
+        showDebridNotice("Premium service priority updated.", loading = false)
+      },
       onFailure = { message -> uiState = uiState.copy(debridAccounts = previous, debridNoticeMessage = message, debridNoticeIsError = true) },
     )
   }
@@ -28892,7 +28963,7 @@ private fun AddonsSettingsSummary(uiState: AppUiState, onRefreshAddons: () -> Un
 }
 
 @Composable
-private fun DebridServiceCard(providerLabel: String, account: DebridAccount, index: Int, total: Int, isActive: Boolean, onRemoveDebrid: (String) -> Unit, onSetDebridEnabled: (String, Boolean) -> Unit, onMoveDebrid: (String, Int) -> Unit) {
+private fun DebridServiceCard(providerLabel: String, account: DebridAccount, index: Int, total: Int, orderNumber: Int, isActive: Boolean, onRemoveDebrid: (String) -> Unit, onSetDebridEnabled: (String, Boolean) -> Unit, onMoveDebrid: (String, Int) -> Unit) {
   Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = StreamDekRadius.panelShape) {
     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
       Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -28905,7 +28976,7 @@ private fun DebridServiceCard(providerLabel: String, account: DebridAccount, ind
             else -> "Backup"
           }
           val accountLabel = account.username?.let { stringResource(R.string.sync_signed_in_as, it) } ?: stringResource(R.string.credential_status_connected)
-          Text(stringResource(R.string.debrid_status_line, resolverStatus, index + 1, accountLabel), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall)
+          Text(stringResource(R.string.debrid_status_line, resolverStatus, orderNumber, accountLabel), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall)
         }
         Switch(
           checked = account.enabled,
@@ -29148,9 +29219,14 @@ private fun DebridSettingsSummary(uiState: AppUiState, onRefreshDebrid: () -> Un
       SettingsSection(stringResource(R.string.debrid_connected_services)) { Text(stringResource(R.string.debrid_none_connected), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.74f), style = MaterialTheme.typography.bodyMedium) }
     } else {
       val activeProvider = accounts.firstOrNull { it.enabled }?.provider
+      // The order number counts enabled accounts only: a disabled account is not in the
+      // resolver's order, so numbering it in would put every account behind it one too high.
+      // Disabled accounts keep their list position, which their "Disabled" status makes plain.
+      var enabledCount = 0
       accounts.forEachIndexed { index, account ->
+        if (account.enabled) enabledCount++
         val label = debridProviderLabel(account.provider)
-        DebridServiceCard(providerLabel = label, account = account, index = index, total = accounts.size, isActive = account.provider == activeProvider, onRemoveDebrid = onRemoveDebrid, onSetDebridEnabled = onSetDebridEnabled, onMoveDebrid = onMoveDebrid)
+        DebridServiceCard(providerLabel = label, account = account, index = index, total = accounts.size, orderNumber = if (account.enabled) enabledCount else index + 1, isActive = account.provider == activeProvider, onRemoveDebrid = onRemoveDebrid, onSetDebridEnabled = onSetDebridEnabled, onMoveDebrid = onMoveDebrid)
       }
     }
   }

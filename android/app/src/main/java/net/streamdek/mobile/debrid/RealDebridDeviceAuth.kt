@@ -77,7 +77,22 @@ internal object RealDebridDeviceAuth {
   suspend fun poll(deviceCode: String): Poll {
     val json = runCatching {
       get("/device/credentials", mapOf("client_id" to OPEN_SOURCE_CLIENT_ID, "code" to deviceCode))
-    }.getOrElse { return Poll.Pending }
+    }.getOrElse { error ->
+      return when (error) {
+        // A 4xx here is the pre-approval answer — the code is still the viewer's to approve —
+        // so it stays Pending, and a wrong or expired code still ends at the deadline.
+        is DebridHttpException -> if (error.statusCode == 429 || error.statusCode >= 500) {
+          Poll.Failed(error.message ?: "Real-Debrid could not be reached. Try again in a moment.")
+        } else {
+          Poll.Pending
+        }
+        // No network, or the server having a bad moment, is not "still waiting": spinning
+        // through the whole 30 minutes to then say the code expired would be a lie about
+        // what went wrong.
+        is java.io.IOException -> Poll.Failed(error.message ?: "Real-Debrid could not be reached.")
+        else -> Poll.Failed(error.message ?: "Real-Debrid refused the sign-in.")
+      }
+    }
 
     val clientId = json.optString("client_id")
     val clientSecret = json.optString("client_secret")

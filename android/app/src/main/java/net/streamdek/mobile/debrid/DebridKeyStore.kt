@@ -58,13 +58,14 @@ internal object DebridKeyStore {
   )
 
   /**
-   * Replaces everything held for this device.
+   * Replaces everything held for this device. Returns false when the keys could not be
+   * encrypted and so were never stored — callers must not report the account as saved then.
    *
    * A replace rather than a merge on purpose: a provider the account holder disconnected has to
    * disappear from the device too, and merging would have left it working locally long after it
    * stopped existing anywhere else.
    */
-  fun save(context: Context, keys: List<StoredKey>) {
+  fun save(context: Context, keys: List<StoredKey>): Boolean {
     val serialized = keys.joinToString("\n") { key ->
       listOf(
         key.provider,
@@ -80,10 +81,11 @@ internal object DebridKeyStore {
     val prefs = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
     if (serialized.isEmpty()) {
       prefs.edit().remove(STORED_ACCOUNTS).apply()
-      return
+      return true
     }
-    val encrypted = runCatching { encrypt(serialized) }.getOrNull() ?: return
+    val encrypted = runCatching { encrypt(serialized) }.getOrNull() ?: return false
     prefs.edit().putString(STORED_ACCOUNTS, encrypted).apply()
+    return true
   }
 
   /** What this device can currently call providers with, highest priority first. */
