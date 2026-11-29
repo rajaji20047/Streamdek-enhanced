@@ -25474,6 +25474,7 @@ private fun settingsGlyph(icon: String): ImageVector = when (icon) {
   // The mark StreamDek Fuse carries on the television, so one feature looks like itself on both.
   "HUB", "P2P", "TOR" -> StreamDekSettingsIcons.Hub
   "BG" -> StreamDekPlayerIcons.Lock
+  "18+" -> StreamDekPlayerIcons.Lock
   "SUB", "Aa" -> StreamDekPlayerIcons.Subtitles
   "BOLD", "EDGE", "FMT", "TTL", "SIZE" -> StreamDekSettingsIcons.Text
   "LBL", "DOC", "AMB" -> StreamDekSettingsIcons.Eye
@@ -27910,6 +27911,13 @@ private fun PluginsSettingsSummary(refreshing: Boolean, onRefresh: () -> Unit, h
   }
   var busy by remember { mutableStateOf(false) }
   var message by remember { mutableStateOf<String?>(null) }
+  // Adult-only collections (CXXX, +18 repos) are blocked by the content filter unless the viewer
+  // allows them. Read once the manager exists; the switch below writes it back.
+  var allowAdultCollections by remember { mutableStateOf(false) }
+  LaunchedEffect(Unit) {
+    CloudStreamPlugins.initialize(context.applicationContext)
+    allowAdultCollections = CloudStreamPlugins.manager.allowAdultCollections
+  }
   var expandedPluginUrl by rememberSaveable { mutableStateOf<String?>(null) }
   // Opened on a highlighted source, its collection has to be open for the source to be seen.
   LaunchedEffect(highlightedSources) {
@@ -28031,6 +28039,22 @@ private fun PluginsSettingsSummary(refreshing: Boolean, onRefresh: () -> Unit, h
       }
       message?.let {
         Text(it, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.76f), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+      }
+      // Adult-only CloudStream collections (CXXX, +18 repos) are blocked by the content filter
+      // unless this is on. Off by default; turning it on only affects adding collections.
+      if (addKind == CollectionKind.CloudStream) {
+        SettingsSwitchRow(
+          "18+",
+          Color(0xFFEF4444),
+          "Allow adult collections",
+          "Lets adult-only CloudStream collections (CXXX, +18 repos) be added.",
+          allowAdultCollections,
+          onCheckedChange = {
+            allowAdultCollections = it
+            CloudStreamPlugins.initialize(context.applicationContext)
+            CloudStreamPlugins.manager.allowAdultCollections = it
+          },
+        )
       }
     }
 

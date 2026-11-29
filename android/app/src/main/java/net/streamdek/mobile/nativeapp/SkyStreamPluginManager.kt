@@ -220,7 +220,7 @@ class SkyStreamPluginManager(private val context: Context) {
 
   suspend fun addRepo(rawUrl: String): Result<Unit> = withContext(Dispatchers.IO) {
     runCatching {
-      val url = rawUrl.trim()
+      val url = normalizeCloudStreamRepoUrl(rawUrl.trim())
       require(url.startsWith("http://") || url.startsWith("https://")) { "Enter a valid repo URL." }
       require(state.repos.none { it.url.equals(url, ignoreCase = true) }) { "This collection is already installed." }
       val (repo, providers) = fetchRepo(url)
