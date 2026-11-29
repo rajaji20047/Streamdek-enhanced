@@ -671,6 +671,26 @@ class StreamDekApiClient(context: Context? = null) {
   private val addonListCache = appContext?.getSharedPreferences("addon_list_cache", Context.MODE_PRIVATE)
   private fun addonCacheKey(profileId: String?): String = "addons:${profileId?.ifBlank { null } ?: "default"}"
 
+  // The last good home sections, so Home shows content at once instead of waiting on the
+  // slowest add-on catalog every cold start. Keyed by profile: rows belong to the profile.
+  private val homeSectionsCache = appContext?.getSharedPreferences("home_sections_cache", Context.MODE_PRIVATE)
+  private fun homeSectionsCacheKey(profileId: String?): String = "sections:${profileId?.ifBlank { null } ?: "default"}"
+
+  /** The last home sections this profile fetched, or empty when nothing was ever cached. */
+  fun cachedHomeSections(profileId: String?): List<MediaSection> {
+    val raw = homeSectionsCache?.getString(homeSectionsCacheKey(profileId), null) ?: return emptyList()
+    return runCatching {
+      com.google.gson.Gson().fromJson(raw, Array<MediaSection>::class.java)?.toList().orEmpty()
+    }.getOrElse { emptyList() }
+  }
+
+  /** Saves the freshly fetched home sections so the next cold start shows them at once. */
+  fun saveHomeSections(profileId: String?, sections: List<MediaSection>) {
+    runCatching {
+      homeSectionsCache?.edit()?.putString(homeSectionsCacheKey(profileId), com.google.gson.Gson().toJson(sections))?.apply()
+    }
+  }
+
   /** The last add-on list this profile fetched, or empty when nothing was ever cached. */
   fun cachedAddons(profileId: String?): List<InstalledAddon> {
     val raw = addonListCache?.getString(addonCacheKey(profileId), null) ?: return emptyList()
