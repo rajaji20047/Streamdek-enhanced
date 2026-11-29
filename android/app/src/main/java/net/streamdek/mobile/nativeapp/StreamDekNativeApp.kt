@@ -8828,6 +8828,13 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     (backendAddons.sortedBy { it.position } + LocalAddonManager.list()).mapIndexed { index, addon -> addon.copy(position = index) }
 
   fun refreshAddons() {
+    // Captured up front: two of these can be in flight at once after a sign-in (the bootstrap
+    // one and the one the profile settle starts), and the older one finishing last used to
+    // publish its own profile's list over the current one — an empty list for a profile with
+    // no add-ons wiping the list the newer refresh had just loaded. reconcileAddons already
+    // guards this way; this one did not.
+    val session = uiState.session
+    val profileId = uiState.activeProfileId
     launchWork(
       onStart = { uiState = uiState.copy(addonsLoading = true, errorMessage = null) },
       block = {
@@ -8837,28 +8844,34 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         // full timeout — and each further one added another 30s. Now the local re-fetch
         // runs beside the backend fetch, each manifest capped at 5s.
         coroutineScope {
-          val backend = async { apiClient.fetchAddons(uiState.session, uiState.activeProfileId) }
+          val backend = async { apiClient.fetchAddons(session, profileId) }
           val locals = async { runCatching { LocalAddonManager.refreshAll() } }
           locals.await()
           backend.await()
         }
       },
       onSuccess = { addons ->
-        publishAddonList(addons, homeLoadSilent = false)
-        pendingStreamLoad?.let { pending ->
-          val currentDetail = uiState.detail
-          if (currentDetail?.id == pending.detailId) loadStreamsForCurrentDetail(pending.episode)
-          else pendingStreamLoad = null
+        // A refresh started for a profile that has since changed is stale: its answer must
+        // not publish over the current profile's list (see the capture above).
+        if (uiState.activeProfileId == profileId) {
+          publishAddonList(addons, homeLoadSilent = false)
+          pendingStreamLoad?.let { pending ->
+            val currentDetail = uiState.detail
+            if (currentDetail?.id == pending.detailId) loadStreamsForCurrentDetail(pending.episode)
+            else pendingStreamLoad = null
+          }
         }
       },
       onFailure = { message ->
-        // Even if the backend call fails (e.g. offline), keep showing whatever backend add-ons
-        // we already had plus a freshly re-read local add-on list.
-        val previousBackend = uiState.addons.filterNot { LocalAddonManager.isLocalAddonId(it.id) }
-        uiState = uiState.copy(addonsLoading = false, errorMessage = message, addons = mergeWithLocalAddons(previousBackend))
-        pendingStreamLoad?.let { pending ->
-          if (uiState.detail?.id == pending.detailId) loadStreamsForCurrentDetail(pending.episode)
-          else pendingStreamLoad = null
+        if (uiState.activeProfileId == profileId) {
+          // Even if the backend call fails (e.g. offline), keep showing whatever backend add-ons
+          // we already had plus a freshly re-read local add-on list.
+          val previousBackend = uiState.addons.filterNot { LocalAddonManager.isLocalAddonId(it.id) }
+          uiState = uiState.copy(addonsLoading = false, errorMessage = message, addons = mergeWithLocalAddons(previousBackend))
+          pendingStreamLoad?.let { pending ->
+            if (uiState.detail?.id == pending.detailId) loadStreamsForCurrentDetail(pending.episode)
+            else pendingStreamLoad = null
+          }
         }
       },
     )
@@ -28973,6 +28986,16 @@ private fun AddonsSettingsSummary(uiState: AppUiState, onRefreshAddons: () -> Un
   var addonUrl by rememberSaveable { mutableStateOf("") }
   var showAddField by rememberSaveable { mutableStateOf(false) }
   val addons = uiState.addons.sortedWith(compareByDescending<InstalledAddon> { it.favourite }.thenBy { it.position })
+  // Opening this screen with an empty list re-tries the load once: the sign-in refresh can
+  // fail or be superseded, and until now the screen never retried on its own — it just showed
+  // "none installed". One attempt per visit; the refresh button stays for further retries.
+  var refreshAttempted by remember { mutableStateOf(false) }
+  LaunchedEffect(addons.isEmpty(), uiState.addonsLoading) {
+    if (addons.isEmpty() && !uiState.addonsLoading && !refreshAttempted) {
+      refreshAttempted = true
+      onRefreshAddons()
+    }
+  }
   val activeCount = addons.count { it.enabled }
   val catalogCount = addons.sumOf { supportedHomeCatalogCount(it) }
   val context = LocalContext.current
