@@ -6625,7 +6625,11 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         homeCatalogRows = merged,
         homeSections = homeLayoutSections(rows = merged),
       )
-      appSettingsStore.saveHomeCatalogRows(merged)
+      // A derived merge, not a viewer edit: saving it as a local change would mark the rows
+      // pending and protect them from the account's copy in the next reconcile, so a fresh
+      // sign-in would keep the just-merged (rows off) layout instead of taking the switched-on
+      // rows the account already holds. publishHomeSections saves the same way.
+      appSettingsStore.receive { appSettingsStore.saveHomeCatalogRows(merged) }
     }
     val providersChanged = cloudStreamProviderSignature(loadedCloudStreamProviders()) != homeLoadCloudStreamSignature
     if (providersChanged && merged.any { it.enabled && isCloudStreamHomeRowId(it.id) }) {
@@ -8913,7 +8917,11 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       homeCatalogRows = mergedRows,
       homeSections = homeLayoutSections(rows = mergedRows),
     )
-    appSettingsStore.saveHomeCatalogRows(mergedRows)
+    // A derived merge, not a viewer edit: saving it as a local change would mark the rows
+    // pending and protect them from the account's copy in the next reconcile, so a fresh
+    // sign-in would keep the just-merged (rows off) layout instead of taking the switched-on
+    // rows the account already holds. publishHomeSections saves the same way.
+    appSettingsStore.receive { appSettingsStore.saveHomeCatalogRows(mergedRows) }
     if (homeAddonsChanged) loadHome(force = true, silent = homeLoadSilent)
   }
 
