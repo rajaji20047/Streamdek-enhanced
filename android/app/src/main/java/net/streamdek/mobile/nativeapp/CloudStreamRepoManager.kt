@@ -134,6 +134,13 @@ data class CsProviderEntry(
   val description: String?,
   val enabled: Boolean = false,
   val installedFilePath: String? = null,
+  /**
+   * Why this provider's last startup load failed, if it did. Recorded by
+   * [CloudStreamRepoManager.loadEnabledProviders] so the Extensions UI can show a failed
+   * provider instead of leaving it looking enabled and working. In-memory only: never
+   * written to disk or synced — a fresh startup load re-records it.
+   */
+  val loadError: String? = null,
 )
 data class CsPluginState(
   val repos: List<CsRepo> = emptyList(),
@@ -296,7 +303,7 @@ class CloudStreamRepoManager(private val context: Context) {
         ?: throw IllegalStateException("This source is no longer listed in its collection.")
       if (!enabled) {
         entry.installedFilePath?.let(CloudStreamPluginLoader::unload)
-        state = state.copy(providers = state.providers.map { if (it === entry) it.copy(enabled = false) else it })
+        state = state.copy(providers = state.providers.map { if (it === entry) it.copy(enabled = false, loadError = null) else it })
         save()
         return@runCatching
       }
@@ -309,7 +316,7 @@ class CloudStreamRepoManager(private val context: Context) {
         }
       state = state.copy(
         providers = state.providers.map {
-          if (it.repoUrl == repoUrl && it.internalName == internalName) it.copy(enabled = true, installedFilePath = file.absolutePath) else it
+          if (it.repoUrl == repoUrl && it.internalName == internalName) it.copy(enabled = true, installedFilePath = file.absolutePath, loadError = null) else it
         },
       )
       save()
@@ -335,28 +342,38 @@ class CloudStreamRepoManager(private val context: Context) {
     val enabledRepos = state.repos.filter { it.enabled }.mapTo(mutableSetOf()) { it.url } - state.adultOnlyRepoUrls()
     val wanted = state.providers.filter { it.enabled && it.repoUrl in enabledRepos && !it.blockedBySafety() }
     val installedPaths = mutableMapOf<String, String>()
+    // Startup load failures used to be only a log line, leaving the provider shown as enabled
+    // with no error. They are recorded on the entry so the Extensions UI can show them.
+    val loadFailures = mutableMapOf<String, String>()
     wanted.forEach { entry ->
+      val key = entry.repoUrl + "|" + entry.internalName
       val file = entry.installedFilePath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
         ?: runCatching { downloadPlugin(entry) }
-          .onFailure { Log.w(TAG, "Could not fetch ${entry.name}", it) }
+          .onFailure {
+            loadFailures[key] = loadFailureMessage(entry.name, it)
+            Log.w(TAG, "Could not fetch ${entry.name}", it)
+          }
           .getOrNull()
         ?: return@forEach
       CloudStreamPluginLoader.load(context.applicationContext, file)
-        .onSuccess { installedPaths[entry.repoUrl + "|" + entry.internalName] = file.absolutePath }
-        .onFailure { Log.w(TAG, "Could not load ${entry.name}", it) }
+        .onSuccess { installedPaths[key] = file.absolutePath }
+        .onFailure {
+          loadFailures[key] = loadFailureMessage(entry.name, it)
+          Log.w(TAG, "Could not load ${entry.name}", it)
+        }
     }
     // A source whose file had to be re-fetched here has no stored path yet, and activeProviders()
     // resolves loaded providers *by* that path — without writing it back the plugin would be
     // loaded in memory but invisible to every stream request.
-    if (installedPaths.isNotEmpty()) {
-      state = state.copy(
-        providers = state.providers.map { entry ->
-          installedPaths[entry.repoUrl + "|" + entry.internalName]
-            ?.takeIf { it != entry.installedFilePath }
-            ?.let { entry.copy(installedFilePath = it) }
-            ?: entry
-        },
-      )
+    val updatedProviders = state.providers.map { entry ->
+      val key = entry.repoUrl + "|" + entry.internalName
+      loadFailures[key]?.let { entry.copy(loadError = it) }
+        ?: installedPaths[key]?.let { entry.copy(installedFilePath = it, loadError = null) }
+        ?: entry.copy(loadError = null).takeIf { entry.loadError != null }
+        ?: entry
+    }
+    if (updatedProviders != state.providers) {
+      state = state.copy(providers = updatedProviders)
       persistLocal()
     }
     Log.i(TAG, "CloudStream sources ready: ${activeProviders().size} provider(s) from ${wanted.size} enabled source(s)")
