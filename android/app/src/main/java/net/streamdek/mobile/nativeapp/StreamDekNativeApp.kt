@@ -5522,7 +5522,10 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         // Renaming happens here, at the one place linked TVs enter app state, so every picker
         // that offers a TV shows the user's own label without knowing about the override store.
         .onSuccess { devices -> uiState = uiState.copy(handoffDevices = devices.filterNot { it.isCurrent }.map(::withTvDisplayName)) }
-        .onFailure { uiState = uiState.copy(handoffDevices = emptyList()) }
+        // A failed refresh keeps the last-known list: an unreachable server is not evidence
+        // the TVs unlinked, and emptying the picker for it strands a handoff the viewer
+        // could still have sent.
+        .onFailure { }
     }
   }
 
