@@ -1780,6 +1780,7 @@
     <string name="backup_attention_title">Worth checking</string>
     <string name="backup_attention_left_out">Not in the backup, so add these again: %1$s</string>
     <string name="backup_attention_addons_failed">Add-ons that could not be reinstalled: %1$s</string>
+    <string name="backup_attention_post_commit_failed">These could not be finished after the restore: %1$s</string>
     <string name="backup_attention_repos_failed">Plugin repositories that could not be reached: %1$s</string>
     <string name="backup_attention_platform">Device settings were skipped because the backup came from another kind of StreamDek device.</string>
     <string name="backup_attention_skipped">%1$d settings from the backup no longer exist and were skipped.</string>

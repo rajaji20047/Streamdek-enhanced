@@ -455,6 +455,7 @@ private fun RestoreReportDialog(report: RestoreReport, onDismiss: () -> Unit) {
           if (report.mediaServersNeedSignIn.isNotEmpty()) add(stringResource(R.string.backup_attention_media_sign_in, report.mediaServersNeedSignIn.joinToString(", ")))
           if (report.mediaServersKeptNewer.isNotEmpty()) add(stringResource(R.string.backup_attention_media_kept_newer, report.mediaServersKeptNewer.joinToString(", ")))
           if (report.addonsNotRestored.isNotEmpty()) add(stringResource(R.string.backup_attention_addons_failed, report.addonsNotRestored.joinToString(", ")))
+          if (report.postCommitFailures.isNotEmpty()) add(stringResource(R.string.backup_attention_post_commit_failed, report.postCommitFailures.joinToString(", ")))
           if (report.pluginRepositoriesNotReached.isNotEmpty()) add(stringResource(R.string.backup_attention_repos_failed, report.pluginRepositoriesNotReached.joinToString(", ")))
           if (report.otherPlatform != null) add(stringResource(R.string.backup_attention_platform))
           if (report.skippedSettings > 0) add(stringResource(R.string.backup_attention_skipped, report.skippedSettings))

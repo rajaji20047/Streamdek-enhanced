@@ -28431,6 +28431,15 @@ private fun CloudStreamCollectionsSection(refreshSignal: Int, highlightedSources
                   color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
                   style = MaterialTheme.typography.bodySmall,
                 )
+                // A startup load failure used to leave the row looking enabled and working.
+                // The recorded reason is a whole sentence already, so it is shown as-is.
+                provider.loadError?.takeIf { it.isNotBlank() }?.let { loadError ->
+                  Text(
+                    loadError,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                  )
+                }
               }
               IconButton(onClick = { detailsProvider = provider }) {
                 Icon(Icons.Rounded.Info, contentDescription = stringResource(R.string.a11y_details_named, provider.name))
@@ -29056,7 +29065,7 @@ private fun DebridServiceCard(providerLabel: String, account: DebridAccount, ind
           Text(providerLabel, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
           val resolverStatus = when {
             !account.enabled -> "Disabled"
-            isActive -> "Used first"
+            isActive -> "First priority"
             else -> "Backup"
           }
           val accountLabel = account.username?.let { stringResource(R.string.sync_signed_in_as, it) } ?: stringResource(R.string.credential_status_connected)
