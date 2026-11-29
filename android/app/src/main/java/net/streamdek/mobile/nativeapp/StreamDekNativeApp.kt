@@ -2279,8 +2279,9 @@ private class AppSettingsStore(
     defaultAppCatalogsEnabled = profilePrefs.getBoolean("default_app_catalogs_enabled", true),
     // The built-in catalog is gone: rows it used to offer are dead weight in a saved layout.
     // Drop them here, at load, or the settings screen keeps a StreamDek group of rows Home can
-    // never fill — mergeHomeCatalogRows drops them too, but only when a merge runs.
-    homeCatalogRows = parseHomeCatalogRows(profilePrefs.getString("home_catalog_rows", null)).filterNot { isBuiltinHomeCatalog(it.id) },
+    // never fill — mergeHomeCatalogRows drops them too, but only when a merge runs. The Watchlist
+    // is a feature row, not a catalog row, so it stays.
+    homeCatalogRows = parseHomeCatalogRows(profilePrefs.getString("home_catalog_rows", null)).filterNot { isBuiltinHomeCatalog(it.id) && it.id !in streamDekFeatureRowIds },
     homeRows = HomeRowArrangement(
       mode = HomeRowMode.fromKey(profilePrefs.getString(HOME_ROW_MODE_PREFERENCE, null)),
       sourceOrder = parseHomeRowSourceOrder(profilePrefs.getString(HOME_ROW_SOURCE_ORDER_PREFERENCE, null)),
@@ -3782,6 +3783,10 @@ internal fun mergeHomeCatalogRows(
   val builtinOrder = builtins.withIndex().associate { (index, row) -> row.id to index }
   candidates.values.forEach { candidate ->
     if (merged.any { it.id == candidate.id }) return@forEach
+    // The built-in catalog is gone: a server definition must not re-add a built-in catalog row
+    // (TMDB et al) the viewer never had — that is how TMDB kept coming back on Home while its
+    // section was gone from settings. Only a feature row (the Watchlist) may come back this way.
+    if (candidate.builtin && candidate.id !in streamDekFeatureRowIds) return@forEach
     val insertAt = when {
       // New live TV rows default to sitting just below Streaming Networks.
       // Users can still re-arrange them from the Home rows settings page —
@@ -3816,7 +3821,9 @@ internal fun mergeHomeCatalogRows(
     }
     merged.add(insertAt, candidate)
   }
-  return if (merged.isEmpty()) candidates.values.toList() else merged
+  // A fresh layout starts from the feature rows only, not the whole server catalog: the
+  // built-in catalog is gone, so its rows must not come back just because nothing is saved yet.
+  return if (merged.isEmpty()) candidates.values.filter { !it.builtin || it.id in streamDekFeatureRowIds } else merged
 }
 
 /**
@@ -10767,7 +10774,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     // keeps the name it already had here, or takes the one its loaded source gives it now - not the
     // bare id, which is what Home rows used to show until the next full home load. See
     // [withKnownHomeRowNames].
-    val homeCatalogRows = preferences.homeCatalogRowsJson?.let(::parseHomeCatalogRows)?.filterNot { isBuiltinHomeCatalog(it.id) }?.let { cloudRows ->
+    val homeCatalogRows = preferences.homeCatalogRowsJson?.let(::parseHomeCatalogRows)?.filterNot { isBuiltinHomeCatalog(it.id) && it.id !in streamDekFeatureRowIds }?.let { cloudRows ->
       withKnownHomeRowNames(
         cloudRows,
         uiState.homeCatalogRows +
