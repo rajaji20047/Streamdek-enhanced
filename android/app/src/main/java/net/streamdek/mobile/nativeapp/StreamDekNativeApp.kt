@@ -8565,6 +8565,11 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           // covers the no-add-on / unchanged-add-on case where that reload never fires
           // and the profile-less Home would stay on screen.
           loadHome(force = true)
+          // The bootstrap's own refreshAddons / refreshProfilePlugins run before this profile
+          // settles, so they capture a null or stale profile id and the add-ons and plugins
+          // never sync for the profile that actually landed. Re-run both now that it has.
+          refreshAddons()
+          refreshProfilePlugins()
         }
       },
       onFailure = { message ->
