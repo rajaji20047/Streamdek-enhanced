@@ -5,6 +5,7 @@ import android.content.Context
 import android.util.Log
 import net.streamdek.mobile.R
 import org.json.JSONObject
+import java.util.concurrent.Executors
 
 /** No values, account ids, URLs or credentials are written to diagnostics. */
 internal fun settingsDiagnostic(event: String) { Log.i("StreamDekSettings", event) }
@@ -33,9 +34,12 @@ internal fun SharedPreferences.Editor.putSetting(key: String, value: Any?): Shar
 }
 
 /**
- * A value and its retry revision reach disk in the SAME transaction, before a setter returns.
- * Downloaded values use [receiving], so a download never creates another upload. An acknowledgement
- * only removes the revision actually sent; an edit during a slow request remains pending.
+ * A value and its retry revision reach disk in the SAME transaction. [commit] writes them before
+ * it returns; [SharedPreferences.Editor.apply] queues the same transaction on a background
+ * writer, so a toggle updates the screen at once instead of waiting on disk I/O and the storage
+ * lock. Downloaded values use [receiving], so a download never creates another upload. An
+ * acknowledgement only removes the revision actually sent; an edit during a slow request remains
+ * pending.
  */
 internal class DurableSettingsPreferences(
   internal val storage: SharedPreferences,
@@ -89,13 +93,25 @@ internal class DurableSettingsPreferences(
       override fun putBoolean(key: String, value: Boolean) = apply { changes[key] = value }
       override fun remove(key: String) = apply { changes[key] = null }
       override fun clear() = apply { clear = true }
-      override fun apply() { commit() }
-      override fun commit(): Boolean = synchronized(storage) {
+      // apply() used to run commit() on the calling thread: every settings/home-row toggle did
+      // a synchronous disk write (value + pending journal) inside synchronized(storage) on the
+      // main thread, so the switch only moved once the write finished — and a background sync
+      // holding the lock delayed it further. Queue the same transaction on the single writer
+      // instead; the screen updates from uiState at once, and the write still lands in order.
+      // The receiving flag is captured here, not read on the writer: receive{} turns it back
+      // off as soon as the setter returns, and a queued write read then would wrongly mark a
+      // downloaded value pending.
+      override fun apply() {
+        val wasReceiving = receiving
+        writeExecutor.execute { commit(wasReceiving) }
+      }
+      override fun commit(): Boolean = commit(receiving)
+      private fun commit(wasReceiving: Boolean): Boolean = synchronized(storage) {
         val editor = storage.edit()
         if (clear) editor.clear()
         changes.forEach { (key, value) -> editor.putSetting(key, value) }
         val dirty = changes.keys.intersect(syncedKeys)
-        if (!receiving && dirty.isNotEmpty()) {
+        if (!wasReceiving && dirty.isNotEmpty()) {
           val next = storage.getLong(SEQUENCE, 0) + 1
           val pending = pending().toMutableMap()
           dirty.forEach { pending[it] = next }
@@ -104,13 +120,18 @@ internal class DurableSettingsPreferences(
         revision++
         editor.commit().also { success ->
           if (!success) failed()
-          else if (!receiving && dirty.isNotEmpty()) diagnostic("local_commit keys=${dirty.size}")
+          else if (!wasReceiving && dirty.isNotEmpty()) diagnostic("local_commit keys=${dirty.size}")
         }
       }
     }
   }
 
   companion object {
+    // One writer for every settings file, so queued transactions land in the order the
+    // setters issued them even when they came from different threads.
+    private val writeExecutor = Executors.newSingleThreadExecutor { runnable ->
+      Thread(runnable, "settings-writer").apply { isDaemon = true }
+    }
     const val PENDING = "__settings_pending_v1"
     const val SEQUENCE = "__settings_sequence_v1"
     const val MIGRATED = "__settings_migrated_v1"
