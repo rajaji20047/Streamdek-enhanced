@@ -2246,6 +2246,35 @@ private fun PlayerResolvingScreen(
   }
 }
 
+// Mid-playback stall only: just the title logo, centred and breathing (pulsing)
+// as the spinner, over the frozen frame that is already playing — no black
+// screen, no blurred backdrop, no synopsis, no status text, no source label.
+// The first load keeps the full title card below.
+@Composable
+private fun PlayerStalledLogo(
+  session: PlayerSession,
+) {
+  val pulse by rememberInfiniteTransition(label = "player_loading_logo").animateFloat(
+    initialValue = 0.42f,
+    targetValue = 1f,
+    animationSpec = infiniteRepeatable(animation = tween(1200), repeatMode = RepeatMode.Reverse),
+    label = "player_loading_logo_alpha",
+  )
+  // No background: the frozen frame underneath stays visible behind the logo.
+  Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    if (!session.titleLogo.isNullOrBlank()) {
+      AsyncImage(
+        model = session.titleLogo,
+        contentDescription = session.title,
+        modifier = Modifier.fillMaxWidth(0.42f).height(92.dp).graphicsLayer { alpha = pulse },
+        contentScale = ContentScale.Fit,
+      )
+    } else {
+      Text(session.title, color = Color.White.copy(alpha = pulse), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+  }
+}
+
 @Composable
 private fun PlayerLoadingBackdrop(
   session: PlayerSession,
@@ -5811,28 +5840,32 @@ private fun BoxScope.PlayerSurfaceOverlays(
   // A live-channel switch has its own compact status indicator below. Keeping the
   // general loading backdrop here as well produced two competing loading messages.
   if (isLoading && !(session.isLive && channelSwitchLoading)) {
-    PlayerLoadingBackdrop(
-      session = session,
-      message = when {
-        // The label beside it is the episode's own code, so the two are joined rather than written
-        // as one sentence - only the first half is StreamDek's words.
-        nextEpisodeLoading -> listOfNotNull(stringResource(R.string.player_loading_next_episode), nextEpisodeLoadingLabel).joinToString(" · ")
-        // A channel with several sources says which one it is on, so a switch reads as the player
-        // working through them rather than as a stall that happens to recover.
-        session.isLive && liveSourceAttempt != null && slowLoadHintVisible ->
-          stringResource(R.string.player_live_source_slow, liveSourceAttempt.position, liveSourceAttempt.total)
-        session.isLive && liveSourceAttempt != null && liveSourceAttempt.failingOver ->
-          stringResource(R.string.player_live_trying_source, liveSourceAttempt.position, liveSourceAttempt.total)
-        session.isLive && liveSourceAttempt != null ->
-          stringResource(R.string.player_live_connecting_source, liveSourceAttempt.position, liveSourceAttempt.total)
-        session.isLive && slowLoadHintVisible -> stringResource(R.string.player_channel_slow_to_load)
-        peerSwarm != null -> stringResource(R.string.player_buffering_peers)
-        isStalled -> stringResource(R.string.player_buffering)
-        else -> stringResource(R.string.player_preparing_stream)
-      },
-      swarm = peerSwarm,
-      sourceLabel = peerSourceLabel,
-    )
+    if (isStalled) {
+      PlayerStalledLogo(session = session)
+    } else {
+      PlayerLoadingBackdrop(
+        session = session,
+        message = when {
+          // The label beside it is the episode's own code, so the two are joined rather than written
+          // as one sentence - only the first half is StreamDek's words.
+          nextEpisodeLoading -> listOfNotNull(stringResource(R.string.player_loading_next_episode), nextEpisodeLoadingLabel).joinToString(" · ")
+          // A channel with several sources says which one it is on, so a switch reads as the player
+          // working through them rather than as a stall that happens to recover.
+          session.isLive && liveSourceAttempt != null && slowLoadHintVisible ->
+            stringResource(R.string.player_live_source_slow, liveSourceAttempt.position, liveSourceAttempt.total)
+          session.isLive && liveSourceAttempt != null && liveSourceAttempt.failingOver ->
+            stringResource(R.string.player_live_trying_source, liveSourceAttempt.position, liveSourceAttempt.total)
+          session.isLive && liveSourceAttempt != null ->
+            stringResource(R.string.player_live_connecting_source, liveSourceAttempt.position, liveSourceAttempt.total)
+          session.isLive && slowLoadHintVisible -> stringResource(R.string.player_channel_slow_to_load)
+          peerSwarm != null -> stringResource(R.string.player_buffering_peers)
+          isStalled -> stringResource(R.string.player_buffering)
+          else -> stringResource(R.string.player_preparing_stream)
+        },
+        swarm = peerSwarm,
+        sourceLabel = peerSourceLabel,
+      )
+    }
   }
 
   if (!isLoading && isPaused) {
