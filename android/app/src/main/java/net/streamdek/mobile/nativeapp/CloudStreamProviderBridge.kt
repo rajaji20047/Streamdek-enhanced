@@ -84,7 +84,10 @@ object CloudStreamProviderBridge {
     onProviderResults: suspend (List<AddonStream>) -> Unit = {},
   ): List<AddonStream> {
     val wanted = wantedTypes(request.type)
-    val usable = providers.filter { provider -> !AdultContentFilter.isBlocked(provider.name, provider.mainUrl, provider.javaClass.name) && provider.supportedTypes.any { it in wanted } }
+    // An adult provider the viewer allowed in Extensions must be able to answer stream requests;
+    // the content filter would otherwise drop it here even after its switch is on.
+    val allowAdult = CloudStreamPlugins.isInitialized && CloudStreamPlugins.manager.allowAdultCollections
+    val usable = providers.filter { provider -> (allowAdult || !AdultContentFilter.isBlocked(provider.name, provider.mainUrl, provider.javaClass.name)) && provider.supportedTypes.any { it in wanted } }
     if (usable.isEmpty()) return emptyList()
     Log.i(TAG, "Resolving '${request.title}' (${request.type}) across ${usable.size} CloudStream provider(s)")
     return supervisorScope {
