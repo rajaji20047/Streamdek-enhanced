@@ -139,9 +139,13 @@ internal class RealDebridClient(
     // Selecting files answers 204 with no body when it succeeds, which is not JSON — but a real
     // failure (403/404, e.g. a torrent deleted from the account) must surface here, immediately,
     // instead of being swallowed and misreported as "still downloading" after the full poll.
-    DebridHttp.json(
-      request("/torrents/selectFiles/$torrentId").post(DebridHttp.form("files" to filesParam)).build(),
-    )
+    // Through authorized() like the other calls, so an expired token renews here instead of
+    // surfacing as AccessDenied on the first attempt.
+    authorized {
+      DebridHttp.json(
+        request("/torrents/selectFiles/$torrentId").post(DebridHttp.form("files" to filesParam)).build(),
+      )
+    }
 
     val info = pollUntilReady(torrentId, 30_000)
     val links = info.optJSONArray("links")?.strings().orEmpty()
