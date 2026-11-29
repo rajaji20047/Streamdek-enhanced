@@ -595,18 +595,36 @@ internal class BackupEngine(context: Context) {
     }
 
     val owner = staged.target.ownerKey
-    staged.notifications?.let { runCatching { EpisodeNotificationSystem.saveSettings(app, owner, it) } }
+    staged.notifications?.let { settings ->
+      runCatching { EpisodeNotificationSystem.saveSettings(app, owner, settings) }.onFailure { error ->
+        Log.w(TAG, "Episode notification settings could not be restored", error)
+        staged.report.postCommitFailures += "episode notification settings"
+      }
+    }
     // Through the stores rather than around them, for what they do on the way in: favourites are
     // marked as waiting to reach the account, and resume positions are trimmed to their budgets.
     if (Stores.FAVOURITE_CHANNELS in staged.writes) {
-      runCatching { FavouriteChannelStore(app).let { store -> store.save(owner, store.load(owner)) } }
+      runCatching { FavouriteChannelStore(app).let { store -> store.save(owner, store.load(owner)) } }.onFailure { error ->
+        Log.w(TAG, "Favourite channels could not be re-saved after restore", error)
+        staged.report.postCommitFailures += "favourite channels"
+      }
     }
     if (Stores.RESUME in staged.writes) {
-      runCatching { PlaybackResumeStore(app).let { store -> store.replaceAll(owner, store.loadAll(owner)) } }
+      runCatching { PlaybackResumeStore(app).let { store -> store.replaceAll(owner, store.loadAll(owner)) } }.onFailure { error ->
+        Log.w(TAG, "Playback resume could not be re-saved after restore", error)
+        staged.report.postCommitFailures += "playback resume"
+      }
     }
     if (staged.serviceKeys.isNotEmpty()) {
       val manager = ServiceCredentialManager(app)
-      staged.serviceKeys.forEach { (service, key) -> runCatching { manager.saveDeviceKey(service, key) } }
+      staged.serviceKeys.forEach { (service, key) ->
+        // saveDeviceKey returns false instead of throwing when the keystore refuses the key.
+        val saved = runCatching { manager.saveDeviceKey(service, key) }.getOrDefault(false)
+        if (!saved) {
+          Log.w(TAG, "Service key for ${service.id} could not be restored")
+          staged.report.postCommitFailures += service.label
+        }
+      }
     }
     prefs(Stores.BACKUP_META).edit().putLong(KEY_LAST_RESTORE_AT, now).apply()
   }
@@ -859,6 +877,8 @@ internal class RestoreReportBuilder {
   var otherPlatform: String? = null
   val damagedSections = mutableListOf<String>()
   val leftOutAtBackup = mutableListOf<String>()
+  /** Post-commit steps that failed after the files landed: notification settings, the favourite-channel / resume re-saves, service keys. */
+  val postCommitFailures = mutableListOf<String>()
 }
 
 internal data class RecoveryPoint(
