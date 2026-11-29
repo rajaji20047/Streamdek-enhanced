@@ -8633,9 +8633,16 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       onStart = { uiState = uiState.copy(addonsLoading = true, errorMessage = null) },
       block = {
         // Local add-ons have no server keeping their manifest fresh, so "refresh" re-fetches
-        // each one directly from the device before merging in the backend-managed list.
-        LocalAddonManager.list().forEach { local -> runCatching { LocalAddonManager.refresh(local.id) } }
-        apiClient.fetchAddons(uiState.session, uiState.activeProfileId)
+        // each one directly from the device. That used to run one by one in front of the
+        // backend fetch, so one unreachable LAN add-on held the whole refresh up for its
+        // full timeout — and each further one added another 30s. Now the local re-fetch
+        // runs beside the backend fetch, each manifest capped at 5s.
+        coroutineScope {
+          val backend = async { apiClient.fetchAddons(uiState.session, uiState.activeProfileId) }
+          val locals = async { runCatching { LocalAddonManager.refreshAll() } }
+          locals.await()
+          backend.await()
+        }
       },
       onSuccess = { addons ->
         publishAddonList(addons, homeLoadSilent = false)

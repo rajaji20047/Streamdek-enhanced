@@ -38,6 +38,10 @@ internal fun normalizeAddonManifestUrl(rawUrl: String): String? {
   }
   val uri = runCatching { URI(normalized) }.getOrNull() ?: return null
   if (uri.scheme?.lowercase() !in setOf("http", "https") || uri.host.isNullOrBlank()) return null
-  if (!uri.path.orEmpty().endsWith("/manifest.json", ignoreCase = true)) return null
-  return normalized
+  // A bare add-on address is what people paste — the manifest lives at /manifest.json
+  // under it, so append it instead of rejecting the link. A query or fragment means the
+  // address is already a specific resource, not a base to append to.
+  if (uri.path.orEmpty().endsWith("/manifest.json", ignoreCase = true)) return normalized
+  if (!uri.query.isNullOrBlank() || !uri.fragment.isNullOrBlank()) return null
+  return normalized.trimEnd('/') + "/manifest.json"
 }
