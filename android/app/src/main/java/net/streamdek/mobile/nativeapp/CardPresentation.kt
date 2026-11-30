@@ -81,6 +81,28 @@ fun cardArtworkUrl(
   }
 }
 
+/**
+ * The URL to try when the card's artwork fails to load.
+ *
+ * The backdrop is the usual fallback; when the card is already showing the
+ * backdrop, the poster is. A card with no second artwork has no fallback.
+ */
+fun cardArtworkFallbackUrl(
+  poster: String?,
+  backdrop: String?,
+  landscapePoster: String?,
+  declared: PosterShape?,
+  shape: PosterShape,
+): String? {
+  val primary = cardArtworkUrl(poster, backdrop, landscapePoster, declared, shape) ?: return null
+  val posterArt = poster?.takeIf(String::isNotBlank)
+  val backdropArt = backdrop?.takeIf(String::isNotBlank)
+  return when {
+    primary == backdropArt -> posterArt?.takeIf { it != primary }
+    else -> backdropArt?.takeIf { it != primary }
+  }
+}
+
 /** How a loaded picture is placed in its card. */
 enum class CardArtworkScaling {
   /** Fills the card, cropping a little; what every card did before. */

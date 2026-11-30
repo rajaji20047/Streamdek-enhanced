@@ -14,6 +14,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
+import coil.request.Parameters
 
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.remember
@@ -35,17 +36,22 @@ internal fun CardArtwork(
   model: String?,
   contentDescription: String?,
   modifier: Modifier = Modifier,
+  fallbackModel: String? = null,
 ) {
   val context = LocalContext.current
-  val imageRequest = remember(model) {
+  val imageRequest = remember(model, fallbackModel) {
     if (model.isNullOrBlank()) null
     else {
-      ImageRequest.Builder(context)
+      val builder = ImageRequest.Builder(context)
         .data(model)
         .crossfade(true)
         .memoryCacheKey(model)
         .diskCacheKey(model)
-        .build()
+      // The fallback the poster interceptor retries with when this URL fails.
+      if (!fallbackModel.isNullOrBlank() && fallbackModel != model) {
+        builder.parameters(Parameters.Builder().add(POSTER_FALLBACK_URL_KEY, fallbackModel).build())
+      }
+      builder.build()
     }
   }
   val painter = rememberAsyncImagePainter(model = imageRequest, contentScale = ContentScale.Crop)

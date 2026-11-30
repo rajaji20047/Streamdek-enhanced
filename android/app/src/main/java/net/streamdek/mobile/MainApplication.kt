@@ -38,6 +38,9 @@ class MainApplication : Application(), ImageLoaderFactory {
   }
 
   override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
+    .componentRegistry {
+      add(net.streamdek.mobile.nativeapp.PosterFallbackInterceptor())
+    }
     .okHttpClient {
       OkHttpClient.Builder()
         .dispatcher(

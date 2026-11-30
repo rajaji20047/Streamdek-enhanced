@@ -34293,6 +34293,7 @@ private fun PosterCard(
     ) {
       CardArtwork(
         model = cardArtworkUrl(item.poster, item.backdrop, item.landscapePoster, item.posterShape, shape),
+        fallbackModel = cardArtworkFallbackUrl(item.poster, item.backdrop, item.landscapePoster, item.posterShape, shape),
         contentDescription = item.title,
         modifier = Modifier.fillMaxSize(),
       )
