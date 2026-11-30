@@ -4588,8 +4588,17 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   }.getOrDefault(emptyMap())
 
   private fun saveCachedHeroTitleLogos(logos: Map<String, String>) {
+    // commit(), not apply(): apply() writes to disk asynchronously, and if the viewer
+    // swipes the app away (killing the process) before that write flushes, the cache
+    // is lost and the next start re-fetches every logo. commit() returns only once
+    // the data is on disk, so a resolved logo is never lost. The map is small (a few
+    // dozen entries), so the synchronous write is a few milliseconds at most.
+    // The JSONObject is built entry by entry rather than via JSONObject(Map), so the
+    // serialization does not depend on the Map-constructor overload.
     runCatching {
-      heroTitleLogoCache.edit().putString("logos", JSONObject(logos).toString()).apply()
+      val json = JSONObject()
+      for ((key, value) in logos) json.put(key, value)
+      heroTitleLogoCache.edit().putString("logos", json.toString()).commit()
     }
   }
   private var detailSourceAddonId: String? = null
