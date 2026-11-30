@@ -6027,14 +6027,24 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       .filter { homeHeroMediaKey(it) !in uiState.homeHeroTitleLogos }
       .filter { homeHeroMediaKey(it) !in heroLogoFailedKeys }
       .filter { pendingHomeHeroLogoKeys.add(homeHeroMediaKey(it)) }
-      .take(12)
+      // Background worker: three items at a time, not twelve — twelve
+      // concurrent TMDB lookups plus their state updates were part of the lag.
+      .take(3)
       .toList()
     if (requests.isEmpty()) return
     viewModelScope.launch {
       try {
+        // The fetch runs off the main thread, three items at a time, with a
+        // pause between batches — so the logo work never competes with
+        // scrolling or swiping. The values the fetch needs are captured first;
+        // the async children run on IO.
+        val session = uiState.session
+        val profileId = uiState.activeProfileId
+        val addons = uiState.addons
+        val providers = loadedCloudStreamProviders()
         val resolved = supervisorScope {
           requests.map { item ->
-            async {
+            async(Dispatchers.IO) {
               // First try: the raw id. Second try, only when that finds no logo and
               // the add-on owns this item: the add-on's meta carries the canonical
               // TMDB/IMDb id that fetchDetails recognizes — the same id the details
@@ -6048,11 +6058,11 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
               // once the add-ons land, so they stay out of the failed set.
               var addonMissing = false
               if (logo == null && item.sourceAddonId != null) {
-                val addon = uiState.addons.firstOrNull { it.id == item.sourceAddonId }
+                val addon = addons.firstOrNull { it.id == item.sourceAddonId }
                 if (addon == null) {
                   addonMissing = true
                 } else {
-                  val meta = apiClient.fetchAddonMeta(uiState.session, uiState.activeProfileId, addon, item.type, item.id).getOrNull()
+                  val meta = apiClient.fetchAddonMeta(session, profileId, addon, item.type, item.id).getOrNull()
                   val lookupId = meta?.tmdbId?.let { "tmdb:$it" } ?: meta?.imdbId
                   if (!lookupId.isNullOrBlank()) {
                     logo = apiClient.fetchDetails(item.type, lookupId, item.title, item.year, providerOwned = true).getOrNull()?.titleLogo?.takeIf { it.isNotBlank() }
@@ -6071,7 +6081,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
               if (logo == null && isCloudStreamMediaId(item.id)) {
                 runCatching {
                   val decoded = decodeCloudStreamMediaId(item.id)
-                  val provider = decoded?.let { (name, _) -> loadedCloudStreamProviders().firstOrNull { it.name == name } }
+                  val provider = decoded?.let { (name, _) -> providers.firstOrNull { it.name == name } }
                   if (decoded == null || provider == null) {
                     providerMissing = true
                   } else {
@@ -6102,9 +6112,11 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       } finally {
         requests.forEach { pendingHomeHeroLogoKeys.remove(homeHeroMediaKey(it)) }
       }
-      // The resolver only takes twelve at a time, and the hero only re-triggers it
-      // when its items change — so without this, titles past the first twelve would
-      // never be attempted. Run the next batch now that this one cleared its keys.
+      // The resolver only takes three at a time, and the hero only re-triggers it
+      // when its items change — so without this, titles past the first three would
+      // never be attempted. Run the next batch once this one cleared its keys,
+      // after a short pause so the batches never run back-to-back against the UI.
+      delay(300)
       resolveHomeHeroTitleLogos(items)
     }
   }
