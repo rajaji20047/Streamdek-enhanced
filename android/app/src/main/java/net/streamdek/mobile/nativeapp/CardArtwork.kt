@@ -16,9 +16,28 @@ import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import coil.request.Parameters
 
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import coil.request.ImageRequest
+import kotlinx.coroutines.delay
+
+/**
+ * The small copy of a poster that paints the card at once.
+ *
+ * TMDB artwork URLs carry their size in the path (/t/p/w500/…), so the same picture
+ * exists at w185 — a fraction of the bytes, on screen in a fraction of the time. Any
+ * other URL (an add-on's own CDN file) has no smaller size to derive, so it loads as
+ * before with no low-res stage.
+ */
+private fun lowResPosterUrl(url: String): String? {
+  if (!url.contains("image.tmdb.org")) return null
+  val small = Regex("/t/p/(original|w\\d{3,4}|h\\d{3,4})/").replace(url, "/t/p/w185/")
+  return small.takeIf { it != url }
+}
 
 /**
  * A card's picture, placed to suit what the picture turns out to be.
@@ -56,6 +75,26 @@ internal fun CardArtwork(
     }
   }
   val painter = rememberAsyncImagePainter(model = imageRequest, contentScale = ContentScale.Crop)
+  // Progressive load: the tiny w185 copy paints the card at once, and the full-quality
+  // image (already loading in the background) crossfades in over it a second or two
+  // later, at exactly the quality it loads at today. The low-res layer stays mounted
+  // briefly after the full image lands so the crossfade blends over it, not over the
+  // bare card.
+  val lowResModel = remember(model) { model?.let(::lowResPosterUrl) }
+  val lowResRequest = remember(lowResModel) {
+    lowResModel?.let {
+      ImageRequest.Builder(context).data(it).crossfade(true).memoryCacheKey(it).diskCacheKey(it).build()
+    }
+  }
+  val lowResPainter = rememberAsyncImagePainter(model = lowResRequest, contentScale = ContentScale.Crop)
+  var fullSettled by remember(model) { mutableStateOf(false) }
+  val fullLoaded = painter.state is AsyncImagePainter.State.Success
+  if (fullLoaded && !fullSettled) {
+    LaunchedEffect(model) {
+      delay(300)
+      fullSettled = true
+    }
+  }
   BoxWithConstraints(modifier = modifier.clipToBounds()) {
     val loaded = (painter.state as? AsyncImagePainter.State.Success)
     val scaling = loaded?.let { success ->
@@ -63,6 +102,14 @@ internal fun CardArtwork(
       val hasAlpha = (success.result.drawable as? BitmapDrawable)?.bitmap?.hasAlpha() == true
       chooseCardArtworkScaling(size.width, size.height, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat(), hasAlpha)
     } ?: CardArtworkScaling.Crop
+    if (lowResModel != null && !fullSettled) {
+      Image(
+        painter = lowResPainter,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize(),
+      )
+    }
     if (scaling == CardArtworkScaling.FitOverBackdrop) {
       // Blur is a no-op before Android 12, where the dimmed crop alone still fills the card.
       Image(
