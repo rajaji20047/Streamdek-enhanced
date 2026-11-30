@@ -6475,7 +6475,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     detailLocalEpisodes = emptyList()
     detailDirectStream = null
     launchWork(
-      onStart = { uiState = uiState.copy(detailLoading = true, detail = null, detailIsLive = false, detailFallbackItem = item, selectedPerson = null, personLoading = false, selectedSeasonEpisodes = emptyList(), selectedSeasonNumber = null, selectedEpisode = null, detailSelectedTab = null, pendingStreamSources = 0, totalStreamSources = 0, searchingStreamSources = emptyList(), failedStreamSources = emptyList(), streamRefreshing = false, streamSearchStarted = false, availableStreams = emptyList(), errorMessage = null) },
+      onStart = { uiState = uiState.copy(detailLoading = false, detail = item.toFallbackDetail(), detailIsLive = false, detailFallbackItem = item, selectedPerson = null, personLoading = false, selectedSeasonEpisodes = emptyList(), selectedSeasonNumber = null, selectedEpisode = null, detailSelectedTab = null, pendingStreamSources = 0, totalStreamSources = 0, searchingStreamSources = emptyList(), failedStreamSources = emptyList(), streamRefreshing = false, streamSearchStarted = false, availableStreams = emptyList(), errorMessage = null) },
       block = {
         val loaded = CloudStreamProviderBridge.loadItem(provider, url)
           ?: return@launchWork Result.failure(IllegalStateException(strings.getString(R.string.error_cloudstream_title_unavailable)))
@@ -6498,10 +6498,17 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         detailLocalEpisodes = if (enriched == null && !live) meta.episodes else emptyList()
         val resolvedDetail = (enriched ?: meta.toFallbackDetail(item)).withCatalogFallback(item)
           .let { if (live) it.copy(type = "live") else it }
+        // Share the resolved logo with the hero, as the meta-addon path does: the hero
+        // backfill only tries the catalog item's own id, so a logo found here can be one
+        // it never did.
+        val heroLogos = resolvedDetail.titleLogo?.takeIf { it.isNotBlank() }?.let { logo ->
+          uiState.homeHeroTitleLogos + (homeHeroMediaKey(item) to logo)
+        } ?: uiState.homeHeroTitleLogos
         val unreleasedMovie = resolvedDetail.type == "movie" && isFutureReleaseDate(resolvedDetail.releaseDate)
         uiState = uiState.copy(
           detailLoading = false,
           detail = resolvedDetail,
+          homeHeroTitleLogos = heroLogos,
           detailIsLive = live,
           streamLoading = false,
           pendingStreamSources = 0, totalStreamSources = 0, searchingStreamSources = emptyList(), failedStreamSources = emptyList(), streamRefreshing = false, streamSearchStarted = false,
@@ -6800,7 +6807,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       val isLocalMetaAddon = LocalAddonManager.isLocalAddonId(metaAddon.id)
       val metaRequestType = addonMetaRequestType(type, fallbackItem.sourceCatalogType)
       launchWork(
-        onStart = { uiState = uiState.copy(detailLoading = true, detail = null, detailIsLive = false, detailFallbackItem = fallbackItem, selectedPerson = null, personLoading = false, selectedSeasonEpisodes = emptyList(), selectedSeasonNumber = null, selectedEpisode = null, detailSelectedTab = null, pendingStreamSources = 0, totalStreamSources = 0, searchingStreamSources = emptyList(), failedStreamSources = emptyList(), streamRefreshing = false, streamSearchStarted = false, availableStreams = emptyList(), errorMessage = null) },
+        onStart = { uiState = uiState.copy(detailLoading = false, detail = fallbackItem?.toFallbackDetail(), detailIsLive = false, detailFallbackItem = fallbackItem, selectedPerson = null, personLoading = false, selectedSeasonEpisodes = emptyList(), selectedSeasonNumber = null, selectedEpisode = null, detailSelectedTab = null, pendingStreamSources = 0, totalStreamSources = 0, searchingStreamSources = emptyList(), failedStreamSources = emptyList(), streamRefreshing = false, streamSearchStarted = false, availableStreams = emptyList(), errorMessage = null) },
         block = {
           val addon = uiState.addons.firstOrNull { it.id == metaAddon.id }
             ?: return@launchWork Result.failure(IllegalStateException("That add-on is no longer installed."))
@@ -6923,7 +6930,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       return
     }
     launchWork(
-      onStart = { uiState = uiState.copy(detailLoading = true, detail = null, detailIsLive = detailIsLive, detailFallbackItem = fallbackItem, selectedPerson = null, personLoading = false, selectedSeasonEpisodes = emptyList(), selectedSeasonNumber = null, selectedEpisode = null, detailSelectedTab = null, pendingStreamSources = 0, totalStreamSources = 0, searchingStreamSources = emptyList(), failedStreamSources = emptyList(), streamRefreshing = false, streamSearchStarted = false, availableStreams = emptyList(), errorMessage = null) },
+      onStart = { uiState = uiState.copy(detailLoading = false, detail = fallbackItem?.toFallbackDetail(), detailIsLive = detailIsLive, detailFallbackItem = fallbackItem, selectedPerson = null, personLoading = false, selectedSeasonEpisodes = emptyList(), selectedSeasonNumber = null, selectedEpisode = null, detailSelectedTab = null, pendingStreamSources = 0, totalStreamSources = 0, searchingStreamSources = emptyList(), failedStreamSources = emptyList(), streamRefreshing = false, streamSearchStarted = false, availableStreams = emptyList(), errorMessage = null) },
       block = {
         val providerOwned = fallbackItem?.sourceAddonId != null
         val cacheKey = "${uiState.appLanguage}|$providerOwned|$type|$id"
@@ -6934,10 +6941,17 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       onSuccess = { detail ->
         if (detailGeneration != detailRequestGeneration) return@launchWork
         val resolvedDetail = detail.withCatalogFallback(fallbackItem)
+        // Share the resolved logo with the hero, as the meta-addon path does: the hero
+        // backfill only tries the catalog item's own id, so a logo found here can be one
+        // it never did.
+        val heroLogos = resolvedDetail.titleLogo?.takeIf { it.isNotBlank() }?.let { logo ->
+          fallbackItem?.let { uiState.homeHeroTitleLogos + (homeHeroMediaKey(it) to logo) }
+        } ?: uiState.homeHeroTitleLogos
         val unreleasedMovie = resolvedDetail.type == "movie" && isFutureReleaseDate(resolvedDetail.releaseDate)
         uiState = uiState.copy(
           detailLoading = false,
           detail = resolvedDetail,
+          homeHeroTitleLogos = heroLogos,
           detailIsLive = detailIsLive,
           streamLoading = false,
           pendingStreamSources = 0, totalStreamSources = 0, searchingStreamSources = emptyList(), failedStreamSources = emptyList(), streamRefreshing = false, streamSearchStarted = false,
