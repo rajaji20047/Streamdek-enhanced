@@ -3368,7 +3368,7 @@ private fun AddonManifest.providesMetaFor(type: String): Boolean {
  * imperceptible if the page has already settled, and long enough to stop the two of them
  * competing with the page's own artwork and layout.
  */
-private const val DETAIL_SOURCES_DELAY_MS = 1000L
+private const val DETAIL_SOURCES_DELAY_MS = 450L
 
 /**
  * How long a title page waits for the add-on that made the card to describe it.
@@ -7169,10 +7169,6 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
 
   /**
    * Starts the first stream search once the page it belongs to has had a chance to draw.
-   *
-   * The detail page loads in this order: the tapped card (with its poster) at once, then the
-   * title logo from enrichment, and only then the stream links — so the stream search waits
-   * long enough for the logo to be visible before it starts.
    *
    * Opening a detail used to kick off everything at once: TMDB detail, artwork, cast, ratings,
    * Trakt comments, the hero trailer, and a stream search that fans out across every add-on plus
