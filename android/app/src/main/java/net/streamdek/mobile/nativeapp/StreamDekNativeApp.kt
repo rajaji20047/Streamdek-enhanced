@@ -354,6 +354,7 @@ import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.request.Parameters
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -18466,6 +18467,7 @@ private fun HomeHeroCarousel(
   modifier: Modifier = Modifier,
 ) {
   if (items.isEmpty()) return
+  val context = LocalContext.current
   val lightMode = MaterialTheme.colorScheme.background.luminance() > 0.5f
   val pagerScope = rememberCoroutineScope()
   BoxWithConstraints(
@@ -18544,8 +18546,26 @@ private fun HomeHeroCarousel(
           heroPages.forEach { page ->
             key(page) {
               val item = items[homeHeroItemIndex(page, items.size)]
+              // The backdrop is the hero; when it fails, the poster is the fallback —
+              // the interceptor retries with it, so a dead backdrop URL never leaves
+              // the hero blank.
+              val heroRequest = remember(item.backdrop, item.poster) {
+                val url = item.backdrop?.takeIf { it.isNotBlank() } ?: item.poster?.takeIf { it.isNotBlank() }
+                url?.let {
+                  val builder = ImageRequest.Builder(context)
+                    .data(it)
+                    .memoryCacheKey(it)
+                    .diskCacheKey(it)
+                  val backdrop = item.backdrop?.takeIf { b -> b.isNotBlank() }
+                  val poster = item.poster?.takeIf { p -> p.isNotBlank() }
+                  if (backdrop != null && poster != null && backdrop != poster) {
+                    builder.parameters(Parameters.Builder().add(POSTER_FALLBACK_URL_KEY, poster).build())
+                  }
+                  builder.build()
+                }
+              }
               AsyncImage(
-                model = item.backdrop ?: item.poster,
+                model = heroRequest,
                 contentDescription = item.title,
                 // One page of offset moves exactly one hero width, so the next backdrop sits flush
                 // against the current one and tracks the finger. `size.width` is the layer's width
