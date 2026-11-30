@@ -6040,7 +6040,29 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
                   }
                 }
               }
-              Triple(homeHeroMediaKey(item), logo, addonMissing)
+              // Third try, only for CloudStream/plugin items: the provider's own data
+              // carries the canonical TMDB/IMDb id — the same id the details page uses
+              // (loadCloudStreamDetail). Without this, a provider item whose raw id is
+              // not recognized only gets a logo after its details page is visited.
+              // A provider that is not loaded yet is NOT a failure either, same as above.
+              var providerMissing = false
+              if (logo == null && isCloudStreamMediaId(item.id)) {
+                val decoded = decodeCloudStreamMediaId(item.id)
+                val provider = decoded?.let { (name, _) -> loadedCloudStreamProviders().firstOrNull { it.name == name } }
+                if (decoded == null || provider == null) {
+                  providerMissing = true
+                } else {
+                  val loaded = CloudStreamProviderBridge.loadItem(provider, decoded.second)
+                  if (loaded != null) {
+                    val meta = CloudStreamProviderBridge.toLocalMeta(item.id, loaded) { number -> strings.getString(R.string.detail_episode_number, number) }
+                    val lookupId = CloudStreamProviderBridge.tmdbId(loaded) ?: meta.imdbId
+                    if (!lookupId.isNullOrBlank()) {
+                      logo = apiClient.fetchDetails(item.type, lookupId, item.title, item.year, providerOwned = true).getOrNull()?.titleLogo?.takeIf { it.isNotBlank() }
+                    }
+                  }
+                }
+              }
+              Triple(homeHeroMediaKey(item), logo, addonMissing || providerMissing)
             }
           }.awaitAll()
         }
