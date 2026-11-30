@@ -6593,16 +6593,22 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         val resolvedDetail = (enriched ?: meta.toFallbackDetail(item)).withCatalogFallback(item)
           .let { if (live) it.copy(type = "live") else it }
         // Share the resolved logo with the hero, as the meta-addon path does: the hero
-        // backfill only tries the catalog item's own id, so a logo found here can be one
-        // it never did.
-        val heroLogos = resolvedDetail.titleLogo?.takeIf { it.isNotBlank() }?.let { logo ->
-          uiState.homeHeroTitleLogos + (homeHeroMediaKey(item) to logo)
+        // Once a logo is resolved anywhere, that same logo is used everywhere:
+        // the details page reuses the cached logo instead of re-resolving one, and
+        // a logo found here is shared with the hero (and the disk cache). The
+        // backfill only tries the catalog item's own id, so a logo found here can be
+        // one it never did.
+        val detailKey = homeHeroMediaKey(item)
+        val finalLogo = uiState.homeHeroTitleLogos[detailKey] ?: resolvedDetail.titleLogo?.takeIf { it.isNotBlank() }
+        val heroLogos = finalLogo?.let { logo ->
+          uiState.homeHeroTitleLogos + (detailKey to logo)
         } ?: uiState.homeHeroTitleLogos
         saveCachedHeroTitleLogos(heroLogos)
+        val detailToShow = if (resolvedDetail.titleLogo != finalLogo) resolvedDetail.copy(titleLogo = finalLogo) else resolvedDetail
         val unreleasedMovie = resolvedDetail.type == "movie" && isFutureReleaseDate(resolvedDetail.releaseDate)
         uiState = uiState.copy(
           detailLoading = false,
-          detail = resolvedDetail,
+          detail = detailToShow,
           homeHeroTitleLogos = heroLogos,
           detailIsLive = live,
           streamLoading = false,
@@ -6982,16 +6988,22 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
             ).withCatalogFallback(fallbackItem)
           // The hero backfill only tries the catalog item's own id, while the details
           // page also resolves through the add-on meta's TMDB/IMDb id — so a logo the
+          // Once a logo is resolved anywhere, that same logo is used everywhere:
+          // the details page reuses the cached logo instead of re-resolving one, and
+          // a logo found here is shared with the hero (and the disk cache). A logo the
           // details page found can be one the hero never did. Share it with the hero
           // so the poster shows the logo when the viewer goes back.
-          val heroLogos = resolvedDetail.titleLogo?.takeIf { it.isNotBlank() }?.let { logo ->
-            uiState.homeHeroTitleLogos + (homeHeroMediaKey(fallbackItem) to logo)
+          val detailKey = homeHeroMediaKey(fallbackItem)
+          val finalLogo = uiState.homeHeroTitleLogos[detailKey] ?: resolvedDetail.titleLogo?.takeIf { it.isNotBlank() }
+          val heroLogos = finalLogo?.let { logo ->
+            uiState.homeHeroTitleLogos + (detailKey to logo)
           } ?: uiState.homeHeroTitleLogos
           saveCachedHeroTitleLogos(heroLogos)
+          val detailToShow = if (resolvedDetail.titleLogo != finalLogo) resolvedDetail.copy(titleLogo = finalLogo) else resolvedDetail
           val unreleasedMovie = resolvedDetail.type == "movie" && isFutureReleaseDate(resolvedDetail.releaseDate)
           uiState = uiState.copy(
             detailLoading = false,
-            detail = resolvedDetail,
+            detail = detailToShow,
             homeHeroTitleLogos = heroLogos,
             detailIsLive = resolvedDetail.type == "live",
             streamLoading = false,
@@ -7038,16 +7050,22 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         if (detailGeneration != detailRequestGeneration) return@launchWork
         val resolvedDetail = detail.withCatalogFallback(fallbackItem)
         // Share the resolved logo with the hero, as the meta-addon path does: the hero
-        // backfill only tries the catalog item's own id, so a logo found here can be one
-        // it never did.
-        val heroLogos = resolvedDetail.titleLogo?.takeIf { it.isNotBlank() }?.let { logo ->
-          fallbackItem?.let { uiState.homeHeroTitleLogos + (homeHeroMediaKey(it) to logo) }
+        // Once a logo is resolved anywhere, that same logo is used everywhere:
+        // the details page reuses the cached logo instead of re-resolving one, and
+        // a logo found here is shared with the hero (and the disk cache). The
+        // backfill only tries the catalog item's own id, so a logo found here can be
+        // one it never did.
+        val detailKey = fallbackItem?.let { homeHeroMediaKey(it) }
+        val finalLogo = detailKey?.let { uiState.homeHeroTitleLogos[it] } ?: resolvedDetail.titleLogo?.takeIf { it.isNotBlank() }
+        val heroLogos = finalLogo?.let { logo ->
+          detailKey?.let { uiState.homeHeroTitleLogos + (it to logo) }
         } ?: uiState.homeHeroTitleLogos
         saveCachedHeroTitleLogos(heroLogos)
+        val detailToShow = if (resolvedDetail.titleLogo != finalLogo) resolvedDetail.copy(titleLogo = finalLogo) else resolvedDetail
         val unreleasedMovie = resolvedDetail.type == "movie" && isFutureReleaseDate(resolvedDetail.releaseDate)
         uiState = uiState.copy(
           detailLoading = false,
-          detail = resolvedDetail,
+          detail = detailToShow,
           homeHeroTitleLogos = heroLogos,
           detailIsLive = detailIsLive,
           streamLoading = false,
