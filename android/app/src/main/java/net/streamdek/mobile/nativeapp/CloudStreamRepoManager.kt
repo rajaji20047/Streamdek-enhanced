@@ -355,7 +355,10 @@ class CloudStreamRepoManager(private val context: Context) {
   @Volatile var onProvidersChanged: (() -> Unit)? = null
 
   private fun notifyProvidersChanged() {
-    runCatching { onProvidersChanged?.invoke() }.onFailure { Log.w(TAG, "Provider change listener failed", it) }
+    runCatching {
+      onProvidersChanged?.invoke() }.onFailure { Log.w(TAG, "Provider change listener failed", it)
+      InAppLogger.warn("Plugins/Repo", "Provider change listener failed" + " — it?.javaClass?.simpleName")
+    }
   }
 
   /**
@@ -377,6 +380,7 @@ class CloudStreamRepoManager(private val context: Context) {
           .onFailure {
             loadFailures[key] = loadFailureMessage(entry.name, it)
             Log.w(TAG, "Could not fetch ${entry.name}", it)
+            InAppLogger.warn("Plugins/Repo", "Could not fetch ${entry.name}")
           }
           .getOrNull()
         ?: return@forEach
@@ -385,6 +389,7 @@ class CloudStreamRepoManager(private val context: Context) {
         .onFailure {
           loadFailures[key] = loadFailureMessage(entry.name, it)
           Log.w(TAG, "Could not load ${entry.name}", it)
+          InAppLogger.warn("Plugins/Repo", "Could not load ${entry.name}")
         }
     }
     // A source whose file had to be re-fetched here has no stored path yet, and activeProviders()
@@ -402,6 +407,7 @@ class CloudStreamRepoManager(private val context: Context) {
       persistLocal()
     }
     Log.i(TAG, "CloudStream sources ready: ${activeProviders().size} provider(s) from ${wanted.size} enabled source(s)")
+    InAppLogger.info("Plugins/Repo", "CloudStream sources ready: ${activeProviders().size} provider(s) from ${wanted.size} enabled source(s)")
     notifyProvidersChanged()
     recordObservedSourceSettings()
   }
@@ -457,7 +463,10 @@ class CloudStreamRepoManager(private val context: Context) {
       // One unreachable collection inside an aggregate must not fail the whole install, which
       // matches how an unreadable plugins.json is already tolerated below.
       runCatching { JSONObject(text(childUrl)) }
-        .onFailure { Log.w(TAG, "Skipping unreachable repo $childUrl inside $url", it) }
+        .onFailure {
+          Log.w(TAG, "Skipping unreachable repo $childUrl inside $url", it)
+          InAppLogger.warn("Plugins/Repo", "Skipping unreachable repo $childUrl inside $url" + " — it?.javaClass?.simpleName")
+        }
         .getOrNull()
     }
     require(pluginListUrls.isNotEmpty()) { "Repo manifest has no pluginLists." }
@@ -605,6 +614,7 @@ class CloudStreamRepoManager(private val context: Context) {
     state = state.copy(sourceSettings = state.sourceSettings.filterNot { it.identity == identity } + updated)
     persistLocal()
     Log.i(TAG, "Recorded source switches for ${provider.name}: ${updated.values.size} value(s)")
+    InAppLogger.info("Plugins/Repo", "Recorded source switches for ${provider.name}: ${updated.values.size} value(s)")
     notifySourceSettingsChanged()
   }
 
@@ -646,7 +656,10 @@ class CloudStreamRepoManager(private val context: Context) {
     var wrote = false
     entries.forEach { entry ->
       val changed = runCatching { CloudStreamSourcePrefs.apply(context, entry) }
-        .onFailure { Log.w(TAG, "Could not apply source switches for ${entry.name ?: entry.internalName}", it) }
+        .onFailure {
+          Log.w(TAG, "Could not apply source switches for ${entry.name ?: entry.internalName}", it)
+          InAppLogger.warn("Plugins/Repo", "Could not apply source switches for ${entry.name ?: entry.internalName}" + " — it?.javaClass?.simpleName")
+        }
         .getOrDefault(false)
       if (!changed) return@forEach
       wrote = true
@@ -657,7 +670,10 @@ class CloudStreamRepoManager(private val context: Context) {
   }
 
   private fun notifySourceSettingsChanged() {
-    runCatching { onSourceSettingsChanged?.invoke() }.onFailure { Log.w(TAG, "Source settings listener failed", it) }
+    runCatching {
+      onSourceSettingsChanged?.invoke() }.onFailure { Log.w(TAG, "Source settings listener failed", it)
+      InAppLogger.warn("Plugins/Repo", "Source settings listener failed" + " — it?.javaClass?.simpleName")
+    }
   }
 
   /**

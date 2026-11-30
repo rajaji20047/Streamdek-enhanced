@@ -17,6 +17,7 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.Locale
+import net.streamdek.mobile.nativeapp.InAppLogger
 
 class LocalStreamingHttpServer(
   private val configProvider: () -> PeerStreamConfig,
@@ -265,6 +266,7 @@ class LocalStreamingHttpServer(
         TAG,
         "no first byte at $start after ${System.currentTimeMillis() - waitStartedAt}ms; refusing range $start-$end",
       )
+      InAppLogger.warn("Player/P2P", "no first byte at $start after ${System.currentTimeMillis() - waitStartedAt}ms; refusing range $start-$end")
       writeResponse(output, 503, "text/plain; charset=utf-8", "Torrent data not ready")
       return
     }
@@ -272,6 +274,7 @@ class LocalStreamingHttpServer(
       TAG,
       "serving $start-$end/$totalLength; first byte took ${System.currentTimeMillis() - waitStartedAt}ms",
     )
+    InAppLogger.debug("Player/P2P", "serving $start-$end/$totalLength; first byte took ${System.currentTimeMillis() - waitStartedAt}ms")
 
     val contentLength = end - start + 1
     val contentType = guessContentType(session.filePath)
@@ -332,6 +335,7 @@ class LocalStreamingHttpServer(
         val read = file.read(buffer, 0, chunk)
         if (read <= 0) {
           android.util.Log.w(TAG, "read returned $read at $offset; ${remaining}B of the range unserved")
+          InAppLogger.warn("Player/P2P", "read returned $read at $offset; ${remaining}B of the range unserved")
           break
         }
         output.write(buffer, 0, read)
@@ -346,8 +350,10 @@ class LocalStreamingHttpServer(
   private fun logStreamOutcome(start: Long, offset: Long, remaining: Long) {
     if (remaining <= 0L) {
       android.util.Log.d(TAG, "served the whole range from $start (${offset - start} bytes)")
+      InAppLogger.debug("Player/P2P", "served the whole range from $start (${offset - start} bytes)")
     } else {
       android.util.Log.w(TAG, "stalled at $offset after ${offset - start} bytes; ${remaining}B unserved")
+      InAppLogger.warn("Player/P2P", "stalled at $offset after ${offset - start} bytes; ${remaining}B unserved")
     }
   }
 

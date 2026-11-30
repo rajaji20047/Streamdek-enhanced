@@ -3736,9 +3736,11 @@ private suspend fun downloadSubtitleToCache(context: Context, url: String): Stri
     val file = File(stem.parentFile, stem.name + "." + extension)
     file.writeText(text, Charsets.UTF_8)
     Log.i("StreamDekSubtitles", "cached " + file.name + " (" + bytes.size + " bytes) from " + url.substringBefore('?').take(90))
+    InAppLogger.info("Player/Playback", "cached " + file.name + " (" + bytes.size + " bytes) from " + url.substringBefore('?').take(90))
     file.absolutePath
   }.onFailure {
     Log.w("StreamDekSubtitles", "could not cache subtitle " + url.substringBefore('?').take(90), it)
+    InAppLogger.warn("Player/Playback", "could not cache subtitle " + url.substringBefore('?').take(90) + " — it?.javaClass?.simpleName")
   }.getOrNull()
 }
 
@@ -3753,6 +3755,8 @@ private suspend fun fetchExternalSubtitles(session: PlayerSession, userSources: 
       "no IMDb id on this session (title=" + session.title + ", id=" + session.imdbId + "), " +
         "so no add-on can be asked for subtitles",
     )
+    InAppLogger.warn("Player/Playback", "no IMDb id on this session (title=" + session.title + ", id=" + session.imdbId + "), " +
+        "so no add-on can be asked for subtitles")
     return@withContext emptyList()
   }
   val series = session.mediaType == "tv" || session.mediaType == "series"
@@ -3787,6 +3791,7 @@ private suspend fun fetchExternalSubtitles(session: PlayerSession, userSources: 
       playerHttpClient.newCall(request).execute().use { response ->
         if (!response.isSuccessful) {
           Log.w("StreamDekSubtitles", source.name + " answered HTTP " + response.code + " for " + endpoint)
+          InAppLogger.warn("Player/Playback", source.name + " answered HTTP " + response.code + " for " + endpoint)
           return@use emptyList()
         }
         val entries = JSONObject(response.body?.string().orEmpty()).optJSONArray("subtitles") ?: JSONArray()
@@ -3813,10 +3818,12 @@ private suspend fun fetchExternalSubtitles(session: PlayerSession, userSources: 
             "StreamDekSubtitles",
             source.name + " returned " + entries.length() + " entries, " + parsed.size + " usable",
           )
+          InAppLogger.info("Player/Playback", source.name + " returned " + entries.length() + " entries, " + parsed.size + " usable")
         }
       }
     }.onFailure {
       Log.w("StreamDekSubtitles", source.name + " could not be reached at " + source.baseUrl, it)
+      InAppLogger.warn("Player/Playback", source.name + " could not be reached at " + source.baseUrl + " — it?.javaClass?.simpleName")
     }.getOrDefault(emptyList())
   }
     .distinctBy { it.url }
@@ -3949,6 +3956,7 @@ private suspend fun fetchSkipSegments(session: PlayerSession): List<SkipSegment>
   }
   if (!session.timingProviderFallbackEnabled) {
     Log.i("StreamDekPlayback", "timing provider=none preferred=$preferred fallback=disabled")
+    InAppLogger.info("Player/Playback", "timing provider=none preferred=$preferred fallback=disabled")
     return@withContext emptyList()
   }
   val alternate = if (preferred == "theintrodb") introDb() else theIntroDb()
@@ -4626,8 +4634,10 @@ private fun PlayerPanels(
                   activeAddSubtitle(localPath, candidate.language)
                   applied = true
                   Log.i("StreamDekSubtitles", "[Subtitle] source=${candidate.id.substringBefore(':')} language=${candidate.language} format=${localPath.substringAfterLast('.')} load=success trackAttached=true")
+                  InAppLogger.info("Player/Playback", "[Subtitle] source=${candidate.id.substringBefore(':')} language=${candidate.language} format=${localPath.substringAfterLast('.')} load=success trackAttached=true")
                   if (candidate.id != subtitle.id) {
                     Log.i("StreamDekSubtitles", "fell through to " + candidate.label)
+                    InAppLogger.info("Player/Playback", "fell through to " + candidate.label)
                   }
                   break
                 }

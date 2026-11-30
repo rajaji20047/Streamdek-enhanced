@@ -166,7 +166,10 @@ class SkyStreamPluginManager(private val context: Context) {
   @Volatile var onProvidersChanged: (() -> Unit)? = null
 
   private fun notifyProvidersChanged() {
-    runCatching { onProvidersChanged?.invoke() }.onFailure { Log.w(TAG, "Provider change listener failed", it) }
+    runCatching {
+      onProvidersChanged?.invoke() }.onFailure { Log.w(TAG, "Provider change listener failed", it)
+      InAppLogger.warn("Addons/SkyStream", "Provider change listener failed" + " — it?.javaClass?.simpleName")
+    }
   }
 
   fun selectProfileStorage(ownerKey: String) {
@@ -322,7 +325,10 @@ class SkyStreamPluginManager(private val context: Context) {
       if (missing.isNotEmpty()) {
         val paths = missing.mapNotNull { entry ->
           runCatching { downloadPlugin(entry) }
-            .onFailure { Log.w(TAG, "Could not fetch ${entry.name}", it) }
+            .onFailure {
+              Log.w(TAG, "Could not fetch ${entry.name}", it)
+              InAppLogger.warn("Addons/SkyStream", "Could not fetch ${entry.name}" + " — it?.javaClass?.simpleName")
+            }
             .getOrNull()
             ?.let { file -> (entry.repoUrl to entry.packageName) to file.absolutePath }
         }.toMap()
@@ -495,7 +501,10 @@ class SkyStreamPluginManager(private val context: Context) {
           val path = provider.installedFilePath ?: return@forEach
           val base = SkySource(provider.repoUrl, provider.packageName, provider.name, null, null, "", provider.categories, "en", path, provider.version)
           val subs = runCatching { call(base, "getProviders", emptyList(), SMALL_CALL_TIMEOUT_MS) }
-            .onFailure { Log.d(TAG, "${provider.name} lists no sub-providers: ${it.message?.lineSequence()?.firstOrNull()}") }
+            .onFailure {
+              Log.d(TAG, "${provider.name} lists no sub-providers: ${it.message?.lineSequence()?.firstOrNull()}")
+              InAppLogger.debug("Addons/SkyStream", "${provider.name} lists no sub-providers: ${it.message?.lineSequence()?.firstOrNull()}")
+            }
             .getOrNull()
             ?.let { raw -> runCatching { JSONArray(raw) }.getOrNull() }
             ?: JSONArray()
@@ -514,6 +523,7 @@ class SkyStreamPluginManager(private val context: Context) {
         activeSources().filter { !prefs.contains("sections:${it.key}") }.forEach { source ->
           runCatching { home(source) }.onFailure {
             Log.w(TAG, "${source.displayName} home could not be read: ${it.message}")
+            InAppLogger.warn("Addons/SkyStream", "${source.displayName} home could not be read: ${it.message}")
             // Remembered as empty so a source whose site is down is not asked again on every
             // launch; a Home row asking for it later still retries and fills the list in.
             prefs.edit().putString("sections:${source.key}", "[]").apply()
@@ -540,7 +550,10 @@ class SkyStreamPluginManager(private val context: Context) {
         storage = storageFor(source.packageName),
         http = http,
         timeoutMs = timeoutMs,
-        log = { message -> Log.d(TAG, "[${source.displayName}] $message") },
+        log = { message ->
+          Log.d(TAG, "[${source.displayName}] $message")
+          InAppLogger.debug("Addons/SkyStream", "[${source.displayName}] $message")
+        },
       )
     }
   }
@@ -563,7 +576,14 @@ class SkyStreamPluginManager(private val context: Context) {
 
   private fun bundleOrNull(path: String): SkyBundle? = bundles[path] ?: File(path)
     .takeIf { it.exists() && it.length() > 0L }
-    ?.let { file -> runCatching { readBundle(file) }.onFailure { Log.w(TAG, "Unreadable bundle $path", it) }.getOrNull() }
+    ?.let { file ->
+      runCatching { readBundle(file) }
+        .onFailure {
+          Log.w(TAG, "Unreadable bundle $path", it)
+          InAppLogger.warn("Addons/SkyStream", "Unreadable bundle $path")
+        }
+        .getOrNull()
+    }
     ?.also { bundles[path] = it }
 
   private fun storageFor(packageName: String) = object : SkyPluginStorage {
@@ -753,7 +773,10 @@ class SkyStreamPluginManager(private val context: Context) {
     val name = manifest.optString("name").ifBlank { "SkyStream collection" }
     val pluginListUrls = collectRepoPluginListUrls(url, manifest) { childUrl ->
       runCatching { JSONObject(text(childUrl)) }
-        .onFailure { Log.w(TAG, "Skipping unreachable repo $childUrl inside $url", it) }
+        .onFailure {
+          Log.w(TAG, "Skipping unreachable repo $childUrl inside $url", it)
+          InAppLogger.warn("Addons/SkyStream", "Skipping unreachable repo $childUrl inside $url" + " — it?.javaClass?.simpleName")
+        }
         .getOrNull()
     }
     require(pluginListUrls.isNotEmpty()) { "Repo manifest has no pluginLists." }

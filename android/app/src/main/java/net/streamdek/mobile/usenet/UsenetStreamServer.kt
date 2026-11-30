@@ -1,4 +1,5 @@
 package net.streamdek.mobile.usenet
+import net.streamdek.mobile.nativeapp.InAppLogger
 
 import android.content.Context
 import android.util.Log
@@ -61,6 +62,7 @@ class UsenetStreamServer {
                 }
             }
             Log.i(TAG, "Usenet stream server listening on 127.0.0.1:$port")
+            InAppLogger.info("Streams/Usenet", "Usenet stream server listening on 127.0.0.1:$port")
             return port
         }
     }
@@ -104,7 +106,8 @@ class UsenetStreamServer {
                 return
             }
             runCatching { serve(session, method, headers["range"], output) }
-                .onFailure { if (it !is SocketException) Log.w(TAG, "Usenet request failed", it) }
+                .onFailure { if (it !is SocketException) Log.w(TAG, "Usenet request failed", it)
+                InAppLogger.warn("Streams/Usenet", "Usenet request failed" + " — it?.javaClass?.simpleName") }
         }
     }
 
@@ -149,6 +152,7 @@ class UsenetStreamServer {
                 // Nothing more is coming for this offset — a missing article, or the session was
                 // closed. Ending the body is the only honest signal available at this point.
                 Log.w(TAG, "Usenet stream stalled at $offset")
+                InAppLogger.warn("Streams/Usenet", "Usenet stream stalled at $offset")
                 return
             }
             val wanted = min(CHUNK_BYTES.toLong(), endInclusive - offset + 1).toInt()

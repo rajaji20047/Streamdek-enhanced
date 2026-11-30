@@ -1,4 +1,5 @@
 package net.streamdek.mobile.nativeapp.mediaserver
+import net.streamdek.mobile.nativeapp.InAppLogger
 
 import net.streamdek.mobile.nativeapp.durableSettingsPreferences
 import android.content.Context
@@ -461,6 +462,7 @@ class MediaServerManager internal constructor(
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 Log.w("StreamDekMediaServers", "refresh failed: ${error.javaClass.simpleName}")
+                InAppLogger.warn("Network/MediaServers", "refresh failed: ${error.javaClass.simpleName}")
             } finally {
                 _state.update { it.copy(refreshing = false) }
                 publishServers()

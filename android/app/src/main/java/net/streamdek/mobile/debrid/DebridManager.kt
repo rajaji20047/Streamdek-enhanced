@@ -1,4 +1,5 @@
 package net.streamdek.mobile.debrid
+import net.streamdek.mobile.nativeapp.InAppLogger
 
 import android.content.Context
 import android.util.Log
@@ -73,6 +74,7 @@ class DebridManager private constructor(private val providers: List<DebridProvid
         RealDebridDeviceAuth.refresh(clientId, clientSecret, refreshToken)
       }.getOrElse {
         Log.w(TAG, "Real-Debrid token could not be renewed: ${it.message}")
+        InAppLogger.warn("Streams/Debrid", "Real-Debrid token could not be renewed: ${it.message}")
         return null
       }
       val updated = DebridKeyStore.load(context).map { key ->
@@ -146,6 +148,7 @@ class DebridManager private constructor(private val providers: List<DebridProvid
     // shared cache genuinely holds most of what a stream list offers.
     answers.forEach { (providerName, result) ->
       Log.d(TAG, "cache check: $providerName held ${result.count { it.value }} of ${infoHashes.size}")
+      InAppLogger.debug("Streams/Debrid", "cache check: $providerName held ${result.count { it.value }} of ${infoHashes.size}")
     }
     return answer
   }
@@ -217,9 +220,11 @@ class DebridManager private constructor(private val providers: List<DebridProvid
 
           try {
             Log.d(TAG, "resolve: sending $infoHash to ${provider.name}")
+            InAppLogger.debug("Streams/Debrid", "resolve: sending $infoHash to ${provider.name}")
             val torrentId = provider.addMagnet(magnetLink)
             val links = provider.getStreamLinks(torrentId)
             Log.d(TAG, "resolve: ${provider.name} accepted as $torrentId and returned ${links.size} link(s)")
+            InAppLogger.debug("Streams/Debrid", "resolve: ${provider.name} accepted as $torrentId and returned ${links.size} link(s)")
             if (links.isEmpty()) {
               // The magnet was accepted, so the provider is fetching it on its own servers — it just
               // did not finish inside the readiness window. Reporting that as a plain failure was
@@ -241,6 +246,7 @@ class DebridManager private constructor(private val providers: List<DebridProvid
             val failure = debridFailureFor(provider.name, error)
             if (failure.code == DebridFailureCode.RateLimited) markRateLimited(provider.name)
             Log.w(TAG, "resolve via ${provider.name} failed: ${error.message}")
+            InAppLogger.warn("Streams/Debrid", "resolve via ${provider.name} failed: ${error.message}")
             failures += failure
           }
         }

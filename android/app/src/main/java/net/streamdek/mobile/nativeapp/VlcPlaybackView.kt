@@ -231,6 +231,7 @@ class VlcPlaybackView @JvmOverloads constructor(
       // subtitle styling is better than not playing.
       val vlc = runCatching { LibVLC(context.applicationContext, buildOptions()) }.getOrElse { failure ->
         Log.w(TAG, "libVLC refused the subtitle options; starting without them", failure)
+        InAppLogger.warn("Player/VLC", "libVLC refused the subtitle options; starting without them" + " — failure?.javaClass?.simpleName")
         LibVLC(context.applicationContext, arrayListOf("--no-video-title-show", "--stats", "--http-reconnect"))
       }
       val created = MediaPlayer(vlc)
@@ -256,7 +257,10 @@ class VlcPlaybackView @JvmOverloads constructor(
       current.attachViews(videoLayout, null, true, renderSurface == "Compatibility")
       viewsAttached = true
       applyScale()
-    }.onFailure { Log.w(TAG, "attachViews failed", it) }
+    }.onFailure {
+      Log.w(TAG, "attachViews failed", it)
+      InAppLogger.warn("Player/VLC", "attachViews failed" + " — it?.javaClass?.simpleName")
+    }
     InAppLogger.warn("Player/VLC", "attachViews failed")
   }
 
@@ -307,6 +311,7 @@ class VlcPlaybackView @JvmOverloads constructor(
     // where the viewer switched to libVLC by hand anyway.
     val unsupported = headersLibVlcCannotSend(headers)
     if (unsupported.isNotEmpty()) Log.w(TAG, "libVLC cannot send these request headers: $unsupported")
+    InAppLogger.warn("Player/VLC", "libVLC cannot send these request headers: $unsupported")
     if (unsupported.isNotEmpty()) InAppLogger.warn("Player/VLC", "libVLC cannot send these request headers: $unsupported")
   }
 
@@ -520,6 +525,7 @@ class VlcPlaybackView @JvmOverloads constructor(
       if (path !in subtitleFiles) subtitleFiles.add(path)
     } else {
       Log.w(TAG, "libVLC did not accept the subtitle file $path (${language ?: "unknown language"})")
+      InAppLogger.warn("Player/VLC", "libVLC did not accept the subtitle file $path (${language ?: "unknown language"})")
     }
   }
 
@@ -546,6 +552,7 @@ class VlcPlaybackView @JvmOverloads constructor(
       trackRecordsRead = true
     } catch (failure: RuntimeException) {
       Log.w(TAG, "track records unavailable", failure)
+      InAppLogger.warn("Player/VLC", "track records unavailable" + " — failure?.javaClass?.simpleName")
     } finally {
       media.release()
     }
@@ -585,7 +592,10 @@ class VlcPlaybackView @JvmOverloads constructor(
       val audio = current.getAudioTracks().orEmpty().filter { it.id >= 0 }.map { trackInfo(it.id, it.name, "audio", it.id == selectedAudio) }
       val subtitles = current.getSpuTracks().orEmpty().filter { it.id >= 0 }.map { trackInfo(it.id, it.name, "sub", it.id == selectedSubtitle) }
       callback(audio, subtitles, selectedAudio, selectedSubtitle)
-    }.onFailure { Log.w(TAG, "track list unavailable", it) }
+    }.onFailure {
+      Log.w(TAG, "track list unavailable", it)
+      InAppLogger.warn("Player/VLC", "track list unavailable" + " — it?.javaClass?.simpleName")
+    }
   }
 
   /** Puts back the audio and subtitle choice that was in force before this view reopened its source. */
@@ -606,7 +616,10 @@ class VlcPlaybackView @JvmOverloads constructor(
         // time they are added: the last one added is the one that was selected.
         wanted.subtitleFiles.isNotEmpty() -> current.getSpuTracks().orEmpty().lastOrNull { it.id >= 0 }?.let { current.setSpuTrack(it.id) }
       }
-    }.onFailure { Log.w(TAG, "could not reselect tracks after reopening", it) }
+    }.onFailure {
+      Log.w(TAG, "could not reselect tracks after reopening", it)
+      InAppLogger.warn("Player/VLC", "could not reselect tracks after reopening" + " — it?.javaClass?.simpleName")
+    }
     dispatchTracks()
   }
 
@@ -672,7 +685,10 @@ class VlcPlaybackView @JvmOverloads constructor(
       } else {
         current.setEqualizer(null)
       }
-    }.onFailure { Log.w(TAG, "Failed to apply VLC equalizer", it) }
+    }.onFailure {
+      Log.w(TAG, "Failed to apply VLC equalizer", it)
+      InAppLogger.warn("Player/VLC", "Failed to apply VLC equalizer" + " — it?.javaClass?.simpleName")
+    }
   }
 
   private fun applyDelays() {
@@ -745,6 +761,7 @@ class VlcPlaybackView @JvmOverloads constructor(
     val subtitleShowing = runCatching { current.getSpuTrack() >= 0 }.getOrDefault(false)
     if (!subtitleShowing) return
     Log.i(TAG, "subtitle appearance changed; reopening at ${lastTimeMs}ms to apply it")
+    InAppLogger.info("Player/VLC", "subtitle appearance changed; reopening at ${lastTimeMs}ms to apply it")
     rememberSelection()
     restoring = true
     load(source, startAtMs = if (live) null else lastTimeMs)
@@ -848,6 +865,7 @@ class VlcPlaybackView @JvmOverloads constructor(
       loadReportedBeforeStop = loadReported
       rememberSelection()
       Log.i(TAG, "window hidden at ${stoppedAtMs}ms; releasing libVLC")
+      InAppLogger.info("Player/VLC", "window hidden at ${stoppedAtMs}ms; releasing libVLC")
       teardown()
     }
   }

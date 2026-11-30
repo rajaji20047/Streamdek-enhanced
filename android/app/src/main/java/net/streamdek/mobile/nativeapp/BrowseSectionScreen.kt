@@ -371,6 +371,7 @@ internal fun BrowseSectionScreen(row: HomeRow, loadedItems: List<MediaItem>, ret
     isLoadingMore = true
     val skip = uniqueItems.size
     android.util.Log.d("StreamDekPaging", "fetching more row=${row.id} skip=$skip anchorAddon=${anchor.sourceAddonId} anchorCatalog=${anchor.sourceCatalogType}/${anchor.sourceCatalogId}")
+    InAppLogger.debug("App/Browse", "fetching more row=${row.id} skip=$skip anchorAddon=${anchor.sourceAddonId} anchorCatalog=${anchor.sourceCatalogType}/${anchor.sourceCatalogId}")
     // runCatching catches EVERYTHING, including CancellationException — and this effect gets
     // legitimately cancelled-and-relaunched whenever nearEnd flips (that's the whole point of
     // listing it as a key). Swallowing that cancellation instead of rethrowing it made an
@@ -384,11 +385,13 @@ internal fun BrowseSectionScreen(row: HomeRow, loadedItems: List<MediaItem>, ret
       throw e
     } catch (e: Throwable) {
       android.util.Log.w("StreamDekPaging", "loadMore threw for row=${row.id}", e)
+      InAppLogger.warn("App/Browse", "loadMore threw for row=${row.id}" + " — e?.javaClass?.simpleName")
       emptyList()
     }
     val existingKeys = uniqueItems.mapTo(mutableSetOf()) { "${it.type}-${it.id}" }
     val newOnes = fetched.filter { "${it.type}-${it.id}" !in existingKeys }
     android.util.Log.d("StreamDekPaging", "result row=${row.id} fetched=${fetched.size} new=${newOnes.size}")
+    InAppLogger.debug("App/Browse", "result row=${row.id} fetched=${fetched.size} new=${newOnes.size}")
     if (newOnes.isEmpty()) canLoadMore = false
     isLoadingMore = false
   }
@@ -399,6 +402,7 @@ internal fun BrowseSectionScreen(row: HomeRow, loadedItems: List<MediaItem>, ret
   // "never loads more" bug. It only needs to be checked (as a re-entrancy guard), not restarted on.
   LaunchedEffect(row.id, nearEnd, canAutoPage) {
     android.util.Log.d("StreamDekPaging", "effect check row=${row.id} nearEnd=$nearEnd canAutoPage=$canAutoPage isLoadingMore=$isLoadingMore canLoadMore=$canLoadMore items=${uniqueItems.size}")
+    InAppLogger.debug("App/Browse", "effect check row=${row.id} nearEnd=$nearEnd canAutoPage=$canAutoPage isLoadingMore=$isLoadingMore canLoadMore=$canLoadMore items=${uniqueItems.size}")
     if (!nearEnd || !canAutoPage) return@LaunchedEffect
     fetchNextPage()
   }

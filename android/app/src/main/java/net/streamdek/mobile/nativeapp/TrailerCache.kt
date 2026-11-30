@@ -47,6 +47,7 @@ object TrailerCache {
    */
   fun clear(context: Context, reason: String): Long {
     android.util.Log.d(TAG, "clearing trailer cache ($reason)")
+    InAppLogger.debug("Metadata/Trailers", "clearing trailer cache ($reason)")
     val removedBytes = runCatching {
       val directory = File(context.cacheDir, DIRECTORY)
       val size = directorySize(directory)
@@ -55,6 +56,7 @@ object TrailerCache {
       size
     }.getOrElse { error ->
       android.util.Log.w(TAG, "could not delete the trailer cache directory: ${error.message}")
+      InAppLogger.warn("Metadata/Trailers", "could not delete the trailer cache directory: ${error.message}")
       0L
     }
 
@@ -62,9 +64,15 @@ object TrailerCache {
     // CookieManager act on that provider's default profile, and calling either before it exists is
     // a silent no-op on some versions.
     runCatching { WebView(context).apply { clearCache(true); clearHistory(); destroy() } }
-      .onFailure { android.util.Log.w(TAG, "could not clear the WebView cache: ${it.message}") }
+      .onFailure {
+        android.util.Log.w(TAG, "could not clear the WebView cache: ${it.message}")
+        InAppLogger.warn("Metadata/Trailers", "could not clear the WebView cache: ${it.message}")
+      }
     runCatching { WebStorage.getInstance().deleteAllData() }
-      .onFailure { android.util.Log.w(TAG, "could not clear WebView site storage: ${it.message}") }
+      .onFailure {
+        android.util.Log.w(TAG, "could not clear WebView site storage: ${it.message}")
+        InAppLogger.warn("Metadata/Trailers", "could not clear WebView site storage: ${it.message}")
+      }
 
     // Logged either side, because this is the part that actually decides whether trailers play: it
     // is the state that survives Android's own "clear cache" and used to need a full data wipe.
@@ -74,12 +82,17 @@ object TrailerCache {
       cookies.removeAllCookies(null)
       cookies.flush()
       android.util.Log.d(TAG, "WebView cookies cleared (had cookies before: $hadCookies, after: ${cookies.hasCookies()})")
-    }.onFailure { android.util.Log.w(TAG, "could not clear WebView cookies: ${it.message}") }
+      InAppLogger.debug("Metadata/Trailers", "WebView cookies cleared (had cookies before: $hadCookies, after: ${cookies.hasCookies()})")
+    }.onFailure {
+      android.util.Log.w(TAG, "could not clear WebView cookies: ${it.message}")
+      InAppLogger.warn("Metadata/Trailers", "could not clear WebView cookies: ${it.message}")
+    }
 
     context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
       .putLong(KEY_LAST_CLEARED, System.currentTimeMillis())
       .apply()
     android.util.Log.d(TAG, "cleared trailer cache ($reason), freed ${removedBytes / 1024}KB")
+    InAppLogger.debug("Metadata/Trailers", "cleared trailer cache ($reason), freed ${removedBytes / 1024}KB")
     return removedBytes
   }
 

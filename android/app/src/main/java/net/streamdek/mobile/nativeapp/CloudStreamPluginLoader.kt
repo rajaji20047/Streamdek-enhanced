@@ -135,19 +135,29 @@ object CloudStreamPluginLoader {
     synchronized(loaded) { loaded[filePath] = record }
     generation += 1
     Log.i(TAG, "Loaded $name (v$version) with ${registered.size} provider(s): ${registered.joinToString { it.name }}")
+    InAppLogger.info("Plugins/Loader", "Loaded $name (v$version) with ${registered.size} provider(s)")
     record
   }.also { CloudStreamSourcePrefs.loadingPath = null }
-    .onFailure { Log.e(TAG, "Failed to load CloudStream plugin ${file.name}", it) }
+    .onFailure {
+      Log.e(TAG, "Failed to load CloudStream plugin ${file.name}", it)
+      InAppLogger.error("Plugins/Loader", "Failed to load CloudStream plugin ${file.name}" + " — it?.javaClass?.simpleName")
+    }
 
   @Synchronized
   fun unload(filePath: String) {
     val record = synchronized(loaded) { loaded.remove(filePath) } ?: return
     generation += 1
     runCatching { record.instance.beforeUnload() }
-      .onFailure { Log.w(TAG, "beforeUnload failed for ${record.name}", it) }
+      .onFailure {
+        Log.w(TAG, "beforeUnload failed for ${record.name}", it)
+        InAppLogger.warn("Plugins/Loader", "beforeUnload failed for ${record.name}" + " — it?.javaClass?.simpleName")
+      }
     runCatching {
       APIHolder.allProviders.removeAll { provider -> record.providers.any { it === provider } }
-    }.onFailure { Log.w(TAG, "Failed to unregister providers for ${record.name}", it) }
+    }.onFailure {
+      Log.w(TAG, "Failed to unregister providers for ${record.name}", it)
+      InAppLogger.warn("Plugins/Loader", "Failed to unregister providers for ${record.name}" + " — it?.javaClass?.simpleName")
+    }
   }
 
   private fun readManifest(file: File): JSONObject? = runCatching {
@@ -173,15 +183,20 @@ object CloudStreamPluginLoader {
       return PathClassLoader(file.absolutePath, context.classLoader)
     }
     Log.w(TAG, "${file.name} is still writable after setReadOnly(); loading a private copy")
+    InAppLogger.warn("Plugins/Loader", "${file.name} is still writable after setReadOnly(); loading a private copy")
     val copy = privateCopy(context, file)
     if (copy != null && makeReadOnly(copy)) return PathClassLoader(copy.absolutePath, context.classLoader)
     Log.w(TAG, "No read-only copy of ${file.name} could be made; loading its dex from memory")
+    InAppLogger.warn("Plugins/Loader", "No read-only copy of ${file.name} could be made; loading its dex from memory")
     return inMemoryClassLoader(context, file)
   }
 
   /** True once [file] can no longer be written, by the same `access(W_OK)` test ART applies. */
   private fun makeReadOnly(file: File): Boolean {
-    runCatching { file.setReadOnly() }.onFailure { Log.w(TAG, "setReadOnly failed for ${file.name}", it) }
+    runCatching {
+      file.setReadOnly() }.onFailure { Log.w(TAG, "setReadOnly failed for ${file.name}", it)
+      InAppLogger.warn("Plugins/Loader", "setReadOnly failed for ${file.name}" + " — it?.javaClass?.simpleName")
+    }
     return !file.canWrite()
   }
 
@@ -197,7 +212,10 @@ object CloudStreamPluginLoader {
       copy.setLastModified(file.lastModified())
     }
     copy
-  }.onFailure { Log.w(TAG, "Could not copy ${file.name} into internal storage", it) }.getOrNull()
+  }.onFailure {
+    Log.w(TAG, "Could not copy ${file.name} into internal storage", it)
+    InAppLogger.warn("Plugins/Loader", "Could not copy ${file.name} into internal storage" + " — it?.javaClass?.simpleName")
+  }
 
   private fun inMemoryClassLoader(context: Context, file: File): ClassLoader {
     val dexes = ZipFile(file).use { zip ->
@@ -236,7 +254,10 @@ object CloudStreamRuntime {
         val field = com.lagradost.cloudstream3.CloudStreamApp::class.java.getDeclaredField("_context")
         field.isAccessible = true
         field.set(null, WeakReference(context.applicationContext))
-      }.onFailure { Log.w(TAG, "Could not attach an application context to the CloudStream runtime", it) }
+      }.onFailure {
+        Log.w(TAG, "Could not attach an application context to the CloudStream runtime", it)
+        InAppLogger.warn("Plugins/Loader", "Could not attach an application context to the CloudStream runtime" + " — it?.javaClass?.simpleName")
+      }
       initialized = true
     }
   }
@@ -274,11 +295,17 @@ object CloudStreamRuntime {
 
   private fun <T : Any> onMainThread(block: () -> T): T? {
     val main = Looper.getMainLooper()
-    if (Looper.myLooper() == main) return runCatching(block).onFailure { Log.w(TAG, "Could not create the plugin host", it) }.getOrNull()
+    if (Looper.myLooper() == main) return runCatching(block).onFailure {
+      Log.w(TAG, "Could not create the plugin host", it)
+      InAppLogger.warn("Plugins/Loader", "Could not create the plugin host" + " — it?.javaClass?.simpleName")
+    }
     var result: T? = null
     val done = CountDownLatch(1)
     Handler(main).post {
-      result = runCatching(block).onFailure { Log.w(TAG, "Could not create the plugin host", it) }.getOrNull()
+      result = runCatching(block).onFailure {
+        Log.w(TAG, "Could not create the plugin host", it)
+        InAppLogger.warn("Plugins/Loader", "Could not create the plugin host" + " — it?.javaClass?.simpleName")
+      }
       done.countDown()
     }
     return if (done.await(5, TimeUnit.SECONDS)) result else null

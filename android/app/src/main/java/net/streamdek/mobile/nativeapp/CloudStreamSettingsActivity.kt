@@ -162,7 +162,10 @@ class CloudStreamSettingsActivity : AppCompatActivity() {
           // Brings the plugin's fragment, and so its view, up now rather than on a later frame.
           supportFragmentManager.executePendingTransactions()
         }
-          .onFailure { Log.w(TAG, "Plugin settings failed to open for ${entry.name}", it) }
+          .onFailure {
+            Log.w(TAG, "Plugin settings failed to open for ${entry.name}", it)
+            InAppLogger.warn("Plugins/Settings", "Plugin settings failed to open for ${entry.name}" + " — it?.javaClass?.simpleName")
+          }
           .fold(onSuccess = { null }, onFailure = { R.string.cloudstream_settings_failed })
       }
       if (failure != null) {
@@ -191,7 +194,10 @@ class CloudStreamSettingsActivity : AppCompatActivity() {
   private fun withoutPluginDialogs(block: () -> Unit) {
     suppressPluginDialogs = true
     try {
-      runCatching(block).onFailure { Log.i(TAG, "Plugin action finished early: ${it.javaClass.simpleName}") }
+      runCatching(block).onFailure {
+        Log.i(TAG, "Plugin action finished early: ${it.javaClass.simpleName}")
+        InAppLogger.info("Plugins/Settings", "Plugin action finished early: ${it.javaClass.simpleName}")
+      }
     } finally {
       suppressPluginDialogs = false
     }
@@ -256,7 +262,10 @@ class CloudStreamSettingsActivity : AppCompatActivity() {
         // own Save is what wrote them, and what it wrote is what the other devices should get.
         if (before != null && CloudStreamPlugins.isInitialized) {
           runCatching { CloudStreamPlugins.manager.recordSourceVisit(path, before) }
-            .onFailure { Log.w(TAG, "Could not record source switches", it) }
+            .onFailure {
+              Log.w(TAG, "Could not record source switches", it)
+              InAppLogger.warn("Plugins/Settings", "Could not record source switches" + " — it?.javaClass?.simpleName")
+            }
         }
         CloudStreamPluginLoader.unload(path)
         if (CloudStreamPlugins.isInitialized) CloudStreamPlugins.manager.loadEnabledProviders()

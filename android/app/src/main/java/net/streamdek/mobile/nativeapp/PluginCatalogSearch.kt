@@ -91,6 +91,7 @@ internal object PluginCatalogSearch {
           .also { capabilities[provider.name] = Capability.Native }
       } catch (timeout: TimeoutCancellationException) {
         Log.w(TAG, "${provider.name} timed out for '$needle'")
+        InAppLogger.warn("Plugins/Search", "${provider.name} timed out for '$needle'")
         failed = true
         emptyList()
       } catch (cancelled: CancellationException) {
@@ -98,10 +99,12 @@ internal object PluginCatalogSearch {
       } catch (_: NotImplementedError) {
         capabilities[provider.name] = Capability.CatalogueOnly
         Log.i(TAG, "${provider.name} has no search; using its loaded rows")
+        InAppLogger.info("Plugins/Search", "${provider.name} has no search; using its loaded rows")
         emptyList()
       } catch (failure: Throwable) {
         // Plugins throw linkage errors as well as exceptions.
         Log.w(TAG, "${provider.name} search failed: ${failure.javaClass.simpleName}: ${failure.message}")
+        InAppLogger.warn("Plugins/Search", "${provider.name} search failed: ${failure.javaClass.simpleName}: ${failure.message}")
         failed = true
         emptyList()
       }

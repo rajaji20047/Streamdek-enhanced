@@ -361,6 +361,7 @@ class StreamDekPluginManager(context: Context) {
       .filter { it.enabled && it.repoUrl in enabledRepos && it.types.any { candidate -> normalizeType(candidate) == normalized } }
       .sortedWith(compareByDescending<PluginProvider> { enabledRepos[it.repoUrl]?.favourite == true }.thenBy { it.name.lowercase() })
     Log.i("StreamDekPlugin", "Loading streams type=" + normalized + " id=" + id + " providers=" + providers.size)
+    InAppLogger.info("Plugins/Manager", "Loading streams type=" + normalized + " id=" + id + " providers=" + providers.size)
     val perf = Perf.span("pluginStreams", "providers=" + providers.size)
     return supervisorScope {
       val providerGate = Semaphore(MAX_CONCURRENT_PLUGIN_PROVIDERS)
@@ -369,8 +370,14 @@ class StreamDekPluginManager(context: Context) {
           providerGate.withPermit {
             val began = android.os.SystemClock.uptimeMillis()
             val streams = runCatching { runStreams(provider, id, normalized, season, episode) }
-              .onFailure { Log.e("StreamDekPlugin", "Provider failed: " + provider.name, it) }
-              .onSuccess { Log.i("StreamDekPlugin", "Provider " + provider.name + " returned " + it.size + " streams") }
+              .onFailure {
+                Log.e("StreamDekPlugin", "Provider failed: " + provider.name, it)
+                InAppLogger.error("Plugins/Manager", "Provider failed: " + provider.name + " — it?.javaClass?.simpleName")
+              }
+              .onSuccess {
+                Log.i("StreamDekPlugin", "Provider " + provider.name + " returned " + it.size + " streams")
+                InAppLogger.info("Plugins/Manager", "Provider " + provider.name + " returned " + it.size + " streams")
+              }
               .getOrDefault(emptyList())
             perf.mark("provider:" + provider.name, "took=" + (android.os.SystemClock.uptimeMillis() - began) + " results=" + streams.size)
             if (streams.isNotEmpty()) onProviderResults(streams)
@@ -404,7 +411,10 @@ class StreamDekPluginManager(context: Context) {
       val testMedia = testMediaForProvider(providerId)
       require(provider.types.any { normalizeType(it) == testMedia.type }) { "This source does not support a compatible test title." }
       runStreams(provider, testMedia.id, testMedia.type, testMedia.season, testMedia.episode, timeoutMs = 45_000L).take(5)
-    }.onFailure { Log.e("StreamDekPlugin", "Source test failed: $providerName", it) }
+    }.onFailure {
+      Log.e("StreamDekPlugin", "Source test failed: $providerName", it)
+      InAppLogger.error("Plugins/Manager", "Source test failed: $providerName" + " — it?.javaClass?.simpleName")
+    }
   }
 
   /**
@@ -523,6 +533,7 @@ class StreamDekPluginManager(context: Context) {
     val code = withContext(Dispatchers.IO) { text(sourceUrl) }
     require(code.isNotBlank()) { "This source's collection served an empty file for it." }
     Log.i(TAG, "Recovered missing code for " + provider.name + " (" + code.length + " chars)")
+    InAppLogger.info("Plugins/Manager", "Recovered missing code for " + provider.name + " (" + code.length + " chars)")
     // Written back so the next call is instant, and so a source that has been silently empty since
     // its last cloud restore stops being empty rather than being re-downloaded on every press.
     //
@@ -550,12 +561,14 @@ class StreamDekPluginManager(context: Context) {
     val raw = quickJs(Dispatchers.Default) {
       function("__sd_log") { args: Array<Any?> ->
         Log.i("StreamDekPlugin", "[${provider.name}] " + args.getOrNull(0)?.toString().orEmpty())
+        InAppLogger.info("Plugins/Manager", "[${provider.name}] " + args.getOrNull(0)?.toString().orEmpty())
         null
       }
       function("__sd_dom_load") { args: Array<Any?> ->
         val html = args.getOrNull(0)?.toString().orEmpty()
         registerDomNode(Jsoup.parse(html)).also {
           Log.d(TAG, "[" + provider.name + "] dom.load " + html.length + " chars -> node " + it)
+        InAppLogger.debug("Plugins/Manager", "[" + provider.name + "] dom.load " + html.length + " chars")
         }
       }
       function("__sd_dom_select") { args: Array<Any?> ->
@@ -563,6 +576,7 @@ class StreamDekPluginManager(context: Context) {
         val selector = args.getOrNull(1)?.toString().orEmpty()
         val ids = if (root == null || selector.isBlank()) emptyList() else runCatching { root.select(selector).map(::registerDomNode) }.getOrDefault(emptyList())
         Log.d(TAG, "[" + provider.name + "] dom.select " + selector + " -> " + ids.size)
+        InAppLogger.debug("Plugins/Manager", "[" + provider.name + "] dom.select " + selector + " -> " + ids.size)
         JSONArray(ids).toString()
       }
       function("__sd_dom_matches") { args: Array<Any?> ->
@@ -625,6 +639,9 @@ class StreamDekPluginManager(context: Context) {
         runBlocking(Dispatchers.IO) {
           client.newCall(request.method(method, requestBody).build()).execute().use {
             Log.d(TAG, "[" + provider.name + "] " + method + " " + url.substringBefore("?").take(120) +
+              " -> " + it.code + " " + (it.body?.contentLength() ?: -1L) + "b" +
+              (if (headerJson.keys().asSequence().any { name -> name.equals("Cookie", true) }) " +cookie" else ""))
+              InAppLogger.debug("Plugins/Manager", "[" + provider.name + "] " + method + " " + url.substringBefore("?").take(120) +
               " -> " + it.code + " " + (it.body?.contentLength() ?: -1L) + "b" +
               (if (headerJson.keys().asSequence().any { name -> name.equals("Cookie", true) }) " +cookie" else ""))
             val responseHeaders = JSONObject()
@@ -720,6 +737,7 @@ class StreamDekPluginManager(context: Context) {
       } catch (error: Throwable) {
         val providerName = item.optString("name").ifBlank { key }
         Log.w("StreamDekPlugin", "Skipping provider $providerName from $url", error)
+        InAppLogger.warn("Plugins/Manager", "Skipping provider $providerName")
         skipped += providerName
         continue
       }

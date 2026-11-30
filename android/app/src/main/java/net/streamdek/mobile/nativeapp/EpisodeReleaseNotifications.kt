@@ -128,6 +128,7 @@ object EpisodeReleaseNotifications {
 
     prefs(context).edit().putStringSet(SCHEDULED_KEY, scheduled).apply()
     Log.i(TAG, "Scheduled ${scheduled.size} episode reminder(s) from ${series.size} followed series")
+    InAppLogger.info("App/Episodes", "Scheduled ${scheduled.size} episode reminder(s) from ${series.size} followed series")
   }
 
   fun cancelAll(context: Context) {
@@ -248,7 +249,10 @@ class EpisodeReleaseWorker(
     )
     runCatching {
       NotificationManagerCompat.from(applicationContext).notify(abs(requestId.hashCode()), notification)
-    }.onFailure { Log.w(TAG, "Could not post episode reminder", it) }
+    }.onFailure {
+      Log.w(TAG, "Could not post episode reminder", it)
+      InAppLogger.warn("App/Episodes", "Could not post episode reminder" + " — it?.javaClass?.simpleName")
+    }
     return Result.success()
   }
 }

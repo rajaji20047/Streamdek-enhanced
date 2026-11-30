@@ -134,13 +134,18 @@ suspend fun kinocheckTrailerKey(
             kinocheckHttpClient(context).newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     Log.w(kinocheckTag, "$cacheKey: HTTP ${response.code}")
+                    InAppLogger.warn("Metadata/Trailers", "$cacheKey: HTTP ${response.code}")
                     return@use null
                 }
                 pickKinocheckTrailer(JSONObject(response.body?.string().orEmpty()))
             }
-        }.onFailure { Log.w(kinocheckTag, "$cacheKey: ${it.message}") }.getOrNull()
+        }.onFailure {
+          Log.w(kinocheckTag, "$cacheKey: ${it.message}")
+          InAppLogger.warn("Metadata/Trailers", "$cacheKey: ${it.message}")
+        }.getOrNull()
     }
     Log.d(kinocheckTag, "$cacheKey -> ${key ?: "none"}")
+    InAppLogger.debug("Metadata/Trailers", "$cacheKey -> ${key ?: "none"}")
     cacheKinocheck(cacheKey, key)
     key
 }

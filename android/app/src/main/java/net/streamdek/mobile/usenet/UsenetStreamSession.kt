@@ -1,4 +1,5 @@
 package net.streamdek.mobile.usenet
+import net.streamdek.mobile.nativeapp.InAppLogger
 
 import android.util.Log
 import java.io.File
@@ -93,6 +94,7 @@ class UsenetStreamSession(
         writePart(0, decoded)
         head.set(1)
         Log.i(TAG, "Prepared usenet session $id: ${file.segments.size} articles, $declaredSize bytes")
+        InAppLogger.info("Streams/Usenet", "Prepared usenet session $id: ${file.segments.size} articles, $declaredSize bytes")
         pump()
         return declaredSize
     }
@@ -123,6 +125,7 @@ class UsenetStreamSession(
             if (decoded == null) {
                 failedSegments[index] = true
                 Log.w(TAG, "Article ${placement.segment.number} carried no yEnc payload")
+                InAppLogger.warn("Streams/Usenet", "Article ${placement.segment.number} carried no yEnc payload")
             } else {
                 writePart(index, decoded)
             }
@@ -131,9 +134,11 @@ class UsenetStreamSession(
             // there is nothing to rebuild it from, so the gap stays and playback may glitch there.
             failedSegments[index] = true
             Log.w(TAG, "Missing article for segment ${placement.segment.number}")
+            InAppLogger.warn("Streams/Usenet", "Missing article for segment ${placement.segment.number}")
         } catch (error: Throwable) {
             failedSegments[index] = true
             Log.w(TAG, "Segment ${placement.segment.number} failed", error)
+            InAppLogger.warn("Streams/Usenet", "Segment ${placement.segment.number} failed" + " — error?.javaClass?.simpleName")
         } finally {
             inFlight.remove(index)
             synchronized(lock) { lock.notifyAll() }
@@ -224,6 +229,7 @@ class UsenetStreamSession(
         randomAccess = null
         runCatching { cacheFile.delete() }
         Log.i(TAG, "Closed usenet session $id")
+        InAppLogger.info("Streams/Usenet", "Closed usenet session $id")
     }
 }
 

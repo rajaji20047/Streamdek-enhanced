@@ -74,6 +74,7 @@ class ExoPlaybackView @JvmOverloads constructor(
       softwareDecodersReported = true
       if (softwareDecodersLoaded) {
         Log.i(TAG, "Software audio decoders loaded: FFmpeg $softwareDecoderVersion")
+        InAppLogger.info("Player/ExoPlayer", "Software audio decoders loaded: FFmpeg $softwareDecoderVersion")
       } else {
         Log.e(TAG, "EXO_AUDIO_SOFTWARE_DECODERS_MISSING: the bundled FFmpeg decoders did not load; AC-3, E-AC-3, DTS and TrueHD audio will have no decoder in Media3 on this device")
         InAppLogger.error("Player/ExoPlayer", "FFmpeg software decoders did not load; AC-3, E-AC-3, DTS and TrueHD will have no decoder")
@@ -170,6 +171,7 @@ class ExoPlaybackView @JvmOverloads constructor(
       // A decoder that has started is past whatever stopped the one before it.
       audioDecoderError = null
       Log.i(TAG, "Audio decoder started: $decoderName in ${initializationDurationMs}ms")
+      InAppLogger.info("Player/ExoPlayer", "Audio decoder started: $decoderName in ${initializationDurationMs}ms")
     }
 
     override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
@@ -569,6 +571,7 @@ class ExoPlaybackView @JvmOverloads constructor(
     if (!isSpeculativeCaption(group, index)) return
     confirmedCaptionKeys += captionTrackKey(group, index)
     Log.i(TAG, "Captions confirmed in stream data: ${group.getTrackFormat(index).sampleMimeType}")
+    InAppLogger.info("Player/ExoPlayer", "Captions confirmed in stream data: ${group.getTrackFormat(index).sampleMimeType}")
     if (subtitlesHidden) {
       exoPlayer?.let { active ->
         active.trackSelectionParameters = active.trackSelectionParameters.buildUpon()
@@ -600,6 +603,7 @@ class ExoPlaybackView @JvmOverloads constructor(
           removeCallbacks(externalSubtitleTicker)
           externalSubtitleTicker.run()
           Log.i(TAG, "External subtitle ready: ${timeline.size} timed cue groups (${language.orEmpty()})")
+          InAppLogger.info("Player/ExoPlayer", "External subtitle ready: ${timeline.size} timed cue groups (${language.orEmpty()})")
         }.onFailure {
           Log.w(TAG, "External subtitle parse failed", it)
           InAppLogger.warn("Metadata/Subtitles", "External subtitle parse failed")
@@ -727,6 +731,7 @@ class ExoPlaybackView @JvmOverloads constructor(
       }
     }.onFailure {
       Log.w(TAG, "Audio Equalizer unavailable on audio session $sessionId: ${it.message}")
+      InAppLogger.warn("Player/ExoPlayer", "Audio Equalizer unavailable on audio session $sessionId: ${it.message}")
     }
 
     runCatching {
@@ -743,6 +748,7 @@ class ExoPlaybackView @JvmOverloads constructor(
       }
     }.onFailure {
       Log.w(TAG, "LoudnessEnhancer unavailable on audio session $sessionId: ${it.message}")
+      InAppLogger.warn("Player/ExoPlayer", "LoudnessEnhancer unavailable on audio session $sessionId: ${it.message}")
     }
 
     appliedDialogueEnhancerState = true
@@ -866,6 +872,7 @@ class ExoPlaybackView @JvmOverloads constructor(
     if (drmManager != null) {
       mediaSourceFactory.setDrmSessionManagerProvider { drmManager }
       Log.i(TAG, "ClearKey DRM set up with ${drmClearKeys.size} key(s) for ${url.substringBefore('?')}")
+      InAppLogger.info("Player/ExoPlayer", "ClearKey DRM set up with ${drmClearKeys.size} key(s) for ${url.substringBefore('?')}")
     }
     // How far ahead to load is the viewer's choice (Settings > Video Decoding > Buffer Ahead). The
     // start-up thresholds are Media3's own, so playback begins exactly as quickly as before; only
@@ -935,6 +942,7 @@ class ExoPlaybackView @JvmOverloads constructor(
         val hls = HlsMediaSource.Factory(dataSourceFactory).setAllowChunklessPreparation(false)
         if (drmManager != null) hls.setDrmSessionManagerProvider { drmManager }
         Log.i(TAG, "Opening HLS by reading its segments, to find audio the manifest did not declare")
+        InAppLogger.info("Player/ExoPlayer", "Opening HLS by reading its segments, to find audio the manifest did not declare")
         active.setMediaSource(hls.createMediaSource(item), startPositionMs.coerceAtLeast(0L))
       } else {
         active.setMediaItem(item, startPositionMs.coerceAtLeast(0L))
@@ -960,6 +968,7 @@ class ExoPlaybackView @JvmOverloads constructor(
       buildPlayer(url, startPositionMs)
     } catch (error: Throwable) {
       Log.e(TAG, "Media3 could not open ${url.substringBefore('?')}", error)
+      InAppLogger.error("Player/ExoPlayer", "Media3 could not open ${url.substringBefore('?')}" + " — error?.javaClass?.simpleName")
       onErrorCallback?.invoke("This source could not be played.")
       return
     }
@@ -968,6 +977,7 @@ class ExoPlaybackView @JvmOverloads constructor(
     player = active
     active.addListener(listener)
     Log.i(TAG, "Preparing CNCVerse VOD with Media3: ${url.substringBefore('?')}")
+    InAppLogger.info("Player/ExoPlayer", "Preparing CNCVerse VOD with Media3: ${url.substringBefore('?')}")
   }
 
   /** Prepares [url] on a second, not-yet-visible player while the current one keeps playing.
@@ -979,6 +989,7 @@ class ExoPlaybackView @JvmOverloads constructor(
       buildPlayer(url, 0L)
     } catch (error: Throwable) {
       Log.w(TAG, "Media3 could not open the next channel; keeping the current source visible", error)
+      InAppLogger.warn("Player/ExoPlayer", "Media3 could not open the next channel; keeping the current source visible" + " — error?.javaClass?.simpleName")
       onErrorCallback?.invoke("This source could not be played.")
       return
     }
@@ -994,6 +1005,7 @@ class ExoPlaybackView @JvmOverloads constructor(
       providerProbe.fail()
         if (pendingPlayer !== candidate) return
         Log.w(TAG, "Background source prepare failed; keeping the current source visible", error)
+        InAppLogger.warn("Player/ExoPlayer", "Background source prepare failed; keeping the current source visible" + " — error?.javaClass?.simpleName")
         pendingPlayer = null
         pendingListener = null
         candidate.release()
@@ -1005,6 +1017,7 @@ class ExoPlaybackView @JvmOverloads constructor(
     candidate.addListener(swapListener)
     pendingListener = swapListener
     Log.i(TAG, "Preparing next live source in background: ${url.substringBefore('?')}")
+    InAppLogger.info("Player/ExoPlayer", "Preparing next live source in background: ${url.substringBefore('?')}")
   }
 
   private fun promotePendingPlayer(candidate: ExoPlayer, url: String) {
@@ -1061,6 +1074,7 @@ class ExoPlaybackView @JvmOverloads constructor(
       active.volume = pendingVolume
       releaseRetiringPlayer()
       Log.i(TAG, "Replacement rendered first frame")
+      InAppLogger.info("Player/ExoPlayer", "Replacement rendered first frame")
       dispatchLoaded(active)
     }
 
@@ -1076,6 +1090,7 @@ class ExoPlaybackView @JvmOverloads constructor(
         " cause=\"" + describeFailure(error.cause ?: error) + "\""
       lastFailureReason = summary
       Log.e(TAG, summary, error)
+      InAppLogger.error("Player/ExoPlayer", summary + " — error?.javaClass?.simpleName")
       if (error.errorCode in PlaybackException.ERROR_CODE_DECODER_INIT_FAILED..PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED &&
         requestDv7Fallback(decoderFailed = true)) return
       // An audio fault is given one chance to be put right inside Media3 - another track, or the
@@ -1105,6 +1120,7 @@ class ExoPlaybackView @JvmOverloads constructor(
       if (cueGroup.cues.isNotEmpty() && cueGroup.cues.size != lastLoggedCueCount) {
         lastLoggedCueCount = cueGroup.cues.size
         Log.i(TAG, "Rendering " + cueGroup.cues.size + " cue(s): " + cueGroup.cues.firstOrNull()?.text?.take(60))
+        InAppLogger.info("Player/ExoPlayer", "Rendering " + cueGroup.cues.size + " cue(s): " + cueGroup.cues.firstOrNull()?.text?.take(60))
       }
       val userPositionedCues = cueGroup.cues.map { cue ->
         cue.buildUpon()
@@ -1253,7 +1269,9 @@ class ExoPlaybackView @JvmOverloads constructor(
     val snapshot = audioSnapshot() ?: return null
     val finding = diagnoseExoAudio(snapshot)
     val line = exoAudioLogLine(finding, snapshot)
-    if (finding == null) Log.i(TAG, line) else Log.w(TAG, line)
+    if (finding == null) Log.i(TAG, line)
+    InAppLogger.info("Player/ExoPlayer", line) else Log.w(TAG, line)
+    InAppLogger.warn("Player/ExoPlayer", line)
     return finding
   }
 
@@ -1268,6 +1286,7 @@ class ExoPlaybackView @JvmOverloads constructor(
     val recovery = exoAudioRecoveryFor(finding, snapshot, audioRecoveriesTried) ?: return false
     audioRecoveriesTried += recovery
     Log.w(TAG, finding.reason.code + " recovering inside Media3: " + recovery)
+    InAppLogger.warn("Player/ExoPlayer", finding.reason.code + " recovering inside Media3: " + recovery)
     rendererLogs[active]?.let { log ->
       log.audioDecoderError = null
       log.audioOutputError = null
@@ -1317,6 +1336,7 @@ class ExoPlaybackView @JvmOverloads constructor(
     if (report == lastAudioReport) return
     lastAudioReport = report
     Log.i(TAG, "Audio tracks (" + (snapshot.container ?: "unknown") + "): [" + report + "] softwareDecoders=" + (if (snapshot.softwareDecodersLoaded) "loaded" else "NOT-LOADED"))
+    InAppLogger.info("Player/ExoPlayer", "Audio tracks (" + (snapshot.container ?: "unknown") + "): [" + report + "] softwareDecoders=" + (if (snapshot.softwareDecodersLoaded) "loaded" else "NOT-LOADED"))
   }
 
   private fun isHlsSource(url: String): Boolean =
@@ -1347,6 +1367,7 @@ class ExoPlaybackView @JvmOverloads constructor(
     // The end of the wait, from the viewer's point of view: the first frame is on the screen.
     net.streamdek.mobile.nativeapp.Perf.endPlayback("playing", "${videoSize.width}x${videoSize.height}")
     Log.i(TAG, "Ready duration=${duration}s video=${videoSize.width}x${videoSize.height}")
+    InAppLogger.info("Player/ExoPlayer", "Ready duration=${duration}s video=${videoSize.width}x${videoSize.height}")
     onLoadCallback?.invoke(duration, videoSize.width, videoSize.height)
   }
 

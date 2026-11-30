@@ -114,7 +114,10 @@ internal object SkyStreamRuntime {
           val channel = values.getOrNull(0)?.toString().orEmpty()
           val payload = values.getOrNull(1)?.toString().orEmpty()
           runCatching { syncBridge(channel, payload, storage, dom) }
-            .onFailure { Log.d(TAG, "sendMessage($channel) failed: ${it.message}") }
+            .onFailure {
+              Log.d(TAG, "sendMessage($channel) failed: ${it.message}")
+              InAppLogger.debug("Addons/SkyStream", "sendMessage($channel) failed: ${it.message}")
+            }
             .getOrNull()
         }
         asyncFunction("__sky_async") { values ->

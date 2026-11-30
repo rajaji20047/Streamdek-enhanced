@@ -194,6 +194,7 @@ suspend fun resolveTrailerPlaybackSource(
   val source = resolution.source ?: return@withContext resolution
   val reachable = reachableGoogleVideoUrl(source.url) ?: return@withContext run {
     Log.w(trailerResolverTag, "chosen source unreachable, reporting no trailer: ${source.kind}")
+    InAppLogger.warn("Metadata/Trailers", "chosen source unreachable, reporting no trailer: ${source.kind}")
     TrailerPlaybackResolution(youtubeLoginRequired = resolution.youtubeLoginRequired)
   }
   val reachableAudio = source.audioUrl?.let { reachableGoogleVideoUrl(it) ?: it }
@@ -252,6 +253,7 @@ private suspend fun reachableGoogleVideoUrl(url: String): String? {
     }
   }
   if (winner == null) Log.w(trailerResolverTag, "no reachable node among ${candidates.size} candidates")
+  InAppLogger.warn("Metadata/Trailers", "no reachable node among ${candidates.size} candidates")
   return winner
 }
 
@@ -321,9 +323,11 @@ private suspend fun resolveTrailerCandidates(
     // Nothing here is a trailer and short-form is not allowed to stand in. Reported as no result
     // so the caller moves on to the next client and, in the end, to the curated pick.
     Log.d(trailerResolverTag, "no full-length candidate among ${keys.size}: " + probes.joinToString { (key, probe) -> "$key(${probe.durationSeconds}s ${probe.title})" })
+    InAppLogger.debug("Metadata/Trailers", "no full-length candidate among ${keys.size}: " + probes.joinToString { (key, probe) -> "$key(${probe.durationSeconds}s ${probe.title})" })
     return TrailerPlaybackResolution()
   }
   Log.d(trailerResolverTag, "picked $best from ${keys.size} candidates: " + probes.joinToString { (key, probe) -> "$key(${probe.durationSeconds}s ${probe.title})" })
+  InAppLogger.debug("Metadata/Trailers", "picked $best from ${keys.size} candidates: " + probes.joinToString { (key, probe) -> "$key(${probe.durationSeconds}s ${probe.title})" })
   cacheTrailerChoice(keys, best)
 
   val chosen = probes.firstOrNull { (key, _) -> key == best }?.second
@@ -732,6 +736,7 @@ private fun requestYoutubePlayer(videoId: String, session: YoutubeSession, clien
       val body = response.body?.string().orEmpty()
       if (!response.isSuccessful) {
         Log.w(trailerResolverTag, "${client.name}: HTTP ${response.code}")
+        InAppLogger.warn("Metadata/Trailers", "${client.name}: HTTP ${response.code}")
         return@use YoutubePlayerProbe()
       }
       val json = JSONObject(body)
@@ -745,11 +750,13 @@ private fun requestYoutubePlayer(videoId: String, session: YoutubeSession, clien
         val reason = playability?.optString("reason").orEmpty()
         val loginRequired = status.equals("LOGIN_REQUIRED", ignoreCase = true) || reason.contains("sign in", ignoreCase = true) || reason.contains("not a bot", ignoreCase = true)
         Log.w(trailerResolverTag, "${client.name}: status=$status reason=$reason")
+        InAppLogger.warn("Metadata/Trailers", "${client.name}: status=$status reason=$reason")
         return@use YoutubePlayerProbe(TrailerPlaybackResolution(youtubeLoginRequired = loginRequired), title, durationSeconds)
       }
       val formats = streamingData.optJSONArray("formats")
       val adaptiveFormats = streamingData.optJSONArray("adaptiveFormats")
       Log.d(trailerResolverTag, "${client.name}: status=${playability?.optString("status")} formats=${formats?.length() ?: 0} adaptive=${adaptiveFormats?.length() ?: 0} hls=${streamingData.optString("hlsManifestUrl").isNotBlank()}")
+      InAppLogger.debug("Metadata/Trailers", "${client.name}: status=${playability?.optString("status")} formats=${formats?.length() ?: 0} adaptive=${adaptiveFormats?.length() ?: 0} hls=${streamingData.optString("hlsManifestUrl").isNotBlank()}")
       val playbackHeaders = buildMap {
         put("User-Agent", client.userAgent)
         put("Referer", "$youtubeOrigin/")
@@ -799,6 +806,9 @@ private fun requestYoutubePlayer(videoId: String, session: YoutubeSession, clien
           "capped=${client.rangeCapped} bestAdaptive=${adaptiveVideo?.second ?: -1} " +
           "audioDefaultTrack=${adaptiveAudio?.isDefaultTrack} separateAudio=${source?.audioUrl != null}",
       )
+      InAppLogger.debug("Metadata/Trailers", "${client.name}: selected kind=${source?.kind} height=${source?.height ?: -1} cap=$maxHeight " +
+          "capped=${client.rangeCapped} bestAdaptive=${adaptiveVideo?.second ?: -1} " +
+          "audioDefaultTrack=${adaptiveAudio?.isDefaultTrack} separateAudio=${source?.audioUrl != null}")
       YoutubePlayerProbe(
         TrailerPlaybackResolution(
           source = source?.copy(requestHeaders = playbackHeaders, seekable = !client.rangeCapped),
@@ -807,7 +817,10 @@ private fun requestYoutubePlayer(videoId: String, session: YoutubeSession, clien
         durationSeconds,
       )
     }
-  }.onFailure { Log.w(trailerResolverTag, "${client.name}: ${it.message}") }.getOrElse { YoutubePlayerProbe() }
+  }.onFailure {
+    Log.w(trailerResolverTag, "${client.name}: ${it.message}")
+    InAppLogger.warn("Metadata/Trailers", "${client.name}: ${it.message}")
+  }.getOrElse { YoutubePlayerProbe() }
 }
 internal fun selectProgressiveTrailer(formats: JSONArray?, maxHeight: Int): TrailerPlaybackSource? {
   if (formats == null) return null
@@ -879,12 +892,16 @@ internal fun resolveHlsTrailerSource(
     trailerHttpClient.newCall(request).execute().use { response ->
       if (response.isSuccessful) response.body?.string().orEmpty() else ""
     }
-  }.onFailure { Log.w(trailerResolverTag, "hls manifest: ${it.message}") }.getOrDefault("")
+  }.onFailure {
+    Log.w(trailerResolverTag, "hls manifest: ${it.message}")
+    InAppLogger.warn("Metadata/Trailers", "hls manifest: ${it.message}")
+  }.getOrDefault("")
   // The variant is found only to read its height, which is what lets HLS be compared honestly
   // against the other candidates instead of being assumed to be whatever the ceiling was.
   val height = pickHlsVariant(body, manifest, maxHeight)?.second
   if (height == null) {
     Log.d(trailerResolverTag, "hls manifest: unreadable, leaving HLS out of the running")
+    InAppLogger.debug("Metadata/Trailers", "hls manifest: unreadable, leaving HLS out of the running")
     return null
   }
   return TrailerPlaybackSource(manifest, height = height, kind = TrailerSourceKind.HLS)

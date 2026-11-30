@@ -126,5 +126,6 @@ object Perf {
 
     private fun emit(span: String, id: Long, phase: String, atMs: Long, deltaMs: Long, detail: String?) {
         Log.i(TAG, "PERF|$span#$id|$phase|$atMs|$deltaMs|${detail.orEmpty()}")
+        InAppLogger.info("App/Perf", "PERF|$span#$id|$phase|$atMs|$deltaMs|${detail.orEmpty()}")
     }
 }

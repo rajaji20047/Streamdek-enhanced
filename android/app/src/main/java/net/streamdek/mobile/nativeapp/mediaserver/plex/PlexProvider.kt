@@ -1,4 +1,5 @@
 package net.streamdek.mobile.nativeapp.mediaserver.plex
+import net.streamdek.mobile.nativeapp.InAppLogger
 
 import android.util.Log
 import net.streamdek.mobile.nativeapp.mediaserver.titleMatchesSearch
@@ -179,6 +180,7 @@ internal class PlexProvider(
                 }
                 onEndpointChosen(serverId, chosen.uri)
                 Log.i("StreamDekPlex", "server=$serverId route=${PlexConnectionRanking.route(chosen)}")
+                InAppLogger.info("Network/MediaServers", "server=$serverId route=${PlexConnectionRanking.route(chosen)}")
             } else {
                 update(serverId) {
                     val failures = it.failures + 1
@@ -190,6 +192,7 @@ internal class PlexProvider(
                     )
                 }
                 Log.w("StreamDekPlex", "server=$serverId unreachable on ${candidates.size} addresses")
+                InAppLogger.warn("Network/MediaServers", "server=$serverId unreachable on ${candidates.size} addresses")
             }
             chosen
         }
@@ -582,6 +585,7 @@ internal class PlexProvider(
                             // Why they came back, not what they are: no titles in the log.
                             val why = related.groupingBy { it.reason ?: "related" }.eachCount().entries.joinToString { "${it.key}=${it.value}" }
                             Log.i("StreamDekPlex", "search server=$serverId kept=${matching.size} dropped=${related.size} ($why)")
+                            InAppLogger.info("Network/MediaServers", "search server=$serverId kept=${matching.size} dropped=${related.size} ($why)")
                         }
                         matching.mapNotNull { PlexMapping.item(it, context) }
                     }.orEmpty()
@@ -676,6 +680,7 @@ internal class PlexProvider(
         val attribution = contextFor(ref.serverId)?.attribution ?: label
         val profileExtra = PlexPlaybackPlanner.profileExtra(caps)
         Log.i("StreamDekPlex", "plan server=${ref.serverId} route=$route versions=${versions.size}")
+        InAppLogger.info("Network/MediaServers", "plan server=${ref.serverId} route=$route versions=${versions.size}")
         return versions.flatMap { (mediaIndex, media, part) ->
             val plan = PlexPlaybackPlanner.plan(facts = plexFacts(media, part), caps = caps, route = route, remoteMaxKbps = context.remoteMaxBitrateKbps)
             val technical = describeTechnical(media, part)

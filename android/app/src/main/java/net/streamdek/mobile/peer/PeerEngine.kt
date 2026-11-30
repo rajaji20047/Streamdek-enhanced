@@ -1,6 +1,7 @@
 package net.streamdek.mobile.peer
 
 import android.content.Context
+import net.streamdek.mobile.nativeapp.InAppLogger
 import org.libtorrent4j.AlertListener
 import org.libtorrent4j.Priority
 import org.libtorrent4j.SessionManager
@@ -124,6 +125,7 @@ class PeerEngine(
         SessionParams(sessionSettings())
       }.getOrElse {
         android.util.Log.w(TAG, "could not build the session settings: ${it.message}")
+        InAppLogger.warn("Player/P2P", "could not build the session settings: ${it.message}")
         SessionParams()
       }
       sessionManager.start(params)
@@ -133,6 +135,7 @@ class PeerEngine(
       // to read "dht=false listening on []" on every run — a healthy session and a session that
       // bound nothing at all looked exactly alike. The listener below reports each as it happens.
       android.util.Log.d(TAG, "peer session started in ${System.currentTimeMillis() - startedAt}ms")
+      InAppLogger.debug("Player/P2P", "peer session started in ${System.currentTimeMillis() - startedAt}ms")
     }
     applyProfile(config.profile)
     storage.enforceLimit(config.cacheSizeGb, sessionsByInfoHash.keys)
@@ -423,6 +426,7 @@ class PeerEngine(
 
     val trackerCount = magnetLink.split("&tr=").size - 1
     android.util.Log.d(TAG, "adding $infoHash to the session with $trackerCount tracker(s)")
+    InAppLogger.debug("Player/P2P", "adding $infoHash to the session with $trackerCount tracker(s)")
     sessionManager.download(magnetLink, saveDirectory, TorrentFlags.SEQUENTIAL_DOWNLOAD)
 
     val deadline = System.currentTimeMillis() + TORRENT_ADD_TIMEOUT_MS
@@ -435,6 +439,7 @@ class PeerEngine(
     }
 
     android.util.Log.w(TAG, "session never accepted $infoHash within ${TORRENT_ADD_TIMEOUT_MS}ms")
+    InAppLogger.warn("Player/P2P", "session never accepted $infoHash within ${TORRENT_ADD_TIMEOUT_MS}ms")
     throw IllegalStateException("The peer-to-peer engine did not accept this source. Try another one.")
   }
 
@@ -460,20 +465,26 @@ class PeerEngine(
           synchronized(pieceArrival) { pieceArrival.notifyAll() }
         is ListenSucceededAlert ->
           android.util.Log.d(TAG, "bound ${alert.socketType()} on ${alert.address()}:${alert.port()}")
+          InAppLogger.debug("Player/P2P", "bound ${alert.socketType()} on ${alert.address()}:${alert.port()}")
         is ListenFailedAlert ->
           android.util.Log.w(
             TAG,
             "could not bind ${alert.socketType()} on ${alert.listenInterface()}: ${alert.error().message}",
           )
+          InAppLogger.warn("Player/P2P", "could not bind ${alert.socketType()} on ${alert.listenInterface()}: ${alert.error().message}")
         is DhtBootstrapAlert -> android.util.Log.d(TAG, "dht bootstrapped")
+        InAppLogger.debug("Player/P2P", "dht bootstrapped")
         is TrackerReplyAlert ->
           android.util.Log.d(TAG, "tracker ${alert.trackerUrl()} returned ${alert.numPeers()} peer(s)")
+          InAppLogger.debug("Player/P2P", "tracker ${alert.trackerUrl()} returned ${alert.numPeers()} peer(s)")
         is TrackerErrorAlert ->
           android.util.Log.w(
             TAG,
             "tracker ${alert.trackerUrl()} failed (${alert.timesInRow()}x): " +
               alert.errorMessage().ifBlank { alert.error().message },
           )
+          InAppLogger.warn("Player/P2P", "tracker ${alert.trackerUrl()} failed (${alert.timesInRow()}x): " +
+              alert.errorMessage().ifBlank { alert.error().message })
         // Everything else by name only, at verbose, minus the per-peer and per-block chatter.
         //
         // Silence from this listener is ambiguous on its own — it reads the same whether the
@@ -594,6 +605,9 @@ class PeerEngine(
             "trackers=${runCatching { handle.trackers().size }.getOrDefault(-1)} " +
             "seeds=${live?.numSeeds() ?: -1} peers=${live?.numPeers() ?: -1}",
         )
+        InAppLogger.debug("Player/P2P", "waiting on ${session.infoHash}: ${waited / 1000}s dht=${runCatching { sessionManager.dhtNodes() }.getOrDefault(-1L)} " +
+            "trackers=${runCatching { handle.trackers().size }.getOrDefault(-1)} " +
+            "seeds=${live?.numSeeds() ?: -1} peers=${live?.numPeers() ?: -1}")
       }
       val torrentFile = handle.torrentFile()
       if (torrentFile != null) {
@@ -621,6 +635,9 @@ class PeerEngine(
             // is the number that explains a reader waiting on a torrent that is plainly downloading.
             "in ${torrentFile.pieceLength()}-byte pieces",
         )
+        InAppLogger.debug("Player/P2P", "metadata for ${session.infoHash} arrived in ${System.currentTimeMillis() - startedAt}ms; " +
+            "playing file ${target.path} (${target.size} bytes) " +
+            "in ${torrentFile.pieceLength()}-byte pieces")
         return
       }
       Thread.sleep(SESSION_POLL_INTERVAL_MS)
@@ -642,6 +659,8 @@ class PeerEngine(
       "no metadata for ${session.infoHash} after ${TORRENT_METADATA_TIMEOUT_MS}ms; " +
         "seeds=$seeds peers=$peers dhtRunning=$dhtRunning dhtNodes=$dhtNodes",
     )
+    InAppLogger.warn("Player/P2P", "no metadata for ${session.infoHash} after ${TORRENT_METADATA_TIMEOUT_MS}ms; " +
+        "seeds=$seeds peers=$peers dhtRunning=$dhtRunning dhtNodes=$dhtNodes")
     throw IllegalStateException(
       when {
         // Not a word about this source: the engine has not reached a single peer-to-peer node on

@@ -76,7 +76,10 @@ internal object PluginSettingsMirror {
     val consumed = labels.values.flatten().toMutableSet()
     if (!walk(root, root, labels, consumed, parts)) return@runCatching null
     parts.toList()
-  }.onFailure { Log.w(TAG, "Could not read plugin settings", it) }.getOrNull()
+  }.onFailure {
+    Log.w(TAG, "Could not read plugin settings", it)
+    InAppLogger.warn("Plugins/Settings", "Could not read plugin settings" + " — it?.javaClass?.simpleName")
+  }.getOrNull()
 
   private fun collectLabels(view: View, labels: MutableMap<CompoundButton, List<TextView>>) {
     if (view.visibility != View.VISIBLE) return

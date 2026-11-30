@@ -93,13 +93,17 @@ object CloudStreamProviderBridge {
     val usable = providers.filter { provider -> (allowAdultCollections || !AdultContentFilter.isBlocked(provider.name, provider.mainUrl, provider.javaClass.name)) && provider.supportedTypes.any { it in wanted } }
     if (usable.isEmpty()) return emptyList()
     Log.i(TAG, "Resolving '${request.title}' (${request.type}) across ${usable.size} CloudStream provider(s)")
+    InAppLogger.info("Plugins/Bridge", "Resolving '${request.title}' (${request.type}) across ${usable.size} CloudStream provider(s)")
     return supervisorScope {
       val gate = Semaphore(MAX_PARALLEL_PROVIDERS)
       usable.map { provider ->
         async(Dispatchers.IO) {
           gate.withPermit {
             val streams = runCatching { withTimeout(PROVIDER_TIMEOUT_MS) { streamsFrom(provider, request) } }
-              .onFailure { Log.w(TAG, "${provider.name} failed for '${request.title}'", it) }
+              .onFailure {
+                Log.w(TAG, "${provider.name} failed for '${request.title}'", it)
+                InAppLogger.warn("Plugins/Bridge", "${provider.name} failed for '${request.title}'" + " — it?.javaClass?.simpleName")
+              }
               .getOrDefault(emptyList())
             if (streams.isNotEmpty()) onProviderResults(streams)
             streams
@@ -161,7 +165,10 @@ object CloudStreamProviderBridge {
       ?.takeIf { it.isNotEmpty() }
       ?.let { return it }
     return runCatching { provider.search(query) }
-      .onFailure { Log.w(TAG, "${provider.name} search('$query') failed", it) }
+      .onFailure {
+        Log.w(TAG, "${provider.name} search('$query') failed", it)
+        InAppLogger.warn("Plugins/Bridge", "${provider.name} search('$query') failed" + " — it?.javaClass?.simpleName")
+      }
       .getOrNull()
       .orEmpty()
   }
@@ -199,7 +206,10 @@ object CloudStreamProviderBridge {
       provider.loadLinks(data, false, { /* subtitles are not consumed by StreamDek's stream list */ }) { link ->
         links.add(link)
       }
-    }.onFailure { Log.w(TAG, "${provider.name} loadLinks failed", it) }
+    }.onFailure {
+      Log.w(TAG, "${provider.name} loadLinks failed", it)
+      InAppLogger.warn("Plugins/Bridge", "${provider.name} loadLinks failed" + " — it?.javaClass?.simpleName")
+    }
     return links.toList().distinctBy { it.url }
   }
 
@@ -247,9 +257,11 @@ object CloudStreamProviderBridge {
     val key = link.key?.let(::drmBytesAsHex)
     if (kid == null || key == null) {
       Log.w(TAG, "${link.source} DRM link has no usable ClearKey pair (licenseUrl=${!link.licenseUrl.isNullOrBlank()}); it will not decrypt")
+      InAppLogger.warn("Plugins/Bridge", "${link.source} DRM link has no usable ClearKey pair; it will not decrypt")
       return null
     }
     Log.i(TAG, "${link.source} DRM link carries a ClearKey pair for key id $kid")
+    InAppLogger.info("Plugins/Bridge", "${link.source} DRM link carries a ClearKey pair for key id $kid")
     return mapOf(kid to key)
   }
 
@@ -277,7 +289,10 @@ object CloudStreamProviderBridge {
 
   fun mainPageRows(provider: MainAPI): List<MainPageRow> = runCatching {
     if (!provider.hasMainPage || (!allowAdultCollections && AdultContentFilter.isBlocked(provider.name, provider.mainUrl, provider.javaClass.name))) emptyList() else provider.mainPage.mapIndexed { index, page -> MainPageRow(provider, index, page) }
-  }.onFailure { Log.w(TAG, "${provider.name} main page could not be listed", it) }.getOrDefault(emptyList())
+  }.onFailure {
+    Log.w(TAG, "${provider.name} main page could not be listed", it)
+    InAppLogger.warn("Plugins/Bridge", "${provider.name} main page could not be listed" + " — it?.javaClass?.simpleName")
+  }
 
   /** The titles one main-page row holds, as StreamDek cards. */
   suspend fun mainPageItems(provider: MainAPI, page: MainPageData, pageNumber: Int = 1): List<MediaItem> {

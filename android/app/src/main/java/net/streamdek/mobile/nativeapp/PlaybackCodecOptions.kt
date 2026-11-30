@@ -200,4 +200,5 @@ internal object Dv7Hevc {
       " profile7=${isDolbyVisionProfile7(format)}"
 
   fun log(message: String) = Log.i(TAG, message)
+  InAppLogger.info("Player/Playback", message)
 }

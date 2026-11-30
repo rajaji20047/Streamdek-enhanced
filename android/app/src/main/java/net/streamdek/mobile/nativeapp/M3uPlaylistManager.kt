@@ -286,6 +286,7 @@ object M3uPlaylistManager {
       }
     }.onFailure { error ->
       Log.w(TAG, "Saved copy of $sourceName was unreadable; re-fetching it", error)
+      InAppLogger.warn("App/Playlists", "Saved copy of $sourceName was unreadable; re-fetching it" + " — error?.javaClass?.simpleName")
       runCatching { file.delete() }
     }.getOrNull()
   }
@@ -360,6 +361,7 @@ object M3uPlaylistManager {
           if (!temp.renameTo(target)) {
             temp.delete()
             Log.w(TAG, "Could not store a copy of $sourceName; it will reload from the network next time")
+            InAppLogger.warn("App/Playlists", "Could not store a copy of $sourceName; it will reload from the network next time")
           }
         } else {
           temp.delete()

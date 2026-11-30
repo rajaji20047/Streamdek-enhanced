@@ -1,4 +1,5 @@
 package net.streamdek.mobile.nativeapp.mediaserver.jellyfin
+import net.streamdek.mobile.nativeapp.InAppLogger
 
 import android.util.Log
 import net.streamdek.mobile.nativeapp.mediaserver.titleMatchesSearch
@@ -216,6 +217,7 @@ internal class JellyfinProvider(
                 update(serverId) { it.copy(baseUrl = chosen, reachability = MediaServerReachability.Online(route(chosen)), failures = 0, retryAtMs = 0L) }
                 onAddressChosen(serverId, chosen)
                 Log.i(tag, "server=$serverId route=${route(chosen)}")
+                InAppLogger.info("Network/MediaServers", "server=$serverId route=${route(chosen)}")
             } else {
                 update(serverId) {
                     val failures = it.failures + 1
@@ -227,6 +229,7 @@ internal class JellyfinProvider(
                     )
                 }
                 Log.w(tag, "server=$serverId unreachable on ${candidates.size} addresses")
+                InAppLogger.warn("Network/MediaServers", "server=$serverId unreachable on ${candidates.size} addresses")
             }
             chosen
         }
@@ -789,6 +792,7 @@ internal class JellyfinProvider(
             sessions[sessionKey(ref.serverId, itemId)] = Session(itemId, first, playSessionId, method)
         }
         Log.i(tag, "plan server=${ref.serverId} route=$route options=${result.size}")
+        InAppLogger.info("Network/MediaServers", "plan server=${ref.serverId} route=$route options=${result.size}")
         return result
     }
 

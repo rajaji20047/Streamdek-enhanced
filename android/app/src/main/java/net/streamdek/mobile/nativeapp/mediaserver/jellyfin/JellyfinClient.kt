@@ -1,4 +1,5 @@
 package net.streamdek.mobile.nativeapp.mediaserver.jellyfin
+import net.streamdek.mobile.nativeapp.InAppLogger
 
 import com.google.gson.Gson
 import android.util.Log
@@ -134,18 +135,21 @@ internal class JellyfinClient(
                 if (response.code == 401 || response.code == 403) throw UnauthorizedException()
                 if (!response.isSuccessful) {
                     Log.w(tag, "$method ${logPath(path)} answered ${response.code}")
+                    InAppLogger.warn("Network/MediaServers", "$method ${logPath(path)} answered ${response.code}")
                     return@use Result.failure(StatusException(response.code))
                 }
                 if (type == null) return@use Result.success(null)
                 val text = response.body?.charStream() ?: return@use Result.success(null)
                 Result.success(runCatching { gson.fromJson(text, type) }.onFailure {
                     Log.w(tag, "$method ${logPath(path)} returned something unreadable")
+                    InAppLogger.warn("Network/MediaServers", "$method ${logPath(path)} returned something unreadable")
                 }.getOrNull())
             }
         } catch (error: UnauthorizedException) {
             throw error
         } catch (error: IOException) {
             Log.w(tag, "$method ${logPath(path)} failed: ${error.javaClass.simpleName}")
+            InAppLogger.warn("Network/MediaServers", "$method ${logPath(path)} failed: ${error.javaClass.simpleName}")
             Result.failure(error)
         }
     }
@@ -268,7 +272,10 @@ internal class JellyfinClient(
                     if (!reply.address.isNullOrBlank()) found.putIfAbsent(id, reply)
                 }
             }
-        }.onFailure { Log.w(tag, "discovery failed: ${it.javaClass.simpleName}") }
+        }.onFailure {
+          Log.w(tag, "discovery failed: ${it.javaClass.simpleName}")
+          InAppLogger.warn("Network/MediaServers", "discovery failed: ${it.javaClass.simpleName}")
+        }
         found.values.toList()
     }
 
@@ -297,11 +304,13 @@ internal class JellyfinClient(
                 if (response.code == 401 || response.code == 403) throw UnauthorizedException()
                 if (!response.isSuccessful) {
                     Log.w(tag, "emby connect ${request.url.encodedPath} answered ${response.code}")
+                    InAppLogger.warn("Network/MediaServers", "emby connect ${request.url.encodedPath} answered ${response.code}")
                     return@use null
                 }
                 response.body?.charStream()?.let { gson.fromJson(it, type) }
             }
-        }.onFailure { if (it is UnauthorizedException) throw it; Log.w(tag, "emby connect failed: ${it.javaClass.simpleName}") }.getOrNull()
+        }.onFailure { if (it is UnauthorizedException) throw it; Log.w(tag, "emby connect failed: ${it.javaClass.simpleName}")
+        InAppLogger.warn("Network/MediaServers", "emby connect failed: ${it.javaClass.simpleName}") }.getOrNull()
     }
 
     /** Signs in to Emby Connect. Null when it could not be reached; throws [UnauthorizedException] when it refused. */

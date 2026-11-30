@@ -2942,6 +2942,7 @@ class StreamDekApiClient(context: Context? = null) {
         val destination = File(directory, "${url.hashCode().toUInt().toString(16)}.m3u8")
         destination.writeText(sanitized, Charsets.UTF_8)
         android.util.Log.d("StreamDekHls", "Prepared subtitle-safe HLS master ${destination.name} from $url")
+        InAppLogger.debug("Streams/Resolver", "Prepared subtitle-safe HLS master ${destination.name} from $url")
         destination.absolutePath
       }
     }

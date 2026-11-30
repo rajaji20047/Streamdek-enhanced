@@ -1,4 +1,5 @@
 package net.streamdek.mobile.usenet
+import net.streamdek.mobile.nativeapp.InAppLogger
 
 import android.util.Log
 import java.io.BufferedInputStream
@@ -203,5 +204,6 @@ class NntpConnectionPool(private val servers: List<NntpServer>, private val size
         (drained + all).forEach { runCatching { it.close() } }
         all.clear()
         Log.i("StreamDekUsenet", "Closed news server connections")
+        InAppLogger.info("Streams/Usenet", "Closed news server connections")
     }
 }

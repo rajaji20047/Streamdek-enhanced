@@ -401,7 +401,10 @@ internal object CloudStreamSourcePrefs {
   /** The switch-shaped contents of every candidate store, for [recordCsSourceVisit]. */
   fun snapshot(context: Context): Map<String, Map<String, Any>> = runCatching {
     candidateStores(context).associateWith { store -> switches(context, store) }
-  }.onFailure { Log.w(TAG, "Could not read extension preferences", it) }.getOrDefault(emptyMap())
+  }.onFailure {
+    Log.w(TAG, "Could not read extension preferences", it)
+    InAppLogger.warn("Plugins/Settings", "Could not read extension preferences" + " — it?.javaClass?.simpleName")
+  }.getOrDefault(emptyMap())
 
   fun switches(context: Context, store: String): Map<String, Any> =
     prefs(context, store).all.mapNotNull { (key, raw) -> csSwitchValue(raw)?.let { key to raw!! } }.toMap()

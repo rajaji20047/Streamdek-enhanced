@@ -147,7 +147,10 @@ internal class SkyStreamMainApi(
     var found = false
     list.objects().take(MAX_STREAMS).forEach { stream ->
       val link = runCatching { toExtractorLink(stream) }
-        .onFailure { Log.w(TAG, "$name: unusable stream ${stream.optString("url").take(80)}", it) }
+        .onFailure {
+          Log.w(TAG, "$name: unusable stream ${stream.optString("url").take(80)}", it)
+          InAppLogger.warn("Addons/SkyStream", "$name: unusable stream ${stream.optString("url").take(80)}" + " — it?.javaClass?.simpleName")
+        }
         .getOrNull() ?: return@forEach
       callback(link)
       found = true

@@ -1,4 +1,5 @@
 package net.streamdek.mobile.nativeapp.mediaserver
+import net.streamdek.mobile.nativeapp.InAppLogger
 
 import android.content.SharedPreferences
 import android.util.Log
@@ -161,7 +162,8 @@ class MediaBrowserAccounts internal constructor(
     suspend fun refresh(force: Boolean) {
         val key = host.scopeKey() ?: return
         runCatching { syncWithCloud(key) }
-            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w(tag, "$providerId sync failed: ${it.javaClass.simpleName}") }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w(tag, "$providerId sync failed: ${it.javaClass.simpleName}")
+            InAppLogger.warn("Network/MediaServers", "$providerId sync failed: ${it.javaClass.simpleName}") }
         if (provider.accounts().isEmpty()) {
             publish()
             return
@@ -176,6 +178,7 @@ class MediaBrowserAccounts internal constructor(
         } catch (error: Exception) {
             if (error is kotlinx.coroutines.CancellationException) throw error
             Log.w(tag, "$providerId refresh failed: ${error.javaClass.simpleName}")
+            InAppLogger.warn("Network/MediaServers", "$providerId refresh failed: ${error.javaClass.simpleName}")
         } finally {
             _state.update { it.copy(refreshing = false) }
             publish()

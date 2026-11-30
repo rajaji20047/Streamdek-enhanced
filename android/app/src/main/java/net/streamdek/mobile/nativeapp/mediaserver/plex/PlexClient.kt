@@ -1,4 +1,5 @@
 package net.streamdek.mobile.nativeapp.mediaserver.plex
+import net.streamdek.mobile.nativeapp.InAppLogger
 
 import com.google.gson.Gson
 import android.util.Log
@@ -75,17 +76,22 @@ internal class PlexClient(
                 if (response.code == 401 || response.code == 403) throw UnauthorizedException()
                 if (!response.isSuccessful) {
                     Log.w("StreamDekPlex", "GET $path answered ${response.code}")
+                    InAppLogger.warn("Network/MediaServers", "GET $path answered ${response.code}")
                     return@use null
                 }
                 val body = response.body?.charStream() ?: return@use null
                 runCatching { gson.fromJson(body, PlexEnvelope::class.java)?.container }
-                    .onFailure { Log.w("StreamDekPlex", "GET $path returned something unreadable") }
+                    .onFailure {
+                      Log.w("StreamDekPlex", "GET $path returned something unreadable")
+                      InAppLogger.warn("Network/MediaServers", "GET $path returned something unreadable")
+                    }
                     .getOrNull()
             }
         } catch (error: UnauthorizedException) {
             throw error
         } catch (error: IOException) {
             Log.w("StreamDekPlex", "GET $path failed: ${error.javaClass.simpleName}")
+            InAppLogger.warn("Network/MediaServers", "GET $path failed: ${error.javaClass.simpleName}")
             null
         }
     }
@@ -105,7 +111,10 @@ internal class PlexClient(
                 .apply { if (method != "GET") method(method, ByteArray(0).toRequestBody(null)) }
                 .build()
             runCatching { http.newCall(request).execute().use { it.isSuccessful } }
-                .onFailure { Log.w("StreamDekPlex", "$path failed: ${it.javaClass.simpleName}") }
+                .onFailure {
+                  Log.w("StreamDekPlex", "$path failed: ${it.javaClass.simpleName}")
+                  InAppLogger.warn("Network/MediaServers", "$path failed: ${it.javaClass.simpleName}")
+                }
                 .getOrDefault(false)
         }
 
