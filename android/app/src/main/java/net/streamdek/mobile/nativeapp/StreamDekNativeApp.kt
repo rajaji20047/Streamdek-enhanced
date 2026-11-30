@@ -6016,7 +6016,23 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         val resolved = supervisorScope {
           requests.map { item ->
             async {
-              val logo = apiClient.fetchDetails(item.type, item.id, item.title, item.year, providerOwned = item.sourceAddonId != null).getOrNull()?.titleLogo?.takeIf { it.isNotBlank() }
+              // First try: the raw id. Second try, only when that finds no logo and
+              // the add-on owns this item: the add-on's meta carries the canonical
+              // TMDB/IMDb id that fetchDetails recognizes — the same id the details
+              // page uses. Without this, an add-on item whose raw id is not recognized
+              // never gets a logo until its details page is visited, so the hero would
+              // show text where the details page shows an image.
+              var logo = apiClient.fetchDetails(item.type, item.id, item.title, item.year, providerOwned = item.sourceAddonId != null).getOrNull()?.titleLogo?.takeIf { it.isNotBlank() }
+              if (logo == null && item.sourceAddonId != null) {
+                val addon = uiState.addons.firstOrNull { it.id == item.sourceAddonId }
+                if (addon != null) {
+                  val meta = apiClient.fetchAddonMeta(uiState.session, uiState.activeProfileId, addon, item.type, item.id).getOrNull()
+                  val lookupId = meta?.tmdbId?.let { "tmdb:$it" } ?: meta?.imdbId
+                  if (!lookupId.isNullOrBlank()) {
+                    logo = apiClient.fetchDetails(item.type, lookupId, item.title, item.year, providerOwned = true).getOrNull()?.titleLogo?.takeIf { it.isNotBlank() }
+                  }
+                }
+              }
               homeHeroMediaKey(item) to logo
             }
           }.awaitAll().toMap()
