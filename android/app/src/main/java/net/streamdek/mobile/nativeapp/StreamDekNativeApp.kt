@@ -414,6 +414,7 @@ import net.streamdek.mobile.nativeapp.mediaserver.MediaServerDownloadIssue
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerReference
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerResume
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerUiState
+import net.streamdek.mobile.nativeapp.mediaserver.MediaServerWatchMutations
 import net.streamdek.mobile.nativeapp.mediaserver.plex.PlexClientIdentity
 import net.streamdek.mobile.nativeapp.mediaserver.plex.PlexProvider
 import org.json.JSONArray
@@ -4125,6 +4126,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     identity = { mediaServerClientIdentity() },
     labels = { mediaServerLabels },
   )
+  private val mediaServerWatchMutations = MediaServerWatchMutations()
   private val mediaServerPrefs by lazy { application.durableSettingsPreferences("streamdek_media_servers") }
 
   private fun mediaServerClientIdentity(): PlexClientIdentity {
@@ -4238,7 +4240,18 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     }
     mediaServerContinueJob = viewModelScope.launch {
       val fetched = perMediaServerProvider(12_000) { it.continueWatching() }
-      uiState = uiState.withMediaServer { it.copy(continueWatching = mergeMediaServerResume(it.continueWatching, fetched)) }
+      val scope = activeOwnerKey() ?: GUEST_OWNER_KEY
+      uiState = uiState.withMediaServer { state ->
+        state.copy(continueWatching = mergeMediaServerResume(state.continueWatching, fetched).filterNot { resume ->
+          val ref = MediaServerReference.decode(resume.item.id) ?: return@filterNot false
+          val episode = if (resume.item.resumeSeasonNumber != null && resume.item.resumeEpisodeNumber != null) {
+            MediaServerEpisode(resume.item.resumeSeasonNumber, resume.item.resumeEpisodeNumber)
+          } else {
+            null
+          }
+          mediaServerWatchMutations.isHidden(ref, episode, scope)
+        })
+      }
     }
   }
 
@@ -12049,7 +12062,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       val episode = if (item.resumeSeasonNumber != null && item.resumeEpisodeNumber != null) MediaServerEpisode(item.resumeSeasonNumber, item.resumeEpisodeNumber) else null
       if (episode != null) showMediaServerEpisodeWatched(item.id, listOf(episode), true)
       uiState = uiState.withMediaServer { state -> state.copy(continueWatching = state.continueWatching.filterNot { it.item.id == item.id }) }
-      mediaServerAction(ref) { it.setWatched(ref, episode, true) }
+      mediaServerAction(ref) { mediaServerWatchMutations.setWatched(it, ref, episode, true, activeOwnerKey() ?: GUEST_OWNER_KEY) }
       return
     }
     val ownerKey = activeOwnerKey() ?: return
@@ -12159,7 +12172,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     MediaServerReference.decode(detail.id)?.let { ref ->
       val target = MediaServerEpisode(episode.seasonNumber, episode.episodeNumber)
       showMediaServerEpisodeWatched(detail.id, listOf(target), !currentlyWatched)
-      mediaServerAction(ref) { it.setWatched(ref, target, !currentlyWatched) }
+      mediaServerAction(ref) { mediaServerWatchMutations.setWatched(it, ref, target, !currentlyWatched, activeOwnerKey() ?: GUEST_OWNER_KEY) }
       return
     }
     val ownerKey = activeOwnerKey() ?: return
