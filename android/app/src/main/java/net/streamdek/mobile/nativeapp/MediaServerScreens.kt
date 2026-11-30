@@ -857,6 +857,10 @@ internal fun LibraryTab(
             }
           }
           LibrarySection.Downloads -> {
+            // The pager pre-composes the neighbouring page, so the marker only counts while this
+            // section is the one on screen — otherwise a download finishing while browsing
+            // Continue would hide the card for a Downloads page nobody is looking at.
+            if (currentSection == LibrarySection.Downloads) MarkDownloadsScreenVisible()
             if (downloadsFiltered.isEmpty()) {
               item(key = "library-downloads-empty") {
                 LibraryEmptyState(

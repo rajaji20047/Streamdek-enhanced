@@ -100,7 +100,11 @@ internal object DownloadNotifications {
   private fun onStateChanged(context: Context, download: Download) {
     val id = download.request.id
     when (download.state) {
-      Download.STATE_COMPLETED -> post(context, id, completed(context, download))
+      // The system notification below is untouched; the in-app card listens on the same event.
+      Download.STATE_COMPLETED -> {
+        DownloadReadyBus.emit(StreamDekDownloads.entryOf(download))
+        post(context, id, completed(context, download))
+      }
       Download.STATE_FAILED -> post(context, id, failed(context, download))
       Download.STATE_STOPPED -> post(context, id, paused(context, download))
       // Running again, or on its way out: the ongoing notification or nothing at all says so now.

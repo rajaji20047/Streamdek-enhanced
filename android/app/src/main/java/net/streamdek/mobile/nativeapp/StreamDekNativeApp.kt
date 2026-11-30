@@ -15596,6 +15596,8 @@ private fun StreamDekNativeAppContent(
   val context = androidx.compose.ui.platform.LocalContext.current.applicationContext as Application
   val viewModel = viewModel<NativeAppViewModel>(factory = NativeAppViewModelFactory(context))
   val uiState = viewModel.uiState
+  // A Downloads screen is open while this is non-zero; the ready-to-watch card hides then.
+  val downloadsVisibleCount by DownloadReadyBus.visibleCount.collectAsState()
   val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
   val requestNotificationPermission = rememberNotificationPermissionRequest()
   LaunchedEffect(uiState.session?.user?.uid, uiState.activeProfileId, uiState.playbackProgressRecords, uiState.localResumeEntries, uiState.watchedEpisodeRevision) {
@@ -15864,20 +15866,31 @@ private fun StreamDekNativeAppContent(
           }
           // Sits above the scene rather than inside it so it reads the same over the launch screen,
           // the player and the home grid — the three places a premium service can refuse a source.
-          AppNoticeStack(
-            notices = buildList {
-              uiState.playbackNotice?.takeIf { it.isNotBlank() }?.let {
-                add(AppNotice("playback", "Premium service declined this source", it, AppNoticeTone.Warning, viewModel::clearPlaybackNotice))
-              }
-              uiState.errorMessage?.takeIf { it.isNotBlank() }?.let {
-                add(AppNotice("error", "Something went wrong", it, AppNoticeTone.Error, viewModel::clearTransientMessage))
-              }
-              uiState.infoMessage?.takeIf { it.isNotBlank() }?.let {
-                add(AppNotice("info", null, it, AppNoticeTone.Info, viewModel::clearTransientMessage))
-              }
-            },
-            modifier = Modifier.align(Alignment.TopCenter),
-          )
+          // One top-of-screen stack for both: the app notices first, the ready-to-watch card
+          // right after, so the card never covers a notice.
+          Column(
+            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().widthIn(max = 560.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            AppNoticeStack(
+              notices = buildList {
+                uiState.playbackNotice?.takeIf { it.isNotBlank() }?.let {
+                  add(AppNotice("playback", "Premium service declined this source", it, AppNoticeTone.Warning, viewModel::clearPlaybackNotice))
+                }
+                uiState.errorMessage?.takeIf { it.isNotBlank() }?.let {
+                  add(AppNotice("error", "Something went wrong", it, AppNoticeTone.Error, viewModel::clearTransientMessage))
+                }
+                uiState.infoMessage?.takeIf { it.isNotBlank() }?.let {
+                  add(AppNotice("info", null, it, AppNoticeTone.Info, viewModel::clearTransientMessage))
+                }
+              },
+            )
+            DownloadReadyNoticeHost(
+              downloadsVisible = downloadsVisibleCount > 0,
+              onPlay = { viewModel.playDownload(it) },
+              modifier = Modifier.padding(horizontal = 14.dp),
+            )
+          }
         }
       }
     }
@@ -29590,6 +29603,8 @@ private fun DownloadsSettingsSummary(
   onPlay: (DownloadEntry) -> Unit,
   onOpenDetails: (DownloadEntry) -> Unit,
 ) {
+  // While this screen is open the ready-to-watch card stays hidden; the row chip says it instead.
+  MarkDownloadsScreenVisible()
   // Once a second, so the speed and time left move like a live reading rather than in jumps.
   LaunchedEffect(Unit) {
     while (true) {
@@ -29678,6 +29693,8 @@ private fun DownloadsSettingsSummary(
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = if (download.state == DownloadState.DOWNLOADING) FontWeight.SemiBold else null,
                   )
+                  // 4 s after this download finishes, once per id — the card stays hidden here.
+                  DownloadReadyChip(visible = rememberDownloadCompletionCue(download.id))
                 }
                 if (download.state == DownloadState.COMPLETED) {
                   IconButton(onClick = { onPlay(download) }) { Icon(Icons.Rounded.PlayArrow, "Play download", tint = MaterialTheme.colorScheme.primary) }
