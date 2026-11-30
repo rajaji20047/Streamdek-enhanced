@@ -90,6 +90,38 @@ internal class MediaServerVault(private val context: Context, private val gson: 
         prefs().edit().remove(keyFor(scope)).apply()
     }
 
+    /** A queued server download's auth headers, encrypted; empty when never saved or undecryptable. */
+    fun downloadHeaders(id: String): Map<String, String> {
+        val stored = prefs().getString("download:$id", null)?.takeIf { it.isNotBlank() } ?: return emptyMap()
+        val plain = runCatching { decrypt(stored) }.getOrNull() ?: return emptyMap()
+        @Suppress("UNCHECKED_CAST")
+        return runCatching { gson.fromJson(plain, Map::class.java) as Map<String, String> }.getOrNull().orEmpty()
+    }
+
+    /** What a queued server download was of, for re-resolving an expired URL; null when never saved. */
+    fun downloadSource(id: String): String? {
+        val stored = prefs().getString("downloadSource:$id", null)?.takeIf { it.isNotBlank() } ?: return null
+        return runCatching { decrypt(stored) }.getOrNull()
+    }
+
+    /**
+     * Stores a server download's headers. Throws when the vault cannot encrypt or write, so the
+     * caller knows the download cannot survive a restart on the vault alone.
+     */
+    fun saveDownload(id: String, headers: Map<String, String>) {
+        val encrypted = encrypt(gson.toJson(headers))
+        if (!prefs().edit().putString("download:$id", encrypted).commit()) throw IllegalStateException("Could not save download headers.")
+    }
+
+    fun saveDownloadSource(id: String, json: String) {
+        val encrypted = encrypt(json)
+        if (!prefs().edit().putString("downloadSource:$id", encrypted).commit()) throw IllegalStateException("Could not save download source.")
+    }
+
+    fun removeDownload(id: String) {
+        prefs().edit().remove("download:$id").remove("downloadSource:$id").apply()
+    }
+
     /** Everything, for sign-out. */
     fun clear() {
         prefs().edit().clear().apply()

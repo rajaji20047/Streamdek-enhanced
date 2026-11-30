@@ -409,6 +409,8 @@ import net.streamdek.mobile.nativeapp.mediaserver.MediaServerManager
 import net.streamdek.mobile.nativeapp.mediaserver.inServerOrder
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerPlaybackContext
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerPlaybackState
+import net.streamdek.mobile.nativeapp.mediaserver.MediaServerDownloadException
+import net.streamdek.mobile.nativeapp.mediaserver.MediaServerDownloadIssue
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerReference
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerResume
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerUiState
@@ -1924,6 +1926,14 @@ private val liveMediaTypes = setOf("sport", "sports", "channel", "live", "iptv",
 /** Stable id for a Media3 download derived from the stream's URL, so re-downloading the
  * same source resumes/reuses the same entry instead of creating a duplicate. */
 private fun downloadIdFor(stream: AddonStream): String = "dl:" + (stream.url ?: "").hashCode().toUInt().toString(16)
+
+/** Stable id for a server download, from the title rather than its URL — a server's play URLs
+ * expire, so a URL hash would orphan the entry on the next attempt. */
+private fun serverDownloadIdFor(ref: MediaServerReference, episode: EpisodeItem?): String {
+  val raw = listOf(ref.provider, ref.serverId, ref.itemKey, episode?.seasonNumber?.toString().orEmpty(), episode?.episodeNumber?.toString().orEmpty()).joinToString(":")
+  val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+  return "dl:ms:" + digest.joinToString("") { "%02x".format(it) }.take(32)
+}
 
 /**
  * Marks a stream as coming from the offline download cache. Only Media3's data source chain can
@@ -9884,16 +9894,20 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   }
 
   /** Only streams playable through Media3 with a plain HTTP(S) URL can be downloaded - no
-   * torrent-only (`infoHash`) streams, and never live channels (there's no finite file). */
+   * torrent-only (`infoHash`) streams, and never live channels (there's no finite file). A media
+   * server's source downloads through [downloadStream]'s server branch, which fetches the
+   * original file with the server's own credentials. */
   fun isDownloadEligible(stream: AddonStream, isLive: Boolean): Boolean =
-    // Not a media server's source: the download manager does not carry the server's credentials,
-    // and the file is already the viewer's own, a tap away on their network.
-    uiState.downloadsEnabled && !isLive && !stream.addonId.startsWith(MediaServerReference.SOURCE_PREFIX) &&
+    uiState.downloadsEnabled && !isLive &&
       stream.infoHash.isNullOrBlank() && !stream.url.isNullOrBlank() &&
       (stream.url.startsWith("http://", ignoreCase = true) || stream.url.startsWith("https://", ignoreCase = true))
 
   fun downloadStream(stream: AddonStream, title: String) {
     if (!isDownloadEligible(stream, isLive = false)) return
+    if (stream.addonId.startsWith(MediaServerReference.SOURCE_PREFIX)) {
+      downloadServerStream(stream, title)
+      return
+    }
     viewModelScope.launch {
       val detail = uiState.detail
       val episode = uiState.selectedEpisode
@@ -9922,6 +9936,73 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         ),
         mimeType = mime,
         headers = resolvedStream.requestHeaders,
+      )
+      val notice = runCatching { strings.getString(R.string.notice_downloading_title, title) }.getOrDefault("Downloading $title")
+      uiState = uiState.copy(infoMessage = notice)
+      refreshDownloads()
+    }
+  }
+
+  /**
+   * A media server title's original file, via the provider — the URL in the sources list is a
+   * play URL (often a transcode), not the file, and the download manager needs the server's
+   * credentials, which travel in the request headers and the vault.
+   */
+  private fun downloadServerStream(stream: AddonStream, title: String) {
+    viewModelScope.launch {
+      val detail = uiState.detail
+      val episode = uiState.selectedEpisode
+      val ref = MediaServerReference.decode(detail?.id)
+      val provider = ref?.let { mediaServers.providerFor(it) }
+      if (ref == null || provider == null) {
+        uiState = uiState.copy(infoMessage = runCatching { strings.getString(R.string.download_server_unavailable) }.getOrDefault("The server does not permit this download."))
+        return@launch
+      }
+      val result = runCatching { provider.download(ref, episode.asMediaServerEpisode()) }.getOrNull()
+      val download = result?.getOrNull()
+      if (download == null) {
+        val issue = (result?.exceptionOrNull() as? MediaServerDownloadException)?.issue
+        val res = when (issue) {
+          MediaServerDownloadIssue.PermissionDenied -> R.string.download_server_permission_denied
+          MediaServerDownloadIssue.Unsupported, MediaServerDownloadIssue.MissingFile -> R.string.download_server_format_unsupported
+          else -> R.string.download_server_unavailable
+        }
+        uiState = uiState.copy(infoMessage = runCatching { strings.getString(res) }.getOrDefault("The server does not permit this download."))
+        return@launch
+      }
+      val id = serverDownloadIdFor(ref, episode)
+      // The vault copy is what a later re-resolve reads; the request itself already carries the
+      // headers, so a vault failure only loses that future, never the download.
+      runCatching {
+        mediaServers.downloadVault()?.let { vault ->
+          vault.saveDownload(id, download.headers)
+          vault.saveDownloadSource(
+            id,
+            JSONObject().put("provider", ref.provider).put("serverId", ref.serverId).put("itemKey", ref.itemKey)
+              .put("season", episode?.seasonNumber).put("episode", episode?.episodeNumber).toString(),
+          )
+        }
+      }.onFailure { InAppLogger.warn("App/Downloads", "Could not store server download credentials — " + (it?.javaClass?.simpleName ?: "?")) }
+      StreamDekDownloads.startDownload(
+        id = id,
+        url = download.url,
+        media = DownloadMedia(
+          mediaId = detail?.id.orEmpty(),
+          mediaType = detail?.type ?: "movie",
+          title = detail?.title?.takeIf { it.isNotBlank() } ?: title,
+          year = detail?.year,
+          poster = detail?.poster,
+          backdrop = detail?.backdrop,
+          titleLogo = detail?.titleLogo,
+          seasonNumber = episode?.seasonNumber,
+          episodeNumber = episode?.episodeNumber,
+          episodeTitle = episode?.name,
+          runtimeMinutes = episode?.runtime ?: detail?.runtimeMinutes,
+        ),
+        mimeType = download.mimeType,
+        headers = download.headers,
+        serverDownload = true,
+        downloadOwner = uiState.activeProfileId,
       )
       val notice = runCatching { strings.getString(R.string.notice_downloading_title, title) }.getOrDefault("Downloading $title")
       uiState = uiState.copy(infoMessage = notice)

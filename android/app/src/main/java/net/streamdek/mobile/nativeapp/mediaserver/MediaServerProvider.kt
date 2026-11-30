@@ -47,6 +47,14 @@ interface MediaServerProvider {
     /** Direct Play, then Direct Stream, then Transcode: the order is the decision. */
     suspend fun streams(ref: MediaServerReference, episode: MediaServerEpisode?, context: MediaServerPlaybackContext): List<AddonStream>
 
+    /**
+     * The title's original file for offline download, with the credentials the download
+     * manager needs to fetch it. The default refuses: a provider that offers no original
+     * file (Emby) never pretends to.
+     */
+    suspend fun download(ref: MediaServerReference, episode: MediaServerEpisode?): Result<MediaServerDownload> =
+        Result.failure(MediaServerDownloadException(MediaServerDownloadIssue.Unsupported))
+
     suspend fun progress(ref: MediaServerReference, episode: MediaServerEpisode?): MediaServerProgress?
     suspend fun seriesProgress(ref: MediaServerReference): List<MediaServerEpisodeProgress>
 

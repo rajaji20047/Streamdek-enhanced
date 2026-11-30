@@ -141,11 +141,13 @@ object StreamDekDownloads {
     media: DownloadMedia,
     mimeType: String? = null,
     headers: Map<String, String> = emptyMap(),
+    serverDownload: Boolean = false,
+    downloadOwner: String? = null,
   ) {
     val resolvedMime = mimeType?.takeIf { it.isNotBlank() } ?: inferMimeType(url)
     val request = DownloadRequest.Builder(id, android.net.Uri.parse(url))
       .apply { if (!resolvedMime.isNullOrBlank()) setMimeType(resolvedMime) }
-      .setData(encodeMedia(media, headers).toByteArray(Charsets.UTF_8))
+      .setData(encodeMedia(media, headers, serverDownload, downloadOwner).toByteArray(Charsets.UTF_8))
       .build()
     DownloadService.sendAddDownload(appContext, StreamDekDownloadService::class.java, request, true)
   }
@@ -194,7 +196,7 @@ object StreamDekDownloads {
    * The media record is stashed in [DownloadRequest.data] at download time - Media3's request
    * model has no fields of its own for any of this, and `data` is exactly what it exposes for it.
    */
-  private fun encodeMedia(media: DownloadMedia, headers: Map<String, String> = emptyMap()): String = JSONObject()
+  private fun encodeMedia(media: DownloadMedia, headers: Map<String, String> = emptyMap(), serverDownload: Boolean = false, downloadOwner: String? = null): String = JSONObject()
     .put("v", MEDIA_DATA_VERSION)
     .put("mediaId", media.mediaId)
     .put("mediaType", media.mediaType)
@@ -211,6 +213,8 @@ object StreamDekDownloads {
       if (headers.isNotEmpty()) {
         put("headers", JSONObject(headers))
       }
+      if (serverDownload) put("serverDownload", true)
+      if (!downloadOwner.isNullOrBlank()) put("downloadOwner", downloadOwner)
     }
     .toString()
 

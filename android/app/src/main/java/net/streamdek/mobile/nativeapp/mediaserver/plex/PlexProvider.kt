@@ -7,6 +7,10 @@ import net.streamdek.mobile.nativeapp.AddonStream
 import net.streamdek.mobile.nativeapp.EpisodeItem
 import net.streamdek.mobile.nativeapp.MediaDetail
 import net.streamdek.mobile.nativeapp.MediaItem
+import net.streamdek.mobile.nativeapp.StreamDekDownloads
+import net.streamdek.mobile.nativeapp.mediaserver.MediaServerDownload
+import net.streamdek.mobile.nativeapp.mediaserver.MediaServerDownloadException
+import net.streamdek.mobile.nativeapp.mediaserver.MediaServerDownloadIssue
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerEpisode
 import net.streamdek.mobile.nativeapp.mediaserver.DiscoveredMediaServer
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerAuth
@@ -714,6 +718,28 @@ internal class PlexProvider(
                 )
             }
         }
+    }
+
+    /**
+     * The title's original file: the first version's first part, served by its direct-play
+     * URL — never a transcode or universal (HLS) URL, which has no finite file to save.
+     */
+    override suspend fun download(ref: MediaServerReference, episode: MediaServerEpisode?): Result<MediaServerDownload> {
+        val ratingKey = playableKey(ref, episode) ?: return Result.failure(MediaServerDownloadException(MediaServerDownloadIssue.Unavailable))
+        val endpoint = endpoint(ref.serverId) ?: return Result.failure(MediaServerDownloadException(MediaServerDownloadIssue.Unavailable))
+        val meta = metadataFor(ref.serverId, ratingKey, force = true) ?: return Result.failure(MediaServerDownloadException(MediaServerDownloadIssue.Unavailable))
+        val part = meta.media.orEmpty().firstNotNullOfOrNull { it.parts.orEmpty().firstOrNull() }
+            ?: return Result.failure(MediaServerDownloadException(MediaServerDownloadIssue.MissingFile))
+        val partKey = part.key ?: return Result.failure(MediaServerDownloadException(MediaServerDownloadIssue.MissingFile))
+        val headers = endpoint.accessToken?.let { mapOf(MediaServerAuth.TOKEN_HEADER to it) }.orEmpty()
+        return Result.success(
+            MediaServerDownload(
+                url = PlexPlaybackUrls.directPlay(endpoint.uri, partKey),
+                headers = headers,
+                mimeType = part.container?.let { StreamDekDownloads.inferMimeType("file.$it") },
+                contentLength = part.size,
+            )
+        )
     }
 
     private fun progressOf(meta: PlexMetadata): MediaServerProgress? {

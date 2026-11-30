@@ -7,6 +7,10 @@ import net.streamdek.mobile.nativeapp.AddonStream
 import net.streamdek.mobile.nativeapp.EpisodeItem
 import net.streamdek.mobile.nativeapp.MediaDetail
 import net.streamdek.mobile.nativeapp.MediaItem
+import net.streamdek.mobile.nativeapp.StreamDekDownloads
+import net.streamdek.mobile.nativeapp.mediaserver.MediaServerDownload
+import net.streamdek.mobile.nativeapp.mediaserver.MediaServerDownloadException
+import net.streamdek.mobile.nativeapp.mediaserver.MediaServerDownloadIssue
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerEpisode
 import net.streamdek.mobile.nativeapp.mediaserver.DiscoveredMediaServer
 import net.streamdek.mobile.nativeapp.mediaserver.JELLYFIN_PROVIDER_ID
@@ -794,6 +798,38 @@ internal class JellyfinProvider(
         Log.i(tag, "plan server=${ref.serverId} route=$route options=${result.size}")
         InAppLogger.info("Network/MediaServers", "plan server=${ref.serverId} route=$route options=${result.size}")
         return result
+    }
+
+    /**
+     * The title's original file, from the server's `/Videos/{id}/Download` endpoint — the same
+     * file Direct Play streams, never a transcode or HLS playlist. Emby rides this provider
+     * too, but official 2.2.10 offers no download there, so this refuses for the Emby flavor.
+     */
+    override suspend fun download(ref: MediaServerReference, episode: MediaServerEpisode?): Result<MediaServerDownload> {
+        if (flavor != MediaBrowserFlavor.Jellyfin) return Result.failure(MediaServerDownloadException(MediaServerDownloadIssue.Unsupported))
+        val itemId = playableId(ref, episode) ?: return Result.failure(MediaServerDownloadException(MediaServerDownloadIssue.Unavailable))
+        val endpoint = endpoint(ref.serverId) ?: return Result.failure(MediaServerDownloadException(MediaServerDownloadIssue.Unavailable))
+        val user = userId(ref.serverId) ?: return Result.failure(MediaServerDownloadException(MediaServerDownloadIssue.Unavailable))
+        // The server's own download gate: a user it does not allow to download gets PermissionDenied.
+        val policy = runCatching { client.user(endpoint, user) }.getOrNull()?.policy
+        if (policy?.getEnableContentDownloading() == false) return Result.failure(MediaServerDownloadException(MediaServerDownloadIssue.PermissionDenied))
+        val info = runCatching {
+            client.post(endpoint, "/Items/$itemId/PlaybackInfo", mapOf("UserId" to user, "AutoOpenLiveStream" to false), JellyfinPlaybackInfo::class.java, mapOf("userId" to user))
+        }.getOrNull()
+        val sources = info?.mediaSources?.takeIf { it.isNotEmpty() }
+            ?: itemFor(ref.serverId, itemId, force = true)?.mediaSources.orEmpty()
+        val source = sources.firstOrNull { it.supportsDirectPlay == true } ?: sources.firstOrNull()
+            ?: return Result.failure(MediaServerDownloadException(MediaServerDownloadIssue.MissingFile))
+        val base = endpoint.baseUrl.trimEnd('/')
+        val headers = endpoint.token?.let { mapOf(client.mediaHeaderFor(it)) }.orEmpty()
+        return Result.success(
+            MediaServerDownload(
+                url = "$base/Videos/$itemId/Download",
+                headers = headers,
+                mimeType = source.container?.let { StreamDekDownloads.inferMimeType("file.$it") },
+                contentLength = source.size,
+            )
+        )
     }
 
     private fun hlsUrl(

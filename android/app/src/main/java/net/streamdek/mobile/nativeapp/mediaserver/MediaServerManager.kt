@@ -337,6 +337,9 @@ class MediaServerManager internal constructor(
 
     fun providerFor(ref: MediaServerReference): MediaServerProvider? = providers[ref.provider]
 
+    /** The vault server downloads store their credentials in; null without a context. */
+    fun downloadVault(): MediaServerVault? = vault
+
     /** Every provider with something linked, for merged reads (search, continue watching, Home). */
     fun activeProviders(): List<MediaServerProvider> = buildList {
         if (_state.value.navigationVisible || _state.value.linked) add(plex)
