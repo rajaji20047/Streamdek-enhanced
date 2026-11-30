@@ -21,7 +21,6 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.View
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -1025,15 +1024,23 @@ fun NativePlayerScreen(
     onSelectLiveChannel(channel)
   }
 
-  BackHandler {
-    when {
-      showFavouriteDrawer -> showFavouriteDrawer = false
-      showLiveChannels -> showLiveChannels = false
-      channelSwitchLoading -> onCancelChannelSwitch()
-      session.isLive && channelSwitchFallbackAvailable && !error.isNullOrBlank() -> onCancelChannelSwitch()
-      // Back out of the episode browser to the picture, not out of the player.
-      activePanel == PlayerPanel.Episodes -> activePanel = PlayerPanel.None
-      !controlsLocked -> closePlayer()
+  // Predictive, like the resolving screen: a plain BackHandler here is the topmost
+  // callback during playback, and the system cannot animate a gesture whose topmost
+  // callback is not predictive, so the gesture felt abrupt instead of seamless.
+  PredictiveBackHandler { progress ->
+    try {
+      progress.collect { }
+      when {
+        showFavouriteDrawer -> showFavouriteDrawer = false
+        showLiveChannels -> showLiveChannels = false
+        channelSwitchLoading -> onCancelChannelSwitch()
+        session.isLive && channelSwitchFallbackAvailable && !error.isNullOrBlank() -> onCancelChannelSwitch()
+        // Back out of the episode browser to the picture, not out of the player.
+        activePanel == PlayerPanel.Episodes -> activePanel = PlayerPanel.None
+        !controlsLocked -> closePlayer()
+      }
+    } catch (_: CancellationException) {
+      // The viewer reversed the gesture before committing it.
     }
   }
 

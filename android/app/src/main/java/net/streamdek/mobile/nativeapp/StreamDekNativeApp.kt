@@ -28,6 +28,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.PluralsRes
@@ -15294,8 +15295,19 @@ private fun StreamDekNativeAppContent(
                 // Stable across the provisional-to-real session handoff. NativePlayerScreen's
                 // richer handler wins while composed; this catches a system-back gesture during
                 // the branch swap so it can never fall through to the Activity and exit the app.
-                BackHandler {
-                  if (uiState.playerSession != null) viewModel.dismissPlayer() else viewModel.cancelPlayerLaunch()
+                // A plain BackHandler here competes with the resolving screen's
+                // PredictiveBackHandler and breaks the predictive gesture: the system
+                // cannot animate a gesture whose topmost callback is not predictive.
+                // This one joins the predictive flow instead, so the resolving screen's
+                // handler still wins while composed and this one only catches the
+                // branch swap.
+                PredictiveBackHandler { progress ->
+                  try {
+                    progress.collect { }
+                    if (uiState.playerSession != null) viewModel.dismissPlayer() else viewModel.cancelPlayerLaunch()
+                  } catch (_: kotlinx.coroutines.CancellationException) {
+                    // The viewer reversed the gesture before committing it.
+                  }
                 }
                 val currentPlayerEpisode = uiState.selectedEpisode
                 val nextEpisodePreview = currentPlayerEpisode?.let { current ->
