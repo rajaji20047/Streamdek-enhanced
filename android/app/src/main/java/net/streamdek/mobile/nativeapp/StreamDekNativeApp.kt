@@ -6023,9 +6023,16 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
               // never gets a logo until its details page is visited, so the hero would
               // show text where the details page shows an image.
               var logo = apiClient.fetchDetails(item.type, item.id, item.title, item.year, providerOwned = item.sourceAddonId != null).getOrNull()?.titleLogo?.takeIf { it.isNotBlank() }
+              // True when the add-on owns this item but was not in the loaded list
+              // yet — the add-on list loads after the hero rows, so the meta fallback
+              // could not run. These are NOT failures: the backfill must retry them
+              // once the add-ons land, so they stay out of the failed set.
+              var addonMissing = false
               if (logo == null && item.sourceAddonId != null) {
                 val addon = uiState.addons.firstOrNull { it.id == item.sourceAddonId }
-                if (addon != null) {
+                if (addon == null) {
+                  addonMissing = true
+                } else {
                   val meta = apiClient.fetchAddonMeta(uiState.session, uiState.activeProfileId, addon, item.type, item.id).getOrNull()
                   val lookupId = meta?.tmdbId?.let { "tmdb:$it" } ?: meta?.imdbId
                   if (!lookupId.isNullOrBlank()) {
@@ -6033,16 +6040,19 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
                   }
                 }
               }
-              homeHeroMediaKey(item) to logo
+              Triple(homeHeroMediaKey(item), logo, addonMissing)
             }
-          }.awaitAll().toMap()
+          }.awaitAll()
         }
-        val succeeded = resolved.filterValues { !it.isNullOrBlank() }.mapValues { it.value!! }
+        val succeeded = resolved.filter { it.second != null }.associate { it.first to it.second!! }
         if (succeeded.isNotEmpty()) {
           uiState = uiState.copy(homeHeroTitleLogos = uiState.homeHeroTitleLogos + succeeded)
           saveCachedHeroTitleLogos(uiState.homeHeroTitleLogos)
         }
-        resolved.keys.filter { it !in succeeded }.forEach { heroLogoFailedKeys.add(it) }
+        // Only keys that genuinely have no logo are failures. Keys whose add-on had
+        // not loaded yet stay out of the failed set, so the next backfill trigger
+        // (hero change, or the add-ons landing) retries them.
+        resolved.filter { it.second == null && !it.third }.forEach { heroLogoFailedKeys.add(it.first) }
       } finally {
         requests.forEach { pendingHomeHeroLogoKeys.remove(homeHeroMediaKey(it)) }
       }
@@ -17633,7 +17643,9 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
   val rawHeroItems = remember(uiState.allHomeSections, uiState.homeSections, continueWatching, uiState.mergedWatchlist) {
     mixedHeroItems(uiState.allHomeSections.ifEmpty { uiState.homeSections }, continueWatching, uiState.mergedWatchlist)
   }
-  LaunchedEffect(rawHeroItems) { onResolveHeroTitleLogos(rawHeroItems) }
+  // The add-on list loads after the hero rows, and the logo backfill's meta fallback
+  // needs it — so re-trigger when the add-ons land, not just when the hero changes.
+  LaunchedEffect(rawHeroItems, uiState.addons) { onResolveHeroTitleLogos(rawHeroItems) }
   LaunchedEffect(uiState.homeSections, uiState.ratingsEnabled, uiState.addonCatalogRatings.size) {
     // Only what a Home row actually shows: a section now holds an add-on's whole catalog, and
     // looking up a TMDB rating for every one of several hundred cards nobody has scrolled to
