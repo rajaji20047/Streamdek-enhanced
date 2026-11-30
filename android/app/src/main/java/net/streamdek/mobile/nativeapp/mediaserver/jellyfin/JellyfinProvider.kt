@@ -30,6 +30,8 @@ import net.streamdek.mobile.nativeapp.mediaserver.MediaServerResume
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerRoute
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerRow
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerRowKind
+import net.streamdek.mobile.nativeapp.mediaserver.MediaServerSearchEpisode
+import net.streamdek.mobile.nativeapp.mediaserver.MediaServerSearchHit
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerSort
 import net.streamdek.mobile.nativeapp.mediaserver.OfflineReason
 import net.streamdek.mobile.nativeapp.mediaserver.mediaServerHomeRowId
@@ -635,22 +637,38 @@ internal class JellyfinProvider(
         return episodesOf(ref.serverId, ref.itemKey, season.id, force).firstOrNull { it.indexNumber == episode.episodeNumber }?.id
     }
 
-    override suspend fun search(query: String, limit: Int): List<MediaItem> {
+    override suspend fun search(query: String, limit: Int): List<MediaServerSearchHit> {
         val normalized = query.trim().takeIf { it.length >= 2 } ?: return emptyList()
         return supervisorScope {
             enabledServerIds().map { serverId ->
                 async {
                     withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
                         val context = readyContext(serverId) ?: return@withTimeoutOrNull emptyList()
-                        query(serverId, mapOf("searchTerm" to normalized, "recursive" to "true", "includeItemTypes" to "Movie,Series,Video", "limit" to limit.toString()))
+                        query(serverId, mapOf("searchTerm" to normalized, "recursive" to "true", "includeItemTypes" to "Movie,Series,Video,Episode", "limit" to limit.toString()))
                             ?.items.orEmpty()
-                            .mapNotNull { JellyfinMapping.item(it, context) }
                             // Jellyfin matches names, but can also answer with titles that only
                             // share a person or a tag with the query; see MediaServerSearchMatch.kt.
-                            .filter { titleMatchesSearch(normalized, it.title) }
+                            // The raw name is what answers: an episode's name, not its series'.
+                            .filter { titleMatchesSearch(normalized, it.name) }
+                            .mapNotNull { raw ->
+                                val item = JellyfinMapping.item(raw, context) ?: return@mapNotNull null
+                                // An episode is its series' card, with the episode attached; a hit
+                                // without both numbers names no episode, so it is dropped rather
+                                // than shown as a bare series card.
+                                val episode = if (raw.type.equals("Episode", true)) {
+                                    val season = raw.parentIndexNumber ?: return@mapNotNull null
+                                    val number = raw.indexNumber ?: return@mapNotNull null
+                                    MediaServerSearchEpisode(
+                                        season,
+                                        number,
+                                        raw.name?.trim()?.takeIf { it.isNotEmpty() } ?: context.episodeName(number),
+                                    )
+                                } else null
+                                MediaServerSearchHit(item, episode)
+                            }
                     }.orEmpty()
                 }
-            }.awaitAll().flatten().distinctBy { it.id }
+            }.awaitAll().flatten().distinctBy { it.getKey() }
         }
     }
 

@@ -31,6 +31,8 @@ import net.streamdek.mobile.nativeapp.mediaserver.MediaServerResume
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerRoute
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerRow
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerRowKind
+import net.streamdek.mobile.nativeapp.mediaserver.MediaServerSearchEpisode
+import net.streamdek.mobile.nativeapp.mediaserver.MediaServerSearchHit
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerSort
 import net.streamdek.mobile.nativeapp.mediaserver.OfflineReason
 import net.streamdek.mobile.nativeapp.mediaserver.PLEX_PROVIDER_ID
@@ -569,7 +571,7 @@ internal class PlexProvider(
         return episodesOf(ref, episode.seasonNumber).firstOrNull { it.index == episode.episodeNumber }?.ratingKey
     }
 
-    override suspend fun search(query: String, limit: Int): List<MediaItem> {
+    override suspend fun search(query: String, limit: Int): List<MediaServerSearchHit> {
         val normalized = query.trim().takeIf { it.length >= 2 } ?: return emptyList()
         return supervisorScope {
             enabledServerIds().map { serverId ->
@@ -591,10 +593,25 @@ internal class PlexProvider(
                             Log.i("StreamDekPlex", "search server=$serverId kept=${matching.size} dropped=${related.size} ($why)")
                             InAppLogger.info("Network/MediaServers", "search server=$serverId kept=${matching.size} dropped=${related.size} ($why)")
                         }
-                        matching.mapNotNull { PlexMapping.item(it, context) }
+                        matching.mapNotNull { raw ->
+                            val item = PlexMapping.item(raw, context) ?: return@mapNotNull null
+                            // An episode is its series' card, with the episode attached; a hit
+                            // without both numbers names no episode, so it is dropped rather
+                            // than shown as a bare series card.
+                            val episode = if (raw.type.equals("episode", true)) {
+                                val season = raw.parentIndex ?: return@mapNotNull null
+                                val number = raw.index ?: return@mapNotNull null
+                                MediaServerSearchEpisode(
+                                    season,
+                                    number,
+                                    raw.title?.trim()?.takeIf { it.isNotEmpty() } ?: context.episodeName(number),
+                                )
+                            } else null
+                            MediaServerSearchHit(item, episode)
+                        }
                     }.orEmpty()
                 }
-            }.awaitAll().flatten().distinctBy { it.id }
+            }.awaitAll().flatten().distinctBy { it.getKey() }
         }
     }
 

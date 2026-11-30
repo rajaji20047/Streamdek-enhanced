@@ -4,7 +4,6 @@ import kotlinx.coroutines.runBlocking
 import net.streamdek.mobile.nativeapp.AddonStream
 import net.streamdek.mobile.nativeapp.EpisodeItem
 import net.streamdek.mobile.nativeapp.MediaDetail
-import net.streamdek.mobile.nativeapp.MediaItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -42,7 +41,7 @@ class MediaServerWatchMutationsTest {
         override suspend fun collection(ref: MediaServerReference, start: Int, size: Int): MediaServerPage = TODO("unused in this test")
         override suspend fun detail(ref: MediaServerReference): MediaDetail? = TODO("unused in this test")
         override suspend fun season(ref: MediaServerReference, seasonNumber: Int): List<EpisodeItem>? = TODO("unused in this test")
-        override suspend fun search(query: String, limit: Int): List<MediaItem> = TODO("unused in this test")
+        override suspend fun search(query: String, limit: Int): List<MediaServerSearchHit> = TODO("unused in this test")
         override suspend fun streams(ref: MediaServerReference, episode: MediaServerEpisode?, context: MediaServerPlaybackContext): List<AddonStream> = TODO("unused in this test")
         override suspend fun progress(ref: MediaServerReference, episode: MediaServerEpisode?): MediaServerProgress? = TODO("unused in this test")
         override suspend fun seriesProgress(ref: MediaServerReference): List<MediaServerEpisodeProgress> = TODO("unused in this test")

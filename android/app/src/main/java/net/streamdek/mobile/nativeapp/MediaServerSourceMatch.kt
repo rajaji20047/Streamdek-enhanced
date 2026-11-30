@@ -76,6 +76,8 @@ internal object MediaServerSourceFinder {
         async {
           withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
             runCatching { provider.search(title, SEARCH_LIMIT) }.getOrNull().orEmpty()
+              // The finder only needs the card: an episode hit is its series, found by id.
+              .map { it.item }
               .filter { item ->
                 val known = MediaServerIdentities.of(item.id)?.let { TitleIds(it.tmdbId, it.imdbId?.lowercase()) }
                 isSameServerTitle(type, ids, item.type, known)

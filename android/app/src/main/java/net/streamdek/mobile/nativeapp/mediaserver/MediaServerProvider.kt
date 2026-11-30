@@ -3,7 +3,6 @@ package net.streamdek.mobile.nativeapp.mediaserver
 import net.streamdek.mobile.nativeapp.AddonStream
 import net.streamdek.mobile.nativeapp.EpisodeItem
 import net.streamdek.mobile.nativeapp.MediaDetail
-import net.streamdek.mobile.nativeapp.MediaItem
 
 /**
  * One kind of personal media server, as StreamDek Mobile uses it.
@@ -42,7 +41,7 @@ interface MediaServerProvider {
     /** Critics' reviews of a title, when the server has any. Read apart from [detail], after the page is up. */
     suspend fun reviews(ref: MediaServerReference): List<MediaServerReview> = emptyList()
     suspend fun season(ref: MediaServerReference, seasonNumber: Int): List<EpisodeItem>?
-    suspend fun search(query: String, limit: Int): List<MediaItem>
+    suspend fun search(query: String, limit: Int): List<MediaServerSearchHit>
 
     /** Direct Play, then Direct Stream, then Transcode: the order is the decision. */
     suspend fun streams(ref: MediaServerReference, episode: MediaServerEpisode?, context: MediaServerPlaybackContext): List<AddonStream>

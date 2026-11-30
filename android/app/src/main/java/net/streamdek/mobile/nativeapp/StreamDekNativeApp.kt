@@ -413,6 +413,7 @@ import net.streamdek.mobile.nativeapp.mediaserver.MediaServerDownloadException
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerDownloadIssue
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerReference
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerResume
+import net.streamdek.mobile.nativeapp.mediaserver.MediaServerSearchHit
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerUiState
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerWatchMutations
 import net.streamdek.mobile.nativeapp.mediaserver.plex.PlexClientIdentity
@@ -980,7 +981,7 @@ private data class MediaServerAppState(
   val pageRows: List<net.streamdek.mobile.nativeapp.mediaserver.MediaServerRow> = emptyList(),
   val pageLoading: Boolean = false,
   /** Matches from the viewer's own media servers, shown first in Search: it is their library. */
-  val searchResults: List<MediaItem> = emptyList(),
+  val searchResults: List<MediaServerSearchHit> = emptyList(),
   /** Jellyfin's standing, as [state] is Plex's. */
   val jellyfin: MediaServerUiState = MediaServerUiState(provider = net.streamdek.mobile.nativeapp.mediaserver.JELLYFIN_PROVIDER_ID),
   /** Emby's. */
@@ -1010,7 +1011,7 @@ private val AppUiState.mediaServerPageRows: List<net.streamdek.mobile.nativeapp.
 @Suppress("UnusedReceiverParameter")
 private val AppUiState.mediaServerPageLoading: Boolean get() = MediaServerAppStore.value.pageLoading
 @Suppress("UnusedReceiverParameter")
-private val AppUiState.mediaServerSearchResults: List<MediaItem> get() = MediaServerAppStore.value.searchResults
+private val AppUiState.mediaServerSearchResults: List<MediaServerSearchHit> get() = MediaServerAppStore.value.searchResults
 
 /** Changes the media server state; returns the app state unchanged, so `uiState = uiState.withMediaServer { … }` reads naturally. */
 private inline fun AppUiState.withMediaServer(change: (MediaServerAppState) -> MediaServerAppState): AppUiState {
@@ -6306,7 +6307,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         withTimeoutOrNull(10_000) {
           providers.flatMap { provider -> runCatching { provider.search(query, 40) }.getOrDefault(emptyList()) }
         }
-      }.orEmpty().distinctBy { it.id }
+      }.orEmpty().distinctBy { it.getKey() }
       if (generation == searchRequestGeneration) uiState = uiState.withMediaServer { it.copy(searchResults = results) }
     }
   }
@@ -22156,8 +22157,15 @@ private fun SearchTab(uiState: AppUiState, ownerKey: String, onSearch: (String) 
     playlistGroup?.let { group -> playlistVod.filter { it.sourceCatalogName == group } } ?: playlistVod
   }
   val hasPlaylistMatches = visiblePlaylistLive.isNotEmpty() || visiblePlaylistVod.isNotEmpty()
-  val mediaServerMatches = remember(uiState.mediaServerSearchResults, filter) {
-    uiState.mediaServerSearchResults.filteredBy(filter)
+  // Episode hits show which episode matched, under the series poster: "S1 · E3 · Pilot".
+  // The format comes from media_server_search_episode so it follows the interface language.
+  val searchEpisodeFormat = stringResource(R.string.media_server_search_episode)
+  val mediaServerMatches = remember(uiState.mediaServerSearchResults, filter, searchEpisodeFormat) {
+    uiState.mediaServerSearchResults.map { hit ->
+      hit.episode?.let { episode ->
+        hit.item.copy(cardSubtitle = searchEpisodeFormat.format(episode.seasonNumber, episode.episodeNumber) + " · " + episode.title)
+      } ?: hit.item
+    }.filteredBy(filter)
   }
   val addonMatches = remember(uiState.addonSearchResults) {
     uiState.addonSearchResults.distinctBy { "${it.type}-${it.id}" }
