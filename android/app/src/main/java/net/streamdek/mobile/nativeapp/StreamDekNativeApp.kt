@@ -6045,19 +6045,24 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
               // (loadCloudStreamDetail). Without this, a provider item whose raw id is
               // not recognized only gets a logo after its details page is visited.
               // A provider that is not loaded yet is NOT a failure either, same as above.
+              // The whole try is runCatching-guarded: provider.load can throw (and
+              // withTimeout can time out), and an uncaught throw here would escape the
+              // backfill's launch and force-stop the app.
               var providerMissing = false
               if (logo == null && isCloudStreamMediaId(item.id)) {
-                val decoded = decodeCloudStreamMediaId(item.id)
-                val provider = decoded?.let { (name, _) -> loadedCloudStreamProviders().firstOrNull { it.name == name } }
-                if (decoded == null || provider == null) {
-                  providerMissing = true
-                } else {
-                  val loaded = CloudStreamProviderBridge.loadItem(provider, decoded.second)
-                  if (loaded != null) {
-                    val meta = CloudStreamProviderBridge.toLocalMeta(item.id, loaded) { number -> strings.getString(R.string.detail_episode_number, number) }
-                    val lookupId = CloudStreamProviderBridge.tmdbId(loaded) ?: meta.imdbId
-                    if (!lookupId.isNullOrBlank()) {
-                      logo = apiClient.fetchDetails(item.type, lookupId, item.title, item.year, providerOwned = true).getOrNull()?.titleLogo?.takeIf { it.isNotBlank() }
+                runCatching {
+                  val decoded = decodeCloudStreamMediaId(item.id)
+                  val provider = decoded?.let { (name, _) -> loadedCloudStreamProviders().firstOrNull { it.name == name } }
+                  if (decoded == null || provider == null) {
+                    providerMissing = true
+                  } else {
+                    val loaded = CloudStreamProviderBridge.loadItem(provider, decoded.second)
+                    if (loaded != null) {
+                      val meta = CloudStreamProviderBridge.toLocalMeta(item.id, loaded) { number -> strings.getString(R.string.detail_episode_number, number) }
+                      val lookupId = CloudStreamProviderBridge.tmdbId(loaded) ?: meta.imdbId
+                      if (!lookupId.isNullOrBlank()) {
+                        logo = apiClient.fetchDetails(item.type, lookupId, item.title, item.year, providerOwned = true).getOrNull()?.titleLogo?.takeIf { it.isNotBlank() }
+                      }
                     }
                   }
                 }
