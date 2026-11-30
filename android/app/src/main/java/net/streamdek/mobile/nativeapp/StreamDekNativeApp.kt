@@ -5962,6 +5962,10 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       } finally {
         requests.forEach { pendingHomeHeroLogoKeys.remove(homeHeroMediaKey(it)) }
       }
+      // The resolver only takes twelve at a time, and the hero only re-triggers it
+      // when its items change — so without this, titles past the first twelve would
+      // never be attempted. Run the next batch now that this one cleared its keys.
+      resolveHomeHeroTitleLogos(items)
     }
   }
 
@@ -6862,10 +6866,18 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
               ?: bridgeMeta?.toFallbackDetail(fallbackItem)
               ?: fallbackItem.toFallbackDetail()
             ).withCatalogFallback(fallbackItem)
+          // The hero backfill only tries the catalog item's own id, while the details
+          // page also resolves through the add-on meta's TMDB/IMDb id — so a logo the
+          // details page found can be one the hero never did. Share it with the hero
+          // so the poster shows the logo when the viewer goes back.
+          val heroLogos = resolvedDetail.titleLogo?.takeIf { it.isNotBlank() }?.let { logo ->
+            uiState.homeHeroTitleLogos + (homeHeroMediaKey(fallbackItem) to logo)
+          } ?: uiState.homeHeroTitleLogos
           val unreleasedMovie = resolvedDetail.type == "movie" && isFutureReleaseDate(resolvedDetail.releaseDate)
           uiState = uiState.copy(
             detailLoading = false,
             detail = resolvedDetail,
+            homeHeroTitleLogos = heroLogos,
             detailIsLive = resolvedDetail.type == "live",
             streamLoading = false,
             pendingStreamSources = 0, totalStreamSources = 0, searchingStreamSources = emptyList(), failedStreamSources = emptyList(), streamRefreshing = false, streamSearchStarted = false,
