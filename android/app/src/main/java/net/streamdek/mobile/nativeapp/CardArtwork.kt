@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
@@ -36,9 +35,6 @@ internal fun CardArtwork(
   model: String?,
   contentDescription: String?,
   modifier: Modifier = Modifier,
-  // Fires the moment this artwork has loaded — the caller uses it to fetch the
-  // title's logo with the poster, instead of waiting for a batch turn.
-  onLoaded: (() -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val imageRequest = remember(model) {
@@ -53,11 +49,8 @@ internal fun CardArtwork(
     }
   }
   val painter = rememberAsyncImagePainter(model = imageRequest, contentScale = ContentScale.Crop)
-  val loaded = (painter.state as? AsyncImagePainter.State.Success)
-  LaunchedEffect(loaded) {
-    if (loaded != null) onLoaded?.invoke()
-  }
   BoxWithConstraints(modifier = modifier.clipToBounds()) {
+    val loaded = (painter.state as? AsyncImagePainter.State.Success)
     val scaling = loaded?.let { success ->
       val size = success.painter.intrinsicSize
       val hasAlpha = (success.result.drawable as? BitmapDrawable)?.bitmap?.hasAlpha() == true

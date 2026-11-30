@@ -18016,7 +18016,6 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
             showSynopsis = uiState.showHeroSynopsis,
             scrollOffset = { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else 0 },
             modifier = Modifier.fillMaxWidth(),
-            onResolveHeroTitleLogos = onResolveHeroTitleLogos,
           )
         }
       }
@@ -18040,7 +18039,7 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
         Column {
           if (heroItems.isNotEmpty() && index > 0) Spacer(modifier = Modifier.height(homeLayout.rowGap - homeLayout.heroToRowGap))
           if (row.id == MEDIA_HUB_ROW_ID) MediaHubUi.MediaHubPortal(row.items, onClick = { onViewAll(row) })
-          else HomeStrip(rowId = row.id, title = row.title, items = row.items, continueWatchingStyle = uiState.continueWatchingStyle, homeCardTextMode = uiState.homeCardTextMode, networkCardStyle = uiState.networkCardStyle, liveLandscapeCards = uiState.liveLandscapeCards, newEpisodesLandscape = uiState.newEpisodesLandscape, watchlistItems = uiState.mergedWatchlist, favouriteItems = uiState.favouriteChannels, addons = uiState.addons, handoffDevices = handoffDevices, onRefreshHandoffDevices = onRefreshHandoffDevices, onHandoffLive = onHandoffLive, onHandoffContinueWatching = onHandoffContinueWatching, onOpen = onOpen, onViewAll = { onViewAll(row) }, onToggleWatchlist = onToggleWatchlist, onToggleFavourite = onToggleFavourite, onEnableAddon = onEnableAddon, onMarkWatched = onMarkWatched, onMarkEarlierEpisodesWatched = onMarkEarlierEpisodesWatched, onRestartFromBeginning = onRestartFromBeginning, onRemoveFromContinueWatching = onRemoveFromContinueWatching, onPlayContinueWatching = onPlayContinueWatching, sourceLabel = row.sourceLabel, onPosterLoaded = { item -> onResolveHeroTitleLogos(listOf(item)) })
+          else HomeStrip(rowId = row.id, title = row.title, items = row.items, continueWatchingStyle = uiState.continueWatchingStyle, homeCardTextMode = uiState.homeCardTextMode, networkCardStyle = uiState.networkCardStyle, liveLandscapeCards = uiState.liveLandscapeCards, newEpisodesLandscape = uiState.newEpisodesLandscape, watchlistItems = uiState.mergedWatchlist, favouriteItems = uiState.favouriteChannels, addons = uiState.addons, handoffDevices = handoffDevices, onRefreshHandoffDevices = onRefreshHandoffDevices, onHandoffLive = onHandoffLive, onHandoffContinueWatching = onHandoffContinueWatching, onOpen = onOpen, onViewAll = { onViewAll(row) }, onToggleWatchlist = onToggleWatchlist, onToggleFavourite = onToggleFavourite, onEnableAddon = onEnableAddon, onMarkWatched = onMarkWatched, onMarkEarlierEpisodesWatched = onMarkEarlierEpisodesWatched, onRestartFromBeginning = onRestartFromBeginning, onRemoveFromContinueWatching = onRemoveFromContinueWatching, onPlayContinueWatching = onPlayContinueWatching, sourceLabel = row.sourceLabel)
         }
       }
     }
@@ -18452,12 +18451,6 @@ private fun HomeHeroCarousel(
   showSynopsis: Boolean,
   scrollOffset: () -> Int,
   modifier: Modifier = Modifier,
-  // The logo for the title on screen is fetched the moment its backdrop loads,
-  // instead of waiting for the backfill's batch turn: the poster and the logo
-  // are for the same title, so the logo ride along with the poster. The resolver
-  // itself still guards against re-fetching a resolved, failed or pending key,
-  // so a poster that reloads (swipe back, recomposition) is a no-op.
-  onResolveHeroTitleLogos: (List<MediaItem>) -> Unit = {},
 ) {
   if (items.isEmpty()) return
   val lightMode = MaterialTheme.colorScheme.background.luminance() > 0.5f
@@ -18541,9 +18534,6 @@ private fun HomeHeroCarousel(
               AsyncImage(
                 model = item.backdrop ?: item.poster,
                 contentDescription = item.title,
-                // The poster just loaded, so the title is on screen: fetch its logo
-                // now, with the poster, instead of waiting for the backfill batch.
-                onSuccess = { onResolveHeroTitleLogos(listOf(item)) },
                 // One page of offset moves exactly one hero width, so the next backdrop sits flush
                 // against the current one and tracks the finger. `size.width` is the layer's width
                 // in pixels — the previous multiplier was built on `maxWidth.value`, which is the
@@ -20108,7 +20098,7 @@ internal fun NetworkHomeCard(item: MediaItem, sports: Boolean = false, branded: 
 }
 
 @Composable
-internal fun HomeStrip(rowId: String, title: String, items: List<MediaItem>, continueWatchingStyle: ContinueWatchingStyle, homeCardTextMode: HomeCardTextMode, networkCardStyle: NetworkCardStyle = NetworkCardStyle.Branded, liveLandscapeCards: Boolean, newEpisodesLandscape: Boolean = true, watchlistItems: List<MediaItem>, favouriteItems: List<MediaItem> = emptyList(), addons: List<InstalledAddon> = emptyList(), handoffDevices: List<LinkedTvDevice> = emptyList(), onRefreshHandoffDevices: () -> Unit = {}, onHandoffLive: suspend (MediaItem, LinkedTvDevice) -> Result<PlaybackHandoffReceipt> = { _, _ -> Result.failure(IllegalStateException("Handoff is unavailable.")) }, onHandoffContinueWatching: suspend (MediaItem, LinkedTvDevice) -> Result<PlaybackHandoffReceipt> = { _, _ -> Result.failure(IllegalStateException("Handoff is unavailable.")) }, onOpen: (MediaItem) -> Unit, onViewAll: () -> Unit, onToggleWatchlist: (MediaItem) -> Unit, onToggleFavourite: (MediaItem) -> Unit = {}, onEnableAddon: (InstalledAddon) -> Unit = {}, onMarkWatched: (MediaItem) -> Unit, onMarkEarlierEpisodesWatched: (MediaItem) -> Unit, onRestartFromBeginning: (MediaItem) -> Unit, onRemoveFromContinueWatching: (MediaItem) -> Unit = {}, onPlayContinueWatching: (MediaItem) -> Unit, sourceLabel: String? = null, onPosterLoaded: ((MediaItem) -> Unit)? = null) {
+internal fun HomeStrip(rowId: String, title: String, items: List<MediaItem>, continueWatchingStyle: ContinueWatchingStyle, homeCardTextMode: HomeCardTextMode, networkCardStyle: NetworkCardStyle = NetworkCardStyle.Branded, liveLandscapeCards: Boolean, newEpisodesLandscape: Boolean = true, watchlistItems: List<MediaItem>, favouriteItems: List<MediaItem> = emptyList(), addons: List<InstalledAddon> = emptyList(), handoffDevices: List<LinkedTvDevice> = emptyList(), onRefreshHandoffDevices: () -> Unit = {}, onHandoffLive: suspend (MediaItem, LinkedTvDevice) -> Result<PlaybackHandoffReceipt> = { _, _ -> Result.failure(IllegalStateException("Handoff is unavailable.")) }, onHandoffContinueWatching: suspend (MediaItem, LinkedTvDevice) -> Result<PlaybackHandoffReceipt> = { _, _ -> Result.failure(IllegalStateException("Handoff is unavailable.")) }, onOpen: (MediaItem) -> Unit, onViewAll: () -> Unit, onToggleWatchlist: (MediaItem) -> Unit, onToggleFavourite: (MediaItem) -> Unit = {}, onEnableAddon: (InstalledAddon) -> Unit = {}, onMarkWatched: (MediaItem) -> Unit, onMarkEarlierEpisodesWatched: (MediaItem) -> Unit, onRestartFromBeginning: (MediaItem) -> Unit, onRemoveFromContinueWatching: (MediaItem) -> Unit = {}, onPlayContinueWatching: (MediaItem) -> Unit, sourceLabel: String? = null) {
   fun isFavourite(item: MediaItem): Boolean = favouriteItems.hasFavouriteChannel(item)
   val isAddonRow = rowId.startsWith("addon:")
   val isFavouritesRow = rowId == "favourites"
@@ -20194,7 +20184,7 @@ internal fun HomeStrip(rowId: String, title: String, items: List<MediaItem>, con
         } else if (rowId == "streaming_networks" || ((isSportsRow || isLiveCatalogRow) && liveLandscapeCards)) {
           NetworkHomeCard(item = item, sports = isSportsRow || isLiveCatalogRow, branded = networkCardStyle == NetworkCardStyle.Branded, dimmed = disabled, favourite = isFavourite(item), onClick = { handleOpen(item) }, onLongPress = { if (isSportsRow) { actionItem = item; onRefreshHandoffDevices() } })
         } else {
-          PosterCard(item = item, textMode = if (rowId == "new-episodes") HomeCardTextMode.ShowFull else homeCardTextMode, dimmed = disabled, shape = rowShape, onClick = { handleOpen(item) }, onLongPress = { actionItem = item; if (isSportsRow) onRefreshHandoffDevices() }, onPosterLoaded = onPosterLoaded)
+          PosterCard(item = item, textMode = if (rowId == "new-episodes") HomeCardTextMode.ShowFull else homeCardTextMode, dimmed = disabled, shape = rowShape, onClick = { handleOpen(item) }, onLongPress = { actionItem = item; if (isSportsRow) onRefreshHandoffDevices() })
         }
       }
     }
@@ -34218,9 +34208,6 @@ private fun PosterCard(
   showMeta: Boolean = true,
   textMode: HomeCardTextMode = HomeCardTextMode.ShowFull,
   dimmed: Boolean = false,
-  // Fires the moment this card's poster has loaded — the caller fetches the
-  // title's logo with the poster, instead of waiting for a batch turn.
-  onPosterLoaded: ((MediaItem) -> Unit)? = null,
   /**
    * The card's proportions, decided for the whole row by [resolveRowPosterShape].
    *
@@ -34267,7 +34254,6 @@ private fun PosterCard(
         model = cardArtworkUrl(item.poster, item.backdrop, item.landscapePoster, item.posterShape, shape),
         contentDescription = item.title,
         modifier = Modifier.fillMaxSize(),
-        onLoaded = { onPosterLoaded?.invoke(item) },
       )
       Box(
         modifier = Modifier.fillMaxSize().background(
