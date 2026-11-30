@@ -23,7 +23,7 @@
        and provider playlists in the 100k-200k channel range do not fit in the default per-app
        heap on most devices. The M3U pipeline streams and interns to keep the footprint as small
        as it can be; this raises the ceiling it has to fit under. -->
-  <application android:name=".MainApplication" android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="true" android:largeHeap="true" android:theme="@style/AppTheme" android:supportsRtl="true" android:enableOnBackInvokedCallback="false" android:usesCleartextTraffic="true" android:localeConfig="@xml/locales_config">
+  <application android:name=".MainApplication" android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="true" android:largeHeap="true" android:theme="@style/AppTheme" android:supportsRtl="true" android:enableOnBackInvokedCallback="true" android:usesCleartextTraffic="true" android:localeConfig="@xml/locales_config">
     <!-- No screenOrientation lock here: a tablet's natural orientation is landscape, and a fixed
          portrait activity is the single thing that most makes an app feel like it was never meant
          for the device. Phones are still held to portrait, but at runtime by window width (see

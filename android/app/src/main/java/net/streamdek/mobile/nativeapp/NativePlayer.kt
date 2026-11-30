@@ -2267,18 +2267,23 @@ private fun PlayerStalledLogo(
     animationSpec = infiniteRepeatable(animation = tween(1200), repeatMode = RepeatMode.Reverse),
     label = "player_loading_logo_alpha",
   )
+  // Like the hero: if the logo URL exists but the image fails to load, fall back to
+  // the bold text logo instead of leaving a blank space.
+  var logoFailed by remember(session.titleLogo) { mutableStateOf(false) }
   // No background: the frozen frame underneath stays visible behind the logo.
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-    if (!session.titleLogo.isNullOrBlank()) {
+    if (!session.titleLogo.isNullOrBlank() && !logoFailed) {
       AsyncImage(
         model = session.titleLogo,
         contentDescription = session.title,
         modifier = Modifier.fillMaxWidth(0.42f).height(92.dp).graphicsLayer { alpha = pulse },
         contentScale = ContentScale.Fit,
+        onError = { logoFailed = true },
       )
     } else {
-      // No logo: same bold text logo as the hero (heavy, all-caps, white with a
-      // shadow), kept pulsing like the logo art so the stall still breathes.
+      // No logo, or the logo failed to load: same bold text logo as the hero
+      // (heavy, all-caps, white with a shadow), kept pulsing like the logo art
+      // so the stall still breathes.
       Text(
         text = session.title.uppercase(java.util.Locale.ROOT),
         color = Color.White.copy(alpha = pulse),
@@ -2309,6 +2314,9 @@ private fun PlayerLoadingBackdrop(
     animationSpec = infiniteRepeatable(animation = tween(1200), repeatMode = RepeatMode.Reverse),
     label = "player_loading_logo_alpha",
   )
+  // Like the hero: if the logo URL exists but the image fails to load, fall back to
+  // the bold text logo instead of leaving a blank space.
+  var logoFailed by remember(session.titleLogo) { mutableStateOf(false) }
   Box(modifier = Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
     AsyncImage(
       model = session.backdrop,
@@ -2318,16 +2326,18 @@ private fun PlayerLoadingBackdrop(
     )
     Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.35f), Color.Black.copy(alpha = 0.62f), Color.Black.copy(alpha = 0.88f)))))
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp), modifier = Modifier.padding(horizontal = 36.dp)) {
-      if (!session.titleLogo.isNullOrBlank()) {
+      if (!session.titleLogo.isNullOrBlank() && !logoFailed) {
         AsyncImage(
           model = session.titleLogo,
           contentDescription = session.title,
           modifier = Modifier.fillMaxWidth(0.42f).height(92.dp).graphicsLayer { alpha = pulse },
           contentScale = ContentScale.Fit,
+          onError = { logoFailed = true },
         )
       } else {
-        // No logo: same bold text logo as the hero (heavy, all-caps, white with a
-        // shadow), kept pulsing like the logo art so the loading screen still breathes.
+        // No logo, or the logo failed to load: same bold text logo as the hero
+        // (heavy, all-caps, white with a shadow), kept pulsing like the logo art
+        // so the loading screen still breathes.
         Text(
           text = session.title.uppercase(java.util.Locale.ROOT),
           color = Color.White.copy(alpha = pulse),
