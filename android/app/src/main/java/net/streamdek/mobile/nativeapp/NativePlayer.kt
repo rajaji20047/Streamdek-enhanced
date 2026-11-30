@@ -997,9 +997,16 @@ fun NativePlayerScreen(
     completionDispatched = true
     if (session.isLive) return
     isPaused = true
-    onScrobble("stop", 100.0)
+    // No scrobble or snapshot here for the dismiss case: this runs on the engine's
+    // own callback, and the stop scrobble touches uiState and the playback stores.
+    // That work now happens on the main thread (onPlayerPlaybackEnded, then the
+    // dispose's own stop scrobble), so the end of a title always lands back on
+    // the page it was played from instead of dying in the engine callback.
     if (transitionClaimed) return
     if (confirmedAiredNextEpisode && session.autoPlayNextEpisode) {
+      // The player does not dismiss for the next episode, so the dispose "stop"
+      // scrobble never fires — the finished episode's stop still goes from here.
+      onScrobble("stop", 100.0)
       claimTransition(onNextEpisodeAtEnding)
       return
     }
