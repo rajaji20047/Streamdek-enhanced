@@ -1392,18 +1392,22 @@ class StreamDekApiClient(context: Context? = null) {
       val isRealTitle = title.isNotBlank() && title.any { it.isLetterOrDigit() }
       if (isRealTitle && fallbackYear?.take(4)?.toIntOrNull() != null) {
         val queries = listOf(title, cleanSearchTitle(title)).filter { it.isNotBlank() }.distinctBy { it.lowercase() }
-        for (query in queries) {
-          val encoded = encodeQuery(query)
-          // The two search paths ask the same question; ask them together instead of one
-          // after the other, and take the first answer that has anything in it.
-          val searchItems = listOf("/tmdb/search?q=$encoded", "/tmdb/search?query=$encoded")
-            .map { path -> async { runCatching { fetchMediaList(path) }.getOrNull()?.takeIf { it.isNotEmpty() } } }
-            .awaitAll().firstOrNull { !it.isNullOrEmpty() }.orEmpty()
-          val resolved = MediaClassification.uniqueTitleMatch(title, fallbackYear, searchItems, normalizedType)
-          if (resolved != null) {
-            fetchDetailsByCandidates(resolved.type, buildDetailIdCandidates(resolved.id))?.let { return@runCatching it }
+        // The query spellings ask the same question; ask them together instead of one
+        // after the other, and take the first spelling that resolves to a detail.
+        // awaitAll keeps the list order, so the first spelling still wins when both match.
+        val found = queries.map { query ->
+          async {
+            val encoded = encodeQuery(query)
+            // The two search paths ask the same question; ask them together instead of one
+            // after the other, and take the first answer that has anything in it.
+            val searchItems = listOf("/tmdb/search?q=$encoded", "/tmdb/search?query=$encoded")
+              .map { path -> async { runCatching { fetchMediaList(path) }.getOrNull()?.takeIf { it.isNotEmpty() } } }
+              .awaitAll().firstOrNull { !it.isNullOrEmpty() }.orEmpty()
+            val resolved = MediaClassification.uniqueTitleMatch(title, fallbackYear, searchItems, normalizedType)
+            resolved?.let { fetchDetailsByCandidates(it.type, buildDetailIdCandidates(it.id)) }
           }
-        }
+        }.awaitAll().firstOrNull { it != null }
+        found?.let { return@runCatching it }
       }
 
       throw IllegalStateException("Failed to load details")
