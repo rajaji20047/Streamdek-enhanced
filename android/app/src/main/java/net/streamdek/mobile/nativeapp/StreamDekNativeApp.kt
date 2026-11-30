@@ -5866,6 +5866,12 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     // provider list is announced again moments after launch, and an announcement arriving in that
     // gap used to look like a change and queue a whole second load for the same providers.
     homeLoadCloudStreamSignature = cloudStreamProviderSignature(loadedCloudStreamProviders())
+    // The progressive publish below is debounced through this job: one publish per
+    // landing section recomposes all of Home, and during the add-on fan-out that is
+    // a full re-layout on every row while the viewer may be scrolling. The job is
+    // cancelled by onSuccess/onFailure so a stale partial publish can never land
+    // after the complete set.
+    var progressivePublishJob: Job? = null
     launchWork(
       onStart = {
         if (!silent) uiState = uiState.copy(homeLoading = true, errorMessage = null)
@@ -5923,9 +5929,14 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         requestedHomeCatalogIds = (wantedIds + rows.filter { !it.builtin && it.enabled }.map { it.id }).toSet()
         homeLoadCloudStreamSignature = cloudStreamProviderSignature(cloudStreamProviders)
         perf.mark("catalogManifest", "rows=${wantedIds.size}")
-        // Progressive Home: publish each add-on row the moment it lands, instead of
+        // Progressive Home: publish the add-on rows that have landed, instead of
         // holding every row until the slowest catalog answers. The complete set still
         // replaces these below; until then the viewer has real rows to look at.
+        // Landings are coalesced to at most one publish per 300ms: one publish per
+        // landing section recomposes all of Home, and during the fan-out that is a
+        // full re-layout on every row while the viewer may be scrolling — the list
+        // sticking under the finger. Rows still appear progressively, just in small
+        // batches, and a slow landing is only ever 300ms late.
         val progressiveSections = mutableListOf<MediaSection>()
         apiClient
           .fetchHomeSections(
@@ -5956,7 +5967,13 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
             onAddonSection = { section ->
               withContext(Dispatchers.Main) {
                 progressiveSections += section
-                publishHomeSections(progressiveSections.toList(), definitions, rows)
+                progressivePublishJob?.cancel()
+                progressivePublishJob = viewModelScope.launch {
+                  delay(300)
+                  withContext(Dispatchers.Main) {
+                    publishHomeSections(progressiveSections.toList(), definitions, rows)
+                  }
+                }
               }
             },
           )
@@ -5969,6 +5986,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           .also { perf.end("loaded") }
       },
       onSuccess = { (sections, definitions, rows) ->
+        progressivePublishJob?.cancel()
         publishHomeSections(sections, definitions, rows)
         if (sections.isNotEmpty()) apiClient.saveHomeSections(uiState.activeProfileId, sections)
         finishHomeLoad()
@@ -5976,6 +5994,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       // A background reload that fails leaves the rows already on screen alone rather than
       // replacing them with an error the viewer did not ask for and cannot act on.
       onFailure = { message ->
+        progressivePublishJob?.cancel()
         uiState = if (silent) {
           uiState.copy(homeLoading = false)
         } else {
