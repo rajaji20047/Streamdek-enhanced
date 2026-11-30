@@ -18559,7 +18559,7 @@ private fun HomeHeroCarousel(
                   val backdrop = item.backdrop?.takeIf { b -> b.isNotBlank() }
                   val poster = item.poster?.takeIf { p -> p.isNotBlank() }
                   if (backdrop != null && poster != null && backdrop != poster) {
-                    builder.parameters(Parameters.Builder().add(POSTER_FALLBACK_URL_KEY, poster).build())
+                    builder.parameters(Parameters.Builder().set(POSTER_FALLBACK_URL_KEY, poster, memoryCacheKey = null).build())
                   }
                   builder.build()
                 }

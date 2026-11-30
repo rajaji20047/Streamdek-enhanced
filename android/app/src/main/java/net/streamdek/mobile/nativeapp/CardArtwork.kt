@@ -48,8 +48,9 @@ internal fun CardArtwork(
         .memoryCacheKey(model)
         .diskCacheKey(model)
       // The fallback the poster interceptor retries with when this URL fails.
+      // memoryCacheKey null: the parameter must not change the cache key.
       if (!fallbackModel.isNullOrBlank() && fallbackModel != model) {
-        builder.parameters(Parameters.Builder().add(POSTER_FALLBACK_URL_KEY, fallbackModel).build())
+        builder.parameters(Parameters.Builder().set(POSTER_FALLBACK_URL_KEY, fallbackModel, memoryCacheKey = null).build())
       }
       builder.build()
     }

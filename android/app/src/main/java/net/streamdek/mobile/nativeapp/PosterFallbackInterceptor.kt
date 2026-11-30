@@ -26,12 +26,14 @@ internal class PosterFallbackInterceptor : Interceptor {
     val request = chain.request
     val result = chain.proceed(request)
     if (result !is ErrorResult) return result
-    val fallback = request.parameters[POSTER_FALLBACK_URL_KEY]?.takeIf { it.isNotBlank() } ?: return result
+    val fallback = request.parameters.value<String>(POSTER_FALLBACK_URL_KEY)?.takeIf { it.isNotBlank() } ?: return result
     val current = request.data as? String ?: return result
     if (fallback == current) return result
     val retry = request.newBuilder()
       .data(fallback)
-      .parameters(Parameters.Builder().add(POSTER_FALLBACK_URL_KEY, fallback).build())
+      .memoryCacheKey(fallback)
+      .diskCacheKey(fallback)
+      .parameters(Parameters.Builder().set(POSTER_FALLBACK_URL_KEY, fallback, memoryCacheKey = null).build())
       .build()
     return chain.proceed(retry)
   }
