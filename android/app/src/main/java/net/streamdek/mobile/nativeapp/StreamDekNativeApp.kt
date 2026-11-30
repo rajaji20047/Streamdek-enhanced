@@ -351,6 +351,7 @@ import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import coil.compose.AsyncImage
+import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -20185,7 +20186,35 @@ internal fun HomeStrip(rowId: String, title: String, items: List<MediaItem>, con
         )
       }
     }
+    // Infuse-style poster prefetch: as the row scrolls, the next six posters after
+    // the last visible item (skipping two) are enqueued into Coil at the card's
+    // cache keys, so they are already on disk/memory when the row scrolls to them.
+    // No logo work happens here — logos still come only from meta enrichment.
+    val context = LocalContext.current
+    val listState = rememberLazyListState()
+    val prefetchedPosterUrls = remember { mutableSetOf<String>() }
+    LaunchedEffect(listState, items) {
+      snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
+        .collect { lastVisible ->
+          val last = lastVisible ?: return@collect
+          val start = (last + 3).coerceAtMost(items.size)
+          val end = (start + 6).coerceAtMost(items.size)
+          for (i in start until end) {
+            val url = items.getOrNull(i)?.poster?.takeIf { it.isNotBlank() } ?: continue
+            if (prefetchedPosterUrls.add(url)) {
+              context.imageLoader.enqueue(
+                ImageRequest.Builder(context)
+                  .data(url)
+                  .memoryCacheKey(url)
+                  .diskCacheKey(url)
+                  .build(),
+              )
+            }
+          }
+        }
+    }
     LazyRow(
+      state = listState,
       contentPadding = PaddingValues(horizontal = home.rowSideInset),
       horizontalArrangement = Arrangement.spacedBy(home.cardGap),
     ) {
