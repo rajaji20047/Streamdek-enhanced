@@ -10020,6 +10020,42 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     refreshDownloads()
   }
 
+  /**
+   * Deletes every id in one slide, reporting what actually happened. `sendRemoveDownload` is
+   * fire-and-forget — the service removes the file on its own thread — so the outcome is read
+   * back from the index after a beat rather than assumed from the call returning.
+   *
+   * InUse is the one outcome provable before deleting: the player is open on one of these
+   * files right now (its session carries the download's URL, and the session is cleared when
+   * the player closes). Anything still in the index after the removal is Failed.
+   */
+  fun removeDownloads(ids: List<String>, onDone: (DownloadDeleteOutcome) -> Unit) {
+    if (ids.isEmpty()) {
+      onDone(DownloadDeleteOutcome.Deleted)
+      return
+    }
+    viewModelScope.launch {
+      val playingUrl = uiState.playerSession?.url
+      val inUse = playingUrl != null &&
+        uiState.downloads.any { it.id in ids && it.url == playingUrl }
+      if (inUse) {
+        uiState = uiState.copy(infoMessage = strings.getString(R.string.download_delete_in_use))
+        onDone(DownloadDeleteOutcome.InUse)
+        return@launch
+      }
+      ids.forEach { StreamDekDownloads.removeDownload(it) }
+      delay(600)
+      refreshDownloads()
+      val remaining = uiState.downloads.map { it.id }.intersect(ids.toSet())
+      if (remaining.isEmpty()) {
+        onDone(DownloadDeleteOutcome.Deleted)
+      } else {
+        uiState = uiState.copy(errorMessage = strings.getString(R.string.download_delete_failed))
+        onDone(DownloadDeleteOutcome.Failed)
+      }
+    }
+  }
+
   /** Plays a completed download back through the regular player. Forces the Media3 engine
    * (not "Auto", which could fall back to mpv) since only Media3's data source chain knows how
    * to read from the shared download cache - mpv has no idea it exists. */
@@ -17765,6 +17801,7 @@ private fun MainScene(
           },
           isStreamDownloadEligible = { stream -> viewModel.isDownloadEligible(stream, uiState.detailIsLive) },
           onPlayDownload = { entry, pos -> viewModel.playDownload(entry, pos) },
+          onRemoveDownloads = viewModel::removeDownloads,
           onManageSources = {
             // Detail pages can sit over a catalog or network browse screen. Those layers render
             // ahead of the selected main tab, so leaving them in place makes this shortcut appear
@@ -30828,6 +30865,8 @@ private fun DetailScreen(
   onDownloadStream: (AddonStream, String) -> Unit = { _, _ -> },
   isStreamDownloadEligible: (AddonStream) -> Boolean = { false },
   onPlayDownload: (DownloadEntry, Double) -> Unit = { _, _ -> },
+  /** Batch removal for the details-page slide-to-delete bar, with a Deleted/Failed/InUse outcome. */
+  onRemoveDownloads: (List<String>, (DownloadDeleteOutcome) -> Unit) -> Unit = { _, _ -> },
   onTrailerMutedChange: (Boolean) -> Unit = {},
   /**
    * Sends the viewer to the add-on and plugin settings.
@@ -31100,9 +31139,26 @@ private fun DetailScreen(
     // choosing an episode no longer means scrolling the poster away first.
     //
     // An episode page takes over the whole screen, so it opts out.
+    // Completed downloads of this title, for the details-page slide-to-delete bar. One overlay
+    // deletes ALL of them in one slide (a series: every downloaded episode), so the bar only
+    // exists while at least one is present. Provided through the local so both heroes reach the
+    // same StreamDekDetailActions without another parameter on every hero signature.
+    val completedDownloadsForTitle = remember(detail.id, uiState.downloads) {
+      uiState.downloads.filter { it.state == DownloadState.COMPLETED && it.media.mediaId == detail.id }
+    }
+    val downloadDeleteTarget = remember(completedDownloadsForTitle) {
+      // onRemoveDownloads is deliberately NOT a remember key: the call site passes
+      // viewModel::removeDownloads, a fresh method-reference object on every recomposition,
+      // and re-remembering here would rebuild the target and reset a drag in progress.
+      // It always points at the same ViewModel function, so the captured one stays valid.
+      completedDownloadsForTitle.takeIf { it.isNotEmpty() }?.let { entries ->
+        DownloadDeleteTarget(entries = entries, remove = onRemoveDownloads)
+      }
+    }
     val twoPaneDetail = LocalWindowSize.current.supportsTwoPanes && episodePage == null
     val detailHeroPane: @Composable () -> Unit = {
         val classicPoster = detail.classicDetailPoster(uiState.classicDetailTextlessPoster)
+        CompositionLocalProvider(LocalDownloadDeleteTarget provides downloadDeleteTarget) {
         DetailHero(
           detail = detail,
           backdrop = if (uiState.detailPageStyle == DetailPageStyle.Classic) (classicPoster?.url ?: backdrop) else backdrop,
@@ -31157,6 +31213,7 @@ private fun DetailScreen(
           onToggleFavourite = onToggleFavourite,
           onToggleWatched = { onSetMovieWatched(detail, !movieWatched) },
         )
+        }
     }
     val detailSections: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
       when (selectedTab) {
@@ -33286,6 +33343,13 @@ private fun StreamDekDetailActions(
           Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = if (watched) Color(0xFF22C55E) else LocalContentColor.current, modifier = Modifier.size(19.dp))
         }
       }
+    }
+    // Slide-to-delete for this title's completed downloads. One slide deletes all of them
+    // (a series: every downloaded episode) — see SwipeToDelete.kt for that caveat and for the
+    // deliberate confirm-dialog divergence from official's direct delete.
+    val deleteTarget = LocalDownloadDeleteTarget.current
+    if (deleteTarget != null && deleteTarget.entries.isNotEmpty()) {
+      DownloadDeleteSwipeOverlay(target = deleteTarget, modifier = Modifier.fillMaxWidth())
     }
   }
 }
