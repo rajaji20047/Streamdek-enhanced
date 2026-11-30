@@ -168,7 +168,7 @@ class SkyStreamPluginManager(private val context: Context) {
   private fun notifyProvidersChanged() {
     runCatching {
       onProvidersChanged?.invoke() }.onFailure { Log.w(TAG, "Provider change listener failed", it)
-      InAppLogger.warn("Addons/SkyStream", "Provider change listener failed" + " — it?.javaClass?.simpleName")
+      InAppLogger.warn("Addons/SkyStream", "Provider change listener failed" + " — " + it?.javaClass?.simpleName)
     }
   }
 
@@ -327,7 +327,7 @@ class SkyStreamPluginManager(private val context: Context) {
           runCatching { downloadPlugin(entry) }
             .onFailure {
               Log.w(TAG, "Could not fetch ${entry.name}", it)
-              InAppLogger.warn("Addons/SkyStream", "Could not fetch ${entry.name}" + " — it?.javaClass?.simpleName")
+              InAppLogger.warn("Addons/SkyStream", "Could not fetch ${entry.name}" + " — " + it?.javaClass?.simpleName)
             }
             .getOrNull()
             ?.let { file -> (entry.repoUrl to entry.packageName) to file.absolutePath }
@@ -775,7 +775,7 @@ class SkyStreamPluginManager(private val context: Context) {
       runCatching { JSONObject(text(childUrl)) }
         .onFailure {
           Log.w(TAG, "Skipping unreachable repo $childUrl inside $url", it)
-          InAppLogger.warn("Addons/SkyStream", "Skipping unreachable repo $childUrl inside $url" + " — it?.javaClass?.simpleName")
+          InAppLogger.warn("Addons/SkyStream", "Skipping unreachable repo $childUrl inside $url" + " — " + it?.javaClass?.simpleName)
         }
         .getOrNull()
     }

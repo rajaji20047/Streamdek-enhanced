@@ -324,7 +324,7 @@ private class ResilientDownloaderFactory(
       }
     }.getOrElse { error ->
       Log.e(TAG, "No downloader for ${request.uri} (mimeType=${request.mimeType}); falling back to default", error)
-      InAppLogger.error("App/Downloads", "No downloader for ${request.uri} (mimeType=${request.mimeType}); falling back to default" + " — error?.javaClass?.simpleName")
+      InAppLogger.error("App/Downloads", "No downloader for ${request.uri} (mimeType=${request.mimeType}); falling back to default" + " — " + error?.javaClass?.simpleName)
       runCatching { defaultFactory.createDownloader(request) }.getOrElse { UnsupportedDownloader(error) }
     }
 }

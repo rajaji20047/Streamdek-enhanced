@@ -357,7 +357,7 @@ class CloudStreamRepoManager(private val context: Context) {
   private fun notifyProvidersChanged() {
     runCatching {
       onProvidersChanged?.invoke() }.onFailure { Log.w(TAG, "Provider change listener failed", it)
-      InAppLogger.warn("Plugins/Repo", "Provider change listener failed" + " — it?.javaClass?.simpleName")
+      InAppLogger.warn("Plugins/Repo", "Provider change listener failed" + " — " + it?.javaClass?.simpleName)
     }
   }
 
@@ -465,7 +465,7 @@ class CloudStreamRepoManager(private val context: Context) {
       runCatching { JSONObject(text(childUrl)) }
         .onFailure {
           Log.w(TAG, "Skipping unreachable repo $childUrl inside $url", it)
-          InAppLogger.warn("Plugins/Repo", "Skipping unreachable repo $childUrl inside $url" + " — it?.javaClass?.simpleName")
+          InAppLogger.warn("Plugins/Repo", "Skipping unreachable repo $childUrl inside $url" + " — " + it?.javaClass?.simpleName)
         }
         .getOrNull()
     }
@@ -658,7 +658,7 @@ class CloudStreamRepoManager(private val context: Context) {
       val changed = runCatching { CloudStreamSourcePrefs.apply(context, entry) }
         .onFailure {
           Log.w(TAG, "Could not apply source switches for ${entry.name ?: entry.internalName}", it)
-          InAppLogger.warn("Plugins/Repo", "Could not apply source switches for ${entry.name ?: entry.internalName}" + " — it?.javaClass?.simpleName")
+          InAppLogger.warn("Plugins/Repo", "Could not apply source switches for ${entry.name ?: entry.internalName}" + " — " + it?.javaClass?.simpleName)
         }
         .getOrDefault(false)
       if (!changed) return@forEach
@@ -672,7 +672,7 @@ class CloudStreamRepoManager(private val context: Context) {
   private fun notifySourceSettingsChanged() {
     runCatching {
       onSourceSettingsChanged?.invoke() }.onFailure { Log.w(TAG, "Source settings listener failed", it)
-      InAppLogger.warn("Plugins/Repo", "Source settings listener failed" + " — it?.javaClass?.simpleName")
+      InAppLogger.warn("Plugins/Repo", "Source settings listener failed" + " — " + it?.javaClass?.simpleName)
     }
   }
 

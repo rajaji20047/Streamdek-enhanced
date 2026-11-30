@@ -78,7 +78,7 @@ internal object PluginSettingsMirror {
     parts.toList()
   }.onFailure {
     Log.w(TAG, "Could not read plugin settings", it)
-    InAppLogger.warn("Plugins/Settings", "Could not read plugin settings" + " — it?.javaClass?.simpleName")
+    InAppLogger.warn("Plugins/Settings", "Could not read plugin settings" + " — " + it?.javaClass?.simpleName)
   }.getOrNull()
 
   private fun collectLabels(view: View, labels: MutableMap<CompoundButton, List<TextView>>) {

@@ -385,7 +385,7 @@ internal fun BrowseSectionScreen(row: HomeRow, loadedItems: List<MediaItem>, ret
       throw e
     } catch (e: Throwable) {
       android.util.Log.w("StreamDekPaging", "loadMore threw for row=${row.id}", e)
-      InAppLogger.warn("App/Browse", "loadMore threw for row=${row.id}" + " — e?.javaClass?.simpleName")
+      InAppLogger.warn("App/Browse", "loadMore threw for row=${row.id}" + " — " + e?.javaClass?.simpleName)
       emptyList()
     }
     val existingKeys = uniqueItems.mapTo(mutableSetOf()) { "${it.type}-${it.id}" }

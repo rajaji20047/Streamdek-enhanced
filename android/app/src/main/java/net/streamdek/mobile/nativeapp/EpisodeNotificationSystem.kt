@@ -277,7 +277,7 @@ object EpisodeNotificationSystem {
       true
     }.onFailure {
       Log.w(EPISODE_NOTIFICATION_TAG, "Could not post episode notification", it)
-      InAppLogger.warn("App/Episodes", "Could not post episode notification" + " — it?.javaClass?.simpleName")
+      InAppLogger.warn("App/Episodes", "Could not post episode notification" + " — " + it?.javaClass?.simpleName)
     }.getOrDefault(false)
   }
 }
@@ -300,7 +300,7 @@ class EpisodeNotificationWorker(context: Context, parameters: WorkerParameters) 
     if (ids.isEmpty()) return Result.success()
     val statuses = api.fetchSeriesEpisodeStatus(ids.toList()).getOrElse {
       Log.w(EPISODE_NOTIFICATION_TAG, "Background episode metadata refresh failed", it)
-      InAppLogger.warn("App/Episodes", "Background episode metadata refresh failed" + " — it?.javaClass?.simpleName")
+      InAppLogger.warn("App/Episodes", "Background episode metadata refresh failed" + " — " + it?.javaClass?.simpleName)
       return Result.retry()
     }
     val candidates = EpisodeReleasePolicy.candidates(statuses, settings, EpisodeNotificationSystem.delivered(applicationContext, owner), Clock.systemDefaultZone())

@@ -174,7 +174,7 @@ internal fun runGuestMigration(
       .onFailure { error ->
         failed += step.id
         Log.w("StreamDekMigration", "Guest migration step '${step.id}' failed", error)
-        InAppLogger.warn("App/Migration", "Guest migration step '${step.id}' failed" + " — error?.javaClass?.simpleName")
+        InAppLogger.warn("App/Migration", "Guest migration step '${step.id}' failed" + " — " + error?.javaClass?.simpleName)
       }
   }
   val completed = failed.isEmpty()

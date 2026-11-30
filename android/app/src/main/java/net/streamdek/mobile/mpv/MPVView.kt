@@ -172,7 +172,7 @@ class MPVView @JvmOverloads constructor(
             surface = Surface(surfaceTexture)
             if (initialized && !isDestroyed) {
                 if (BuildConfig.DEBUG) Log.i(TAG, "onSurfaceTextureAvailable: Reattaching surface to existing MPV instance")
-                InAppLogger.info("Player/MPV", "onSurfaceTextureAvailable: Reattaching surface to existing MPV instance")
+                if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "onSurfaceTextureAvailable: Reattaching surface to existing MPV instance")
                 MPVLib.attachSurface(surface!!)
                 MPVLib.setPropertyString("android-surface-size", "${width}x${height}")
                 keepScreenOn = true
@@ -181,7 +181,7 @@ class MPVView @JvmOverloads constructor(
             uiCallbacks.start()
             isDestroyed = false
             if (BuildConfig.DEBUG) Log.i(TAG, "onSurfaceTextureAvailable (${width}x${height}) pendingSource=${!pendingSource.isNullOrBlank()}")
-            InAppLogger.info("Player/MPV", "onSurfaceTextureAvailable (${width}x${height}) pendingSource=${!pendingSource.isNullOrBlank()}")
+            if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "onSurfaceTextureAvailable (${width}x${height}) pendingSource=${!pendingSource.isNullOrBlank()}")
             keepScreenOn = true
             MPVLib.create(context.applicationContext)
             initOptions()
@@ -219,7 +219,7 @@ class MPVView @JvmOverloads constructor(
 
             pendingSource?.let { source ->
                 if (BuildConfig.DEBUG) Log.i(TAG, "Applying pending source after surface ready")
-                InAppLogger.info("Player/MPV", "Applying pending source after surface ready")
+                if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "Applying pending source after surface ready")
                 applyHeaders()
                 loadFile(source)
                 pendingSource = null
@@ -314,7 +314,7 @@ class MPVView @JvmOverloads constructor(
             "protocol_whitelist=[file,tcp,tls,http,https,crypto,data]",
         )
         if (BuildConfig.DEBUG) Log.i(TAG, "protocol whitelist option result=$protocolWhitelistResult")
-        InAppLogger.info("Player/MPV", "protocol whitelist option result=$protocolWhitelistResult")
+        if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "protocol whitelist option result=$protocolWhitelistResult")
         MPVLib.setOptionString("demuxer-readahead-secs", "45")
         val mpvBytes = net.streamdek.mobile.nativeapp.mpvBufferBudgetBytes(context).toString()
         MPVLib.setOptionString("demuxer-max-bytes", mpvBytes)
@@ -391,7 +391,7 @@ class MPVView @JvmOverloads constructor(
         copyBundledFont(context.assets, "mpv_fonts/Arial.ttf", File(targetDir, "Arial.ttf"))
         subtitleFontsDir = targetDir
         if (BuildConfig.DEBUG) Log.i(TAG, "Subtitle fonts directory ready: ${targetDir.absolutePath}")
-        InAppLogger.info("Player/MPV", "Subtitle fonts directory ready: ${targetDir.absolutePath}")
+        if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "Subtitle fonts directory ready: ${targetDir.absolutePath}")
     }
 
     private fun copyBundledFont(assetManager: AssetManager, assetPath: String, destination: File) {
@@ -404,7 +404,7 @@ class MPVView @JvmOverloads constructor(
             }
         } catch (error: Exception) {
             Log.w(TAG, "Failed to copy bundled subtitle font $assetPath", error)
-            InAppLogger.warn("Player/MPV", "Failed to copy bundled subtitle font $assetPath" + " — error?.javaClass?.simpleName")
+            InAppLogger.warn("Player/MPV", "Failed to copy bundled subtitle font $assetPath" + " — " + error?.javaClass?.simpleName)
         }
     }
 
@@ -428,7 +428,7 @@ class MPVView @JvmOverloads constructor(
         lastProgressPosition = -1.0
         if (isDestroyed) return
         if (BuildConfig.DEBUG) Log.i(TAG, "loadFile called")
-        InAppLogger.info("Player/MPV", "loadFile called")
+        if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "loadFile called")
         // Clear any error message from the outgoing source so it can't bleed
         // into the incoming source's END_FILE handler.
         lastMpvErrorMessage = null
@@ -483,7 +483,7 @@ class MPVView @JvmOverloads constructor(
     private fun scheduleLoad(source: String) {
         if (isDestroyed) return
         if (BuildConfig.DEBUG) Log.i(TAG, "scheduleLoad called (initialized=$initialized, len=${source.length})")
-        InAppLogger.info("Player/MPV", "scheduleLoad called (initialized=$initialized, len=${source.length})")
+        if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "scheduleLoad called (initialized=$initialized, len=${source.length})")
         pendingLoadRunnable?.let {
             removeCallbacks(it)
             pendingLoadRunnable = null
@@ -496,7 +496,7 @@ class MPVView @JvmOverloads constructor(
             pendingLoadRunnable = null
             if (!initialized) {
                 if (BuildConfig.DEBUG) Log.i(TAG, "scheduleLoad runnable before init; keeping pending source")
-                InAppLogger.info("Player/MPV", "scheduleLoad runnable before init; keeping pending source")
+                if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "scheduleLoad runnable before init; keeping pending source")
                 pendingSource = source
                 return@Runnable
             }
@@ -511,7 +511,7 @@ class MPVView @JvmOverloads constructor(
         val source = url?.trim().orEmpty()
         if (source.isBlank() || isDestroyed || source == currentSource) return
         if (BuildConfig.DEBUG) Log.i(TAG, "setSource called (len=${source.length})")
-        InAppLogger.info("Player/MPV", "setSource called (len=${source.length})")
+        if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "setSource called (len=${source.length})")
         currentSource = source
         pendingSource = source
         scheduleLoad(source)
@@ -520,7 +520,7 @@ class MPVView @JvmOverloads constructor(
         val source = currentSource?.trim().orEmpty()
         if (source.isBlank() || isDestroyed) return
         if (BuildConfig.DEBUG) Log.i(TAG, "reloadSource called")
-        InAppLogger.info("Player/MPV", "reloadSource called")
+        if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "reloadSource called")
         pendingSource = source
         scheduleLoad(source)
     }
@@ -543,7 +543,7 @@ class MPVView @JvmOverloads constructor(
     fun seekTo(positionSeconds: Double) {
         if (!initialized || isDestroyed) return
         if (BuildConfig.DEBUG) Log.i(TAG, "seekTo -> $positionSeconds")
-        InAppLogger.info("Player/MPV", "seekTo -> $positionSeconds")
+        if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "seekTo -> $positionSeconds")
         MPVLib.command(arrayOf("seek", positionSeconds.toString(), "absolute"))
     }
 
@@ -750,7 +750,7 @@ class MPVView @JvmOverloads constructor(
         // so we strip the scheme prefix. "file://" + "/absolute/path" → "/absolute/path".
         val normalizedPath = if (path.startsWith("file://")) path.removePrefix("file://") else path
         if (BuildConfig.DEBUG) Log.i(TAG, "addSubtitleFile: $normalizedPath")
-        InAppLogger.info("Player/MPV", "addSubtitleFile: $normalizedPath")
+        if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "addSubtitleFile: $normalizedPath")
         // "select" tells mpv to activate this sub immediately after loading it. The title and
         // language follow it so the track list names the file properly rather than showing the
         // cache filename -- a hashed number -- next to every add-on subtitle the viewer loads.
@@ -773,7 +773,7 @@ class MPVView @JvmOverloads constructor(
         subtitleDelaySeconds = seconds
         if (!initialized || isDestroyed) return
         if (BuildConfig.DEBUG) Log.i(TAG, "setSubtitleDelay: $seconds")
-        InAppLogger.info("Player/MPV", "setSubtitleDelay: $seconds")
+        if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "setSubtitleDelay: $seconds")
         MPVLib.setPropertyDouble("sub-delay", seconds)
     }
 
@@ -786,7 +786,7 @@ class MPVView @JvmOverloads constructor(
         audioDelaySeconds = seconds
         if (!initialized || isDestroyed) return
         if (BuildConfig.DEBUG) Log.i(TAG, "setAudioDelay: $seconds")
-        InAppLogger.info("Player/MPV", "setAudioDelay: $seconds")
+        if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "setAudioDelay: $seconds")
         MPVLib.setPropertyDouble("audio-delay", seconds)
     }
 
@@ -818,10 +818,10 @@ class MPVView @JvmOverloads constructor(
             MPVLib.setPropertyDouble("volume-gain", effectiveGainDb)
             MPVLib.setPropertyString("audio-normalize-downmix", "yes")
             if (BuildConfig.DEBUG) Log.i(TAG, "applyAudioEnhancer: gain=${effectiveGainDb}dB normalize=yes")
-            InAppLogger.info("Player/MPV", "applyAudioEnhancer: gain=${effectiveGainDb}dB normalize=yes")
+            if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "applyAudioEnhancer: gain=${effectiveGainDb}dB normalize=yes")
         } else {
             if (BuildConfig.DEBUG) Log.i(TAG, "applyAudioEnhancer: disabled")
-            InAppLogger.info("Player/MPV", "applyAudioEnhancer: disabled")
+            if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "applyAudioEnhancer: disabled")
             MPVLib.setPropertyDouble("volume-gain", 0.0)
             MPVLib.setPropertyString("audio-normalize-downmix", "no")
             MPVLib.setPropertyString("af", "")
@@ -997,7 +997,7 @@ class MPVView @JvmOverloads constructor(
         MPVLib.command(arrayOf("set", "sub-visibility", "yes"))
         val visibility = MPVLib.getPropertyBoolean("sub-visibility")
         if (BuildConfig.DEBUG) Log.i(TAG, "ensureSubtitleVisibility -> sub-visibility=${visibility ?: "unknown"}")
-        InAppLogger.info("Player/MPV", "ensureSubtitleVisibility -> sub-visibility=${visibility ?: "unknown"}")
+        if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "ensureSubtitleVisibility -> sub-visibility=${visibility ?: "unknown"}")
     }
 
     /**
@@ -1031,7 +1031,7 @@ class MPVView @JvmOverloads constructor(
         val visibility = MPVLib.getPropertyBoolean("sub-visibility")
         val trackCount = (MPVLib.getPropertyInt("track-list/count") ?: 0).coerceAtLeast(0)
         if (BuildConfig.DEBUG) Log.i(TAG, "subtitle-state[$reason]: sid=${sid ?: "none"}, sub-visibility=${visibility ?: "unknown"}, track-count=$trackCount")
-        InAppLogger.info("Player/MPV", "subtitle-state[$reason]: sid=${sid ?: "none"}, sub-visibility=${visibility ?: "unknown"}, track-count=$trackCount")
+        if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "subtitle-state[$reason]: sid=${sid ?: "none"}, sub-visibility=${visibility ?: "unknown"}, track-count=$trackCount")
     }
 
     override fun eventProperty(property: String) {
@@ -1145,7 +1145,7 @@ class MPVView @JvmOverloads constructor(
                     // FILE_LOADED for the incoming source hasn't arrived yet — suppress
                     // this event so the React side never sees a false error overlay.
                     if (BuildConfig.DEBUG) Log.i(TAG, "END_FILE suppressed (isSwitchingSource=true, duration=$duration, eofReached=$eofReached)")
-                    InAppLogger.info("Player/MPV", "END_FILE suppressed (isSwitchingSource=true, duration=$duration, eofReached=$eofReached)")
+                    if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "END_FILE suppressed (isSwitchingSource=true, duration=$duration, eofReached=$eofReached)")
                 } else if (duration < 1.0 && !eofReached) {
                     val fallbackMessage = lastMpvErrorMessage?.takeIf { it.isNotBlank() }?.let {
                         "MPV could not play this source. $it"
@@ -1168,7 +1168,7 @@ class MPVView @JvmOverloads constructor(
             InAppLogger.warn("Player/MPV", "mpv[$prefix][$level] $trimmed")
         } else {
             if (BuildConfig.DEBUG) Log.i(TAG, "mpv[$prefix][$level] $trimmed")
-            InAppLogger.info("Player/MPV", "mpv[$prefix][$level] $trimmed")
+            if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "mpv[$prefix][$level] $trimmed")
         }
 
         // Ignore internal MPV scripting/hook messages — they are never user-actionable

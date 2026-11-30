@@ -372,7 +372,7 @@ class StreamDekPluginManager(context: Context) {
             val streams = runCatching { runStreams(provider, id, normalized, season, episode) }
               .onFailure {
                 Log.e("StreamDekPlugin", "Provider failed: " + provider.name, it)
-                InAppLogger.error("Plugins/Manager", "Provider failed: " + provider.name + " — it?.javaClass?.simpleName")
+                InAppLogger.error("Plugins/Manager", "Provider failed: " + provider.name + " — " + it?.javaClass?.simpleName)
               }
               .onSuccess {
                 Log.i("StreamDekPlugin", "Provider " + provider.name + " returned " + it.size + " streams")
@@ -413,7 +413,7 @@ class StreamDekPluginManager(context: Context) {
       runStreams(provider, testMedia.id, testMedia.type, testMedia.season, testMedia.episode, timeoutMs = 45_000L).take(5)
     }.onFailure {
       Log.e("StreamDekPlugin", "Source test failed: $providerName", it)
-      InAppLogger.error("Plugins/Manager", "Source test failed: $providerName" + " — it?.javaClass?.simpleName")
+      InAppLogger.error("Plugins/Manager", "Source test failed: $providerName" + " — " + it?.javaClass?.simpleName)
     }
   }
 

@@ -164,7 +164,7 @@ class CloudStreamSettingsActivity : AppCompatActivity() {
         }
           .onFailure {
             Log.w(TAG, "Plugin settings failed to open for ${entry.name}", it)
-            InAppLogger.warn("Plugins/Settings", "Plugin settings failed to open for ${entry.name}" + " — it?.javaClass?.simpleName")
+            InAppLogger.warn("Plugins/Settings", "Plugin settings failed to open for ${entry.name}" + " — " + it?.javaClass?.simpleName)
           }
           .fold(onSuccess = { null }, onFailure = { R.string.cloudstream_settings_failed })
       }
@@ -264,7 +264,7 @@ class CloudStreamSettingsActivity : AppCompatActivity() {
           runCatching { CloudStreamPlugins.manager.recordSourceVisit(path, before) }
             .onFailure {
               Log.w(TAG, "Could not record source switches", it)
-              InAppLogger.warn("Plugins/Settings", "Could not record source switches" + " — it?.javaClass?.simpleName")
+              InAppLogger.warn("Plugins/Settings", "Could not record source switches" + " — " + it?.javaClass?.simpleName)
             }
         }
         CloudStreamPluginLoader.unload(path)

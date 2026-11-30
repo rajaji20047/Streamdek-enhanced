@@ -149,7 +149,7 @@ internal class SkyStreamMainApi(
       val link = runCatching { toExtractorLink(stream) }
         .onFailure {
           Log.w(TAG, "$name: unusable stream ${stream.optString("url").take(80)}", it)
-          InAppLogger.warn("Addons/SkyStream", "$name: unusable stream ${stream.optString("url").take(80)}" + " — it?.javaClass?.simpleName")
+          InAppLogger.warn("Addons/SkyStream", "$name: unusable stream ${stream.optString("url").take(80)}" + " — " + it?.javaClass?.simpleName)
         }
         .getOrNull() ?: return@forEach
       callback(link)

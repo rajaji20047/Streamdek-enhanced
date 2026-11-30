@@ -403,7 +403,7 @@ internal object CloudStreamSourcePrefs {
     candidateStores(context).associateWith { store -> switches(context, store) }
   }.onFailure {
     Log.w(TAG, "Could not read extension preferences", it)
-    InAppLogger.warn("Plugins/Settings", "Could not read extension preferences" + " — it?.javaClass?.simpleName")
+    InAppLogger.warn("Plugins/Settings", "Could not read extension preferences" + " — " + it?.javaClass?.simpleName)
   }.getOrDefault(emptyMap())
 
   fun switches(context: Context, store: String): Map<String, Any> =

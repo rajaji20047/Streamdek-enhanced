@@ -547,7 +547,7 @@ internal class BackupEngine(context: Context) {
   private inline fun section(report: RestoreReportBuilder, name: String, block: () -> Unit) {
     runCatching(block).onFailure { error ->
       Log.w(TAG, "Backup section '$name' could not be restored", error)
-      InAppLogger.warn("App/Backup", "Backup section '$name' could not be restored" + " — error?.javaClass?.simpleName")
+      InAppLogger.warn("App/Backup", "Backup section '$name' could not be restored" + " — " + error?.javaClass?.simpleName)
       report.damagedSections += name
     }
   }
@@ -591,7 +591,7 @@ internal class BackupEngine(context: Context) {
       }
     } catch (error: Throwable) {
       Log.w(TAG, "Restore failed while writing; putting ${written.size} files back", error)
-      InAppLogger.warn("App/Backup", "Restore failed while writing; putting ${written.size} files back" + " — error?.javaClass?.simpleName")
+      InAppLogger.warn("App/Backup", "Restore failed while writing; putting ${written.size} files back" + " — " + error?.javaClass?.simpleName)
       written.forEach { restoreFileExactly(it, point.files[it].orEmpty()) }
       throw error
     }
@@ -600,7 +600,7 @@ internal class BackupEngine(context: Context) {
     staged.notifications?.let { settings ->
       runCatching { EpisodeNotificationSystem.saveSettings(app, owner, settings) }.onFailure { error ->
         Log.w(TAG, "Episode notification settings could not be restored", error)
-        InAppLogger.warn("App/Backup", "Episode notification settings could not be restored" + " — error?.javaClass?.simpleName")
+        InAppLogger.warn("App/Backup", "Episode notification settings could not be restored" + " — " + error?.javaClass?.simpleName)
         staged.report.postCommitFailures += "episode notification settings"
       }
     }
@@ -609,14 +609,14 @@ internal class BackupEngine(context: Context) {
     if (Stores.FAVOURITE_CHANNELS in staged.writes) {
       runCatching { FavouriteChannelStore(app).let { store -> store.save(owner, store.load(owner)) } }.onFailure { error ->
         Log.w(TAG, "Favourite channels could not be re-saved after restore", error)
-        InAppLogger.warn("App/Backup", "Favourite channels could not be re-saved after restore" + " — error?.javaClass?.simpleName")
+        InAppLogger.warn("App/Backup", "Favourite channels could not be re-saved after restore" + " — " + error?.javaClass?.simpleName)
         staged.report.postCommitFailures += "favourite channels"
       }
     }
     if (Stores.RESUME in staged.writes) {
       runCatching { PlaybackResumeStore(app).let { store -> store.replaceAll(owner, store.loadAll(owner)) } }.onFailure { error ->
         Log.w(TAG, "Playback resume could not be re-saved after restore", error)
-        InAppLogger.warn("App/Backup", "Playback resume could not be re-saved after restore" + " — error?.javaClass?.simpleName")
+        InAppLogger.warn("App/Backup", "Playback resume could not be re-saved after restore" + " — " + error?.javaClass?.simpleName)
         staged.report.postCommitFailures += "playback resume"
       }
     }
@@ -666,7 +666,7 @@ internal class BackupEngine(context: Context) {
         .filter { repo -> manager.state.providers.none { it.repoUrl == repo.url } || manager.state.providers.any { it.repoUrl == repo.url && it.code.isBlank() } }
         .forEach { repo -> manager.refresh(repo.url).onFailure { failed += repo.name.ifBlank { repo.url } } }
     }.onFailure { Log.w(TAG, "Could not restore plugin collections", it)
-    InAppLogger.warn("App/Backup", "Could not restore plugin collections" + " — it?.javaClass?.simpleName"); engineFailures += "plugin collections" }
+    InAppLogger.warn("App/Backup", "Could not restore plugin collections" + " — " + it?.javaClass?.simpleName); engineFailures += "plugin collections" }
     if (CloudStreamPlugins.isInitialized) {
       runCatching {
         val manager = CloudStreamPlugins.manager
@@ -674,12 +674,12 @@ internal class BackupEngine(context: Context) {
         document.optJSONArray(CLOUDSTREAM_SOURCE_SETTINGS_KEY)?.let { manager.mergeCloudSourceSettings(it) }
         manager.loadEnabledProviders()
       }.onFailure { Log.w(TAG, "Could not restore CloudStream collections", it)
-      InAppLogger.warn("App/Backup", "Could not restore CloudStream collections" + " — it?.javaClass?.simpleName"); engineFailures += "CloudStream collections" }
+      InAppLogger.warn("App/Backup", "Could not restore CloudStream collections" + " — " + it?.javaClass?.simpleName); engineFailures += "CloudStream collections" }
     }
     if (SkyStreamPlugins.isInitialized) {
       runCatching { document.optJSONObject("skystream")?.let { SkyStreamPlugins.manager.restoreCloudState(it.toString()) } }
         .onFailure { Log.w(TAG, "Could not restore SkyStream collections", it)
-        InAppLogger.warn("App/Backup", "Could not restore SkyStream collections" + " — it?.javaClass?.simpleName"); engineFailures += "SkyStream collections" }
+        InAppLogger.warn("App/Backup", "Could not restore SkyStream collections" + " — " + it?.javaClass?.simpleName); engineFailures += "SkyStream collections" }
     }
     return PluginDocumentOutcome(failed, engineFailures)
   }
@@ -777,7 +777,7 @@ internal class BackupEngine(context: Context) {
     )
   }.onFailure {
     Log.w(TAG, "Recovery point unreadable", it)
-    InAppLogger.warn("App/Backup", "Recovery point unreadable" + " — it?.javaClass?.simpleName")
+    InAppLogger.warn("App/Backup", "Recovery point unreadable" + " — " + it?.javaClass?.simpleName)
   }.getOrNull()
 
   private fun encodeFile(values: Map<String, Any?>): JSONArray = JSONArray().apply {

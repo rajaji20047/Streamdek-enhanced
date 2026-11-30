@@ -102,7 +102,7 @@ object CloudStreamProviderBridge {
             val streams = runCatching { withTimeout(PROVIDER_TIMEOUT_MS) { streamsFrom(provider, request) } }
               .onFailure {
                 Log.w(TAG, "${provider.name} failed for '${request.title}'", it)
-                InAppLogger.warn("Plugins/Bridge", "${provider.name} failed for '${request.title}'" + " — it?.javaClass?.simpleName")
+                InAppLogger.warn("Plugins/Bridge", "${provider.name} failed for '${request.title}'" + " — " + it?.javaClass?.simpleName)
               }
               .getOrDefault(emptyList())
             if (streams.isNotEmpty()) onProviderResults(streams)
@@ -167,7 +167,7 @@ object CloudStreamProviderBridge {
     return runCatching { provider.search(query) }
       .onFailure {
         Log.w(TAG, "${provider.name} search('$query') failed", it)
-        InAppLogger.warn("Plugins/Bridge", "${provider.name} search('$query') failed" + " — it?.javaClass?.simpleName")
+        InAppLogger.warn("Plugins/Bridge", "${provider.name} search('$query') failed" + " — " + it?.javaClass?.simpleName)
       }
       .getOrNull()
       .orEmpty()
@@ -208,7 +208,7 @@ object CloudStreamProviderBridge {
       }
     }.onFailure {
       Log.w(TAG, "${provider.name} loadLinks failed", it)
-      InAppLogger.warn("Plugins/Bridge", "${provider.name} loadLinks failed" + " — it?.javaClass?.simpleName")
+      InAppLogger.warn("Plugins/Bridge", "${provider.name} loadLinks failed" + " — " + it?.javaClass?.simpleName)
     }
     return links.toList().distinctBy { it.url }
   }
@@ -291,7 +291,7 @@ object CloudStreamProviderBridge {
     if (!provider.hasMainPage || (!allowAdultCollections && AdultContentFilter.isBlocked(provider.name, provider.mainUrl, provider.javaClass.name))) emptyList() else provider.mainPage.mapIndexed { index, page -> MainPageRow(provider, index, page) }
   }.onFailure {
     Log.w(TAG, "${provider.name} main page could not be listed", it)
-    InAppLogger.warn("Plugins/Bridge", "${provider.name} main page could not be listed" + " — it?.javaClass?.simpleName")
+    InAppLogger.warn("Plugins/Bridge", "${provider.name} main page could not be listed" + " — " + it?.javaClass?.simpleName)
   }.getOrDefault(emptyList())
 
   /** The titles one main-page row holds, as StreamDek cards. */

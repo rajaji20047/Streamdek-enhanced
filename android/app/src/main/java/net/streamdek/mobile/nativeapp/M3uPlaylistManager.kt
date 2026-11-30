@@ -286,7 +286,7 @@ object M3uPlaylistManager {
       }
     }.onFailure { error ->
       Log.w(TAG, "Saved copy of $sourceName was unreadable; re-fetching it", error)
-      InAppLogger.warn("App/Playlists", "Saved copy of $sourceName was unreadable; re-fetching it" + " — error?.javaClass?.simpleName")
+      InAppLogger.warn("App/Playlists", "Saved copy of $sourceName was unreadable; re-fetching it" + " — " + error?.javaClass?.simpleName)
       runCatching { file.delete() }
     }.getOrNull()
   }

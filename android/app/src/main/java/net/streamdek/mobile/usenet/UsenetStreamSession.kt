@@ -138,7 +138,7 @@ class UsenetStreamSession(
         } catch (error: Throwable) {
             failedSegments[index] = true
             Log.w(TAG, "Segment ${placement.segment.number} failed", error)
-            InAppLogger.warn("Streams/Usenet", "Segment ${placement.segment.number} failed" + " — error?.javaClass?.simpleName")
+            InAppLogger.warn("Streams/Usenet", "Segment ${placement.segment.number} failed" + " — " + error?.javaClass?.simpleName)
         } finally {
             inFlight.remove(index)
             synchronized(lock) { lock.notifyAll() }

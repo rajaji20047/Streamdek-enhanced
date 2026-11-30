@@ -968,7 +968,7 @@ class ExoPlaybackView @JvmOverloads constructor(
       buildPlayer(url, startPositionMs)
     } catch (error: Throwable) {
       Log.e(TAG, "Media3 could not open ${url.substringBefore('?')}", error)
-      InAppLogger.error("Player/ExoPlayer", "Media3 could not open ${url.substringBefore('?')}" + " — error?.javaClass?.simpleName")
+      InAppLogger.error("Player/ExoPlayer", "Media3 could not open ${url.substringBefore('?')}" + " — " + error?.javaClass?.simpleName)
       onErrorCallback?.invoke("This source could not be played.")
       return
     }
@@ -989,7 +989,7 @@ class ExoPlaybackView @JvmOverloads constructor(
       buildPlayer(url, 0L)
     } catch (error: Throwable) {
       Log.w(TAG, "Media3 could not open the next channel; keeping the current source visible", error)
-      InAppLogger.warn("Player/ExoPlayer", "Media3 could not open the next channel; keeping the current source visible" + " — error?.javaClass?.simpleName")
+      InAppLogger.warn("Player/ExoPlayer", "Media3 could not open the next channel; keeping the current source visible" + " — " + error?.javaClass?.simpleName)
       onErrorCallback?.invoke("This source could not be played.")
       return
     }
@@ -1005,7 +1005,7 @@ class ExoPlaybackView @JvmOverloads constructor(
       providerProbe.fail()
         if (pendingPlayer !== candidate) return
         Log.w(TAG, "Background source prepare failed; keeping the current source visible", error)
-        InAppLogger.warn("Player/ExoPlayer", "Background source prepare failed; keeping the current source visible" + " — error?.javaClass?.simpleName")
+        InAppLogger.warn("Player/ExoPlayer", "Background source prepare failed; keeping the current source visible" + " — " + error?.javaClass?.simpleName)
         pendingPlayer = null
         pendingListener = null
         candidate.release()
@@ -1090,7 +1090,7 @@ class ExoPlaybackView @JvmOverloads constructor(
         " cause=\"" + describeFailure(error.cause ?: error) + "\""
       lastFailureReason = summary
       Log.e(TAG, summary, error)
-      InAppLogger.error("Player/ExoPlayer", summary + " — error?.javaClass?.simpleName")
+      InAppLogger.error("Player/ExoPlayer", summary + " — " + error?.javaClass?.simpleName)
       if (error.errorCode in PlaybackException.ERROR_CODE_DECODER_INIT_FAILED..PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED &&
         requestDv7Fallback(decoderFailed = true)) return
       // An audio fault is given one chance to be put right inside Media3 - another track, or the

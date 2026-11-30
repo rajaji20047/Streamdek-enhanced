@@ -140,7 +140,7 @@ object CloudStreamPluginLoader {
   }.also { CloudStreamSourcePrefs.loadingPath = null }
     .onFailure {
       Log.e(TAG, "Failed to load CloudStream plugin ${file.name}", it)
-      InAppLogger.error("Plugins/Loader", "Failed to load CloudStream plugin ${file.name}" + " — it?.javaClass?.simpleName")
+      InAppLogger.error("Plugins/Loader", "Failed to load CloudStream plugin ${file.name}" + " — " + it?.javaClass?.simpleName)
     }
 
   @Synchronized
@@ -150,13 +150,13 @@ object CloudStreamPluginLoader {
     runCatching { record.instance.beforeUnload() }
       .onFailure {
         Log.w(TAG, "beforeUnload failed for ${record.name}", it)
-        InAppLogger.warn("Plugins/Loader", "beforeUnload failed for ${record.name}" + " — it?.javaClass?.simpleName")
+        InAppLogger.warn("Plugins/Loader", "beforeUnload failed for ${record.name}" + " — " + it?.javaClass?.simpleName)
       }
     runCatching {
       APIHolder.allProviders.removeAll { provider -> record.providers.any { it === provider } }
     }.onFailure {
       Log.w(TAG, "Failed to unregister providers for ${record.name}", it)
-      InAppLogger.warn("Plugins/Loader", "Failed to unregister providers for ${record.name}" + " — it?.javaClass?.simpleName")
+      InAppLogger.warn("Plugins/Loader", "Failed to unregister providers for ${record.name}" + " — " + it?.javaClass?.simpleName)
     }
   }
 
@@ -195,7 +195,7 @@ object CloudStreamPluginLoader {
   private fun makeReadOnly(file: File): Boolean {
     runCatching {
       file.setReadOnly() }.onFailure { Log.w(TAG, "setReadOnly failed for ${file.name}", it)
-      InAppLogger.warn("Plugins/Loader", "setReadOnly failed for ${file.name}" + " — it?.javaClass?.simpleName")
+      InAppLogger.warn("Plugins/Loader", "setReadOnly failed for ${file.name}" + " — " + it?.javaClass?.simpleName)
     }
     return !file.canWrite()
   }
@@ -214,7 +214,7 @@ object CloudStreamPluginLoader {
     copy
   }.onFailure {
     Log.w(TAG, "Could not copy ${file.name} into internal storage", it)
-    InAppLogger.warn("Plugins/Loader", "Could not copy ${file.name} into internal storage" + " — it?.javaClass?.simpleName")
+    InAppLogger.warn("Plugins/Loader", "Could not copy ${file.name} into internal storage" + " — " + it?.javaClass?.simpleName)
   }.getOrNull()
 
   private fun inMemoryClassLoader(context: Context, file: File): ClassLoader {
@@ -256,7 +256,7 @@ object CloudStreamRuntime {
         field.set(null, WeakReference(context.applicationContext))
       }.onFailure {
         Log.w(TAG, "Could not attach an application context to the CloudStream runtime", it)
-        InAppLogger.warn("Plugins/Loader", "Could not attach an application context to the CloudStream runtime" + " — it?.javaClass?.simpleName")
+        InAppLogger.warn("Plugins/Loader", "Could not attach an application context to the CloudStream runtime" + " — " + it?.javaClass?.simpleName)
       }
       initialized = true
     }
@@ -297,14 +297,14 @@ object CloudStreamRuntime {
     val main = Looper.getMainLooper()
     if (Looper.myLooper() == main) return runCatching(block).onFailure {
       Log.w(TAG, "Could not create the plugin host", it)
-      InAppLogger.warn("Plugins/Loader", "Could not create the plugin host" + " — it?.javaClass?.simpleName")
+      InAppLogger.warn("Plugins/Loader", "Could not create the plugin host" + " — " + it?.javaClass?.simpleName)
     }.getOrNull()
     var result: T? = null
     val done = CountDownLatch(1)
     Handler(main).post {
       result = runCatching(block).onFailure {
         Log.w(TAG, "Could not create the plugin host", it)
-        InAppLogger.warn("Plugins/Loader", "Could not create the plugin host" + " — it?.javaClass?.simpleName")
+        InAppLogger.warn("Plugins/Loader", "Could not create the plugin host" + " — " + it?.javaClass?.simpleName)
       }.getOrNull()
       done.countDown()
     }

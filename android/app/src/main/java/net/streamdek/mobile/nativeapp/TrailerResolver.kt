@@ -253,7 +253,7 @@ private suspend fun reachableGoogleVideoUrl(url: String): String? {
     }
   }
   if (winner == null) Log.w(trailerResolverTag, "no reachable node among ${candidates.size} candidates")
-  InAppLogger.warn("Metadata/Trailers", "no reachable node among ${candidates.size} candidates")
+  if (winner == null) InAppLogger.warn("Metadata/Trailers", "no reachable node among ${candidates.size} candidates")
   return winner
 }
 

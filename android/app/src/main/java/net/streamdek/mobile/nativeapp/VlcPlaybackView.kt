@@ -231,7 +231,7 @@ class VlcPlaybackView @JvmOverloads constructor(
       // subtitle styling is better than not playing.
       val vlc = runCatching { LibVLC(context.applicationContext, buildOptions()) }.getOrElse { failure ->
         Log.w(TAG, "libVLC refused the subtitle options; starting without them", failure)
-        InAppLogger.warn("Player/VLC", "libVLC refused the subtitle options; starting without them" + " — failure?.javaClass?.simpleName")
+        InAppLogger.warn("Player/VLC", "libVLC refused the subtitle options; starting without them" + " — " + failure?.javaClass?.simpleName)
         LibVLC(context.applicationContext, arrayListOf("--no-video-title-show", "--stats", "--http-reconnect"))
       }
       val created = MediaPlayer(vlc)
@@ -259,7 +259,7 @@ class VlcPlaybackView @JvmOverloads constructor(
       applyScale()
     }.onFailure {
       Log.w(TAG, "attachViews failed", it)
-      InAppLogger.warn("Player/VLC", "attachViews failed" + " — it?.javaClass?.simpleName")
+      InAppLogger.warn("Player/VLC", "attachViews failed" + " — " + it?.javaClass?.simpleName)
     }
     InAppLogger.warn("Player/VLC", "attachViews failed")
   }
@@ -311,7 +311,6 @@ class VlcPlaybackView @JvmOverloads constructor(
     // where the viewer switched to libVLC by hand anyway.
     val unsupported = headersLibVlcCannotSend(headers)
     if (unsupported.isNotEmpty()) Log.w(TAG, "libVLC cannot send these request headers: $unsupported")
-    InAppLogger.warn("Player/VLC", "libVLC cannot send these request headers: $unsupported")
     if (unsupported.isNotEmpty()) InAppLogger.warn("Player/VLC", "libVLC cannot send these request headers: $unsupported")
   }
 
@@ -552,7 +551,7 @@ class VlcPlaybackView @JvmOverloads constructor(
       trackRecordsRead = true
     } catch (failure: RuntimeException) {
       Log.w(TAG, "track records unavailable", failure)
-      InAppLogger.warn("Player/VLC", "track records unavailable" + " — failure?.javaClass?.simpleName")
+      InAppLogger.warn("Player/VLC", "track records unavailable" + " — " + failure?.javaClass?.simpleName)
     } finally {
       media.release()
     }
@@ -594,7 +593,7 @@ class VlcPlaybackView @JvmOverloads constructor(
       callback(audio, subtitles, selectedAudio, selectedSubtitle)
     }.onFailure {
       Log.w(TAG, "track list unavailable", it)
-      InAppLogger.warn("Player/VLC", "track list unavailable" + " — it?.javaClass?.simpleName")
+      InAppLogger.warn("Player/VLC", "track list unavailable" + " — " + it?.javaClass?.simpleName)
     }
   }
 
@@ -618,7 +617,7 @@ class VlcPlaybackView @JvmOverloads constructor(
       }
     }.onFailure {
       Log.w(TAG, "could not reselect tracks after reopening", it)
-      InAppLogger.warn("Player/VLC", "could not reselect tracks after reopening" + " — it?.javaClass?.simpleName")
+      InAppLogger.warn("Player/VLC", "could not reselect tracks after reopening" + " — " + it?.javaClass?.simpleName)
     }
     dispatchTracks()
   }
@@ -687,7 +686,7 @@ class VlcPlaybackView @JvmOverloads constructor(
       }
     }.onFailure {
       Log.w(TAG, "Failed to apply VLC equalizer", it)
-      InAppLogger.warn("Player/VLC", "Failed to apply VLC equalizer" + " — it?.javaClass?.simpleName")
+      InAppLogger.warn("Player/VLC", "Failed to apply VLC equalizer" + " — " + it?.javaClass?.simpleName)
     }
   }
 

@@ -107,7 +107,7 @@ class UsenetStreamServer {
             }
             runCatching { serve(session, method, headers["range"], output) }
                 .onFailure { if (it !is SocketException) Log.w(TAG, "Usenet request failed", it)
-                InAppLogger.warn("Streams/Usenet", "Usenet request failed" + " — it?.javaClass?.simpleName") }
+                InAppLogger.warn("Streams/Usenet", "Usenet request failed" + " — " + it?.javaClass?.simpleName) }
         }
     }
 

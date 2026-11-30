@@ -251,7 +251,7 @@ class EpisodeReleaseWorker(
       NotificationManagerCompat.from(applicationContext).notify(abs(requestId.hashCode()), notification)
     }.onFailure {
       Log.w(TAG, "Could not post episode reminder", it)
-      InAppLogger.warn("App/Episodes", "Could not post episode reminder" + " — it?.javaClass?.simpleName")
+      InAppLogger.warn("App/Episodes", "Could not post episode reminder" + " — " + it?.javaClass?.simpleName)
     }
     return Result.success()
   }

@@ -3740,7 +3740,7 @@ private suspend fun downloadSubtitleToCache(context: Context, url: String): Stri
     file.absolutePath
   }.onFailure {
     Log.w("StreamDekSubtitles", "could not cache subtitle " + url.substringBefore('?').take(90), it)
-    InAppLogger.warn("Player/Playback", "could not cache subtitle " + url.substringBefore('?').take(90) + " — it?.javaClass?.simpleName")
+    InAppLogger.warn("Player/Playback", "could not cache subtitle " + url.substringBefore('?').take(90) + " — " + it?.javaClass?.simpleName)
   }.getOrNull()
 }
 
@@ -3823,7 +3823,7 @@ private suspend fun fetchExternalSubtitles(session: PlayerSession, userSources: 
       }
     }.onFailure {
       Log.w("StreamDekSubtitles", source.name + " could not be reached at " + source.baseUrl, it)
-      InAppLogger.warn("Player/Playback", source.name + " could not be reached at " + source.baseUrl + " — it?.javaClass?.simpleName")
+      InAppLogger.warn("Player/Playback", source.name + " could not be reached at " + source.baseUrl + " — " + it?.javaClass?.simpleName)
     }.getOrDefault(emptyList())
   }
     .distinctBy { it.url }
