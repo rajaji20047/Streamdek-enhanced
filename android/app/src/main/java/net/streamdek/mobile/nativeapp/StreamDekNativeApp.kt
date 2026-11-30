@@ -5894,6 +5894,20 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     if (state.homeSections.isNotEmpty()) loadHome(force = true, silent = true)
   }
 
+  // Merges freshly landed sections into the rows already on screen, by id, with the
+  // fresh copy winning and the on-screen order kept. A progressive publish must ADD to
+  // the screen, never replace it: the cached rows stay until the complete fresh set
+  // replaces them in onSuccess. Without this, the first add-on section landing wiped
+  // the cached rows (and, while /tmdb/home is down, the defaults that used to fill the
+  // screen), and Home looked empty until the whole fan-out finished.
+  private fun mergeProgressiveSections(existing: List<MediaSection>, fresh: List<MediaSection>): List<MediaSection> {
+    if (existing.isEmpty()) return fresh
+    if (fresh.isEmpty()) return existing
+    val freshById = fresh.associateBy { it.id }
+    val existingIds = existing.map { it.id }.toSet()
+    return existing.map { freshById[it.id] ?: it } + fresh.filter { it.id !in existingIds }
+  }
+
   fun loadHome(force: Boolean = false, silent: Boolean = false) {
     if (uiState.homeSections.isNotEmpty() && !force) return
     if (homeLoadInFlight) {
@@ -6000,7 +6014,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
               if (defaults.isNotEmpty()) {
                 withContext(Dispatchers.Main) {
                   perf.mark("publishDefaults", "count=${defaults.size}")
-                  publishHomeSections(defaults, definitions, rows)
+                  publishHomeSections(mergeProgressiveSections(uiState.allHomeSections, defaults), definitions, rows)
                 }
               }
             },
@@ -6011,7 +6025,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
                 progressivePublishJob = viewModelScope.launch {
                   delay(300)
                   withContext(Dispatchers.Main) {
-                    publishHomeSections(progressiveSections.toList(), definitions, rows)
+                    publishHomeSections(mergeProgressiveSections(uiState.allHomeSections, progressiveSections.toList()), definitions, rows)
                   }
                 }
               }
