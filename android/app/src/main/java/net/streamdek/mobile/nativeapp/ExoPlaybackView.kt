@@ -76,6 +76,7 @@ class ExoPlaybackView @JvmOverloads constructor(
         Log.i(TAG, "Software audio decoders loaded: FFmpeg $softwareDecoderVersion")
       } else {
         Log.e(TAG, "EXO_AUDIO_SOFTWARE_DECODERS_MISSING: the bundled FFmpeg decoders did not load; AC-3, E-AC-3, DTS and TrueHD audio will have no decoder in Media3 on this device")
+        InAppLogger.error("Player/ExoPlayer", "FFmpeg software decoders did not load; AC-3, E-AC-3, DTS and TrueHD will have no decoder")
       }
     }
 
@@ -178,11 +179,13 @@ class ExoPlaybackView @JvmOverloads constructor(
     override fun onAudioCodecError(eventTime: AnalyticsListener.EventTime, audioCodecError: Exception) {
       audioDecoderError = describeFailure(audioCodecError)
       Log.w(TAG, "Audio decoder error: $audioDecoderError")
+      InAppLogger.warn("Player/ExoPlayer", "Audio decoder error: $audioDecoderError")
     }
 
     override fun onAudioSinkError(eventTime: AnalyticsListener.EventTime, audioSinkError: Exception) {
       audioOutputError = describeFailure(audioSinkError)
       Log.w(TAG, "Audio output error: $audioOutputError")
+      InAppLogger.warn("Player/ExoPlayer", "Audio output error: $audioOutputError")
     }
   }
   private val rendererLogs = java.util.WeakHashMap<ExoPlayer, RendererLog>()
@@ -599,6 +602,7 @@ class ExoPlaybackView @JvmOverloads constructor(
           Log.i(TAG, "External subtitle ready: ${timeline.size} timed cue groups (${language.orEmpty()})")
         }.onFailure {
           Log.w(TAG, "External subtitle parse failed", it)
+          InAppLogger.warn("Metadata/Subtitles", "External subtitle parse failed")
           onExternalSubtitleErrorCallback?.invoke("That subtitle could not be loaded. Try another subtitle source.")
         }
       }
@@ -853,7 +857,10 @@ class ExoPlaybackView @JvmOverloads constructor(
     val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
     val drmManager = if (drmLicenseType.equals("clearkey", ignoreCase = true) && drmClearKeys.isNotEmpty()) {
       runCatching { clearKeyDrmSessionManager(drmClearKeys) }
-        .onFailure { Log.w(TAG, "Unable to set up ClearKey DRM for $url, playback will likely fail to decrypt", it) }
+        .onFailure {
+          Log.w(TAG, "Unable to set up ClearKey DRM for $url, playback will likely fail to decrypt", it)
+          InAppLogger.warn("Player/ExoPlayer", "Unable to set up ClearKey DRM, playback will likely fail to decrypt")
+        }
         .getOrNull()
     } else null
     if (drmManager != null) {

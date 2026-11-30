@@ -827,6 +827,7 @@ internal enum class SettingsRoute(@StringRes val titleRes: Int, @StringRes val s
   Account(R.string.settings_dest_account, R.string.settings_route_account_subtitle),
   Profiles(R.string.nav_profiles, R.string.settings_route_profiles_subtitle),
   BackupRestore(R.string.settings_m_backup_restore, R.string.settings_route_backup_restore_subtitle),
+  DebugLogs(R.string.settings_m_debug_logs, R.string.settings_route_debug_logs_subtitle),
   About(R.string.settings_category_about, R.string.settings_route_about_subtitle),
 }
 /** How a tracking service is connected. Trakt and SIMKL use a device code; MDBList uses a key. */
@@ -3530,7 +3531,10 @@ internal fun skyStreamProviders(
 ): List<com.lagradost.cloudstream3.MainAPI> =
   if (!SkyStreamPlugins.isInitialized) emptyList()
   else runCatching { SkyStreamPlugins.manager.mainApis(cloudStream.mapTo(hashSetOf()) { it.name }) }
-    .onFailure { Log.w("StreamDekSkyStream", "SkyStream sources could not be listed", it) }
+    .onFailure {
+      Log.w("StreamDekSkyStream", "SkyStream sources could not be listed", it)
+      InAppLogger.warn("Addons/SkyStream", "SkyStream sources could not be listed")
+    }
     .getOrDefault(emptyList())
 
 internal const val CLOUDSTREAM_ROW_SOURCE_PREFIX = "cloudstream."
@@ -4190,9 +4194,15 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
             } catch (error: Exception) {
               if (error is kotlinx.coroutines.CancellationException) throw error
               Log.w("StreamDekMediaServers", "${provider.id} failed: ${error.javaClass.simpleName}")
+              InAppLogger.warn("Network/MediaServers", "${provider.id} failed: ${error.javaClass.simpleName}")
               null
             }
-          }.also { if (it == null) Log.w("StreamDekMediaServers", "${provider.id} gave nothing within ${timeoutMs}ms") }
+          }.also {
+            if (it == null) {
+              Log.w("StreamDekMediaServers", "${provider.id} gave nothing within ${timeoutMs}ms")
+              InAppLogger.warn("Network/MediaServers", "${provider.id} gave nothing within ${timeoutMs}ms")
+            }
+          }
         }
       }.awaitAll().toMap()
     }
@@ -5092,7 +5102,10 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     viewModelScope.launch {
       val full = withContext(Dispatchers.IO) {
         runCatching { CloudStreamProviderBridge.mainPageItems(target.provider, target.page) }
-          .onFailure { Log.w("StreamDekCloudStream", "Channel list for '${target.page.name}' from ${target.provider.name} failed", it) }
+          .onFailure {
+            Log.w("StreamDekCloudStream", "Channel list for '${target.page.name}' from ${target.provider.name} failed", it)
+            InAppLogger.warn("Plugins/CloudStream", "Channel list for '${target.page.name}' from ${target.provider.name} failed")
+          }
           .getOrDefault(emptyList())
       }
       if (generation != liveChannelCatalogGeneration) return@launch
@@ -5189,6 +5202,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       }
     }
     val player = uiState.playerSession ?: return
+    InAppLogger.info("Player/Playback", "playback ended: ${player.mediaType}:${player.mediaId}")
     saveCurrentPlaybackSnapshot(100.0)
     val detail = uiState.detail
     val currentEpisode = uiState.selectedEpisode
@@ -5244,6 +5258,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           else -> "ranked-fallback"
         }
         android.util.Log.i("StreamDekPlayback", "next-source strategy=$selectionStrategy currentGroup=${currentStream?.bingeGroup ?: "none"} selectedGroup=${selected?.bingeGroup ?: "none"} addon=${selected?.addonName ?: "none"} quality=${selected?.quality ?: "unknown"}")
+        InAppLogger.info("Streams/Resolver", "next-source strategy=$selectionStrategy addon=${selected?.addonName ?: "none"} quality=${selected?.quality ?: "unknown"}")
         uiState = uiState.copy(selectedEpisode = nextEpisode, availableStreams = ranked)
         if (selected == null) {
           dismissPlayer(100.0)
@@ -5437,6 +5452,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     saveCurrentPlaybackSnapshot(100.0)
     scrobbleCurrentPlayer("stop", 100.0)
     Log.i("StreamDekPlayback", "[EpisodeTransition] from=S${player.seasonNumber}E${player.episodeNumber} previousEpisodeCompleted=true")
+    InAppLogger.info("Player/Playback", "[EpisodeTransition] from=S${player.seasonNumber}E${player.episodeNumber} previousEpisodeCompleted=true")
     val prepared = preparedNextEpisode
     preparedNextEpisode = null
     if (prepared != null) {
@@ -5463,6 +5479,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     saveCurrentPlaybackSnapshot(100.0)
     scrobbleCurrentPlayer("stop", 100.0)
     Log.i("StreamDekPlayback", "[EpisodeTransition] unairedNext=true currentEpisodeCompleted=true")
+    InAppLogger.info("Player/Playback", "[EpisodeTransition] unairedNext=true currentEpisodeCompleted=true")
     dismissPlayer()
   }
 
@@ -5506,6 +5523,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       }.onSuccess { prepared ->
         if (uiState.playerSession?.mediaId == player.mediaId && uiState.selectedEpisode == current) preparedNextEpisode = prepared
       }.onFailure { Log.w("StreamDekPlayback", "Background next-episode sourcing failed", it) }
+      InAppLogger.warn("Player/Playback", "Background next-episode sourcing failed")
       preparingNextEpisode = false
     }
   }
@@ -5721,9 +5739,15 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
               return@withPermit null
             }
             runCatching { CloudStreamProviderBridge.mainPageItems(target.provider, target.page) }
-              .onSuccess { Log.i("StreamDekCloudStream", "Home row '${target.page.name}' from ${target.provider.name}: ${it.size} item(s)") }
+              .onSuccess {
+                Log.i("StreamDekCloudStream", "Home row '${target.page.name}' from ${target.provider.name}: ${it.size} item(s)")
+                InAppLogger.info("Plugins/CloudStream", "Home row '${target.page.name}' from ${target.provider.name}: ${it.size} item(s)")
+              }
               // The cause is named in the message too: Log drops the whole stack for an UnknownHostException.
-              .onFailure { Log.w("StreamDekCloudStream", "Home row '${target.page.name}' from ${target.provider.name} failed: ${generateSequence(it) { cause -> cause.cause }.joinToString(" <- ") { cause -> "${cause.javaClass.simpleName}: ${cause.message}" }}", it) }
+              .onFailure {
+                Log.w("StreamDekCloudStream", "Home row '${target.page.name}' from ${target.provider.name} failed: ${generateSequence(it) { cause -> cause.cause }.joinToString(" <- ") { cause -> "${cause.javaClass.simpleName}: ${cause.message}" }}", it)
+                InAppLogger.warn("Plugins/CloudStream", "Home row '${target.page.name}' from ${target.provider.name} failed")
+              }
               .getOrNull()
               ?.takeIf { it.isNotEmpty() }
               // The source is stamped on the items so "View All" can page this row through the
@@ -5902,6 +5926,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         // than fetching thirty rows and throwing most of them away.
         val definitions = apiClient.fetchCatalogManifest().getOrElse { error ->
           android.util.Log.w("StreamDekCatalogs", "catalog manifest unavailable, using built-in defaults", error)
+          InAppLogger.warn("Metadata/Catalogs", "catalog manifest unavailable, using built-in defaults")
           emptyList()
         }
         val cloudStreamProviders = loadedCloudStreamProviders()
@@ -6259,6 +6284,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         throw cancelled
       } catch (failure: Throwable) {
         Log.w("StreamDekPluginSearch", "plugin catalogue search failed", failure)
+        InAppLogger.warn("Plugins/Search", "plugin catalogue search failed")
       } finally {
         if (generation == searchRequestGeneration) uiState = uiState.copy(pluginSearch = uiState.pluginSearch.copy(loading = false))
       }
@@ -6292,7 +6318,10 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
                 // Logged rather than swallowed silently: a catalog answering 404 for every query
                 // is indistinguishable from one that simply has no matches, which is how a
                 // malformed request URL went unnoticed until an add-on was tested by hand.
-                .onFailure { Log.w("StreamDekAddonSearch", "${addon.manifest.name}/${catalog.id} search failed", it) }
+                .onFailure {
+                  Log.w("StreamDekAddonSearch", "${addon.manifest.name}/${catalog.id} search failed", it)
+                  InAppLogger.warn("Addons/Search", "${addon.manifest.name}/${catalog.id} search failed")
+                }
                 .getOrDefault(emptyList())
             }
           }
@@ -7343,6 +7372,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
             CloudStreamProviderBridge.originStreams(origin.provider, origin.url, episode?.seasonNumber, episode?.episodeNumber)
           }
         }.onFailure { Log.w("StreamDekCloudStream", "$label streams failed for ${detail.title}", it) }
+        InAppLogger.warn("Streams/Resolver", "$label streams failed for ${detail.title}")
         if (generation != streamRequestGeneration) return@launch
         val streams = outcome.getOrDefault(emptyList())
         uiState = uiState.copy(
@@ -7679,6 +7709,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
               }
             }.forEach { stream -> merged.putIfAbsent(streamKey(stream), stream) }
           }.onFailure { Log.w("StreamDekPlugins", "Plugin providers failed for ${detail.id}", it) }
+          InAppLogger.warn("Plugins/CloudStream", "Plugin providers failed for ${detail.id}")
           endSource(PLUGIN_SOURCE_LABEL, outcome.isFailure)
           publish()
         }
@@ -7701,7 +7732,10 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
               async(Dispatchers.IO) {
                 val found = runCatching {
                   CloudStreamProviderBridge.originStreams(source.provider, source.url, episode?.seasonNumber, episode?.episodeNumber)
-                }.onFailure { Log.w("StreamDekCloudStream", "${source.provider.name} streams failed for $cloudStreamTitle", it) }
+                }.onFailure {
+                  Log.w("StreamDekCloudStream", "${source.provider.name} streams failed for $cloudStreamTitle", it)
+                  InAppLogger.warn("Plugins/CloudStream", "${source.provider.name} streams failed for $cloudStreamTitle")
+                }
                   .getOrDefault(emptyList())
                 withContext(Dispatchers.Main.immediate) {
                   if (generation == streamRequestGeneration) {
@@ -7723,6 +7757,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
             }.forEach { stream -> merged.putIfAbsent(streamKey(stream), stream) }
             originJob?.await()
           }.onFailure { Log.w("StreamDekCloudStream", "$label providers failed for $cloudStreamTitle", it) }
+          InAppLogger.warn("Plugins/CloudStream", "$label providers failed for $cloudStreamTitle")
           endSource(label, outcome.isFailure)
           publish()
         }
@@ -7735,6 +7770,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         launch {
           val outcome = runCatching { mediaServerSourcesFor(provider, detail, episode) }
             .onFailure { Log.w("StreamDekMediaServer", "${provider.label} sources failed for ${detail.id}", it) }
+            InAppLogger.warn("Network/MediaServers", "${provider.label} sources failed for ${detail.id}")
           outcome.getOrNull()?.forEach { stream -> merged.putIfAbsent(streamKey(stream), stream) }
           endSource(provider.label, outcome.isFailure)
           publish()
@@ -8070,6 +8106,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         ),
       )
     }.onFailure { Log.w("StreamDekCloudStream", "CloudStream providers failed for $title", it) }.getOrDefault(emptyList())
+    InAppLogger.warn("Plugins/CloudStream", "CloudStream providers failed for $title")
   }
 
   /**
@@ -8244,6 +8281,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       ensurePeerEngineReady(torrentSettings.toServiceConfig())
         .onFailure {
           android.util.Log.w("StreamDekPeer", "engine did not come up: ${it.message}")
+          InAppLogger.warn("Player/P2P", "engine did not come up: ${it.message}")
           lastFailure = it
         }
         .getOrNull()?.let { activeConfig ->
@@ -8263,6 +8301,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           }
             .onFailure {
               android.util.Log.w("StreamDekPeer", "local engine could not prepare $infoHash: ${it.message}")
+              InAppLogger.warn("Player/P2P", "local engine could not prepare stream: ${it.message}")
               lastFailure = it
             }
             .getOrNull()?.let { proxyUrl ->
@@ -8304,6 +8343,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     val provider = mediaServers.providerFor(ref) ?: return
     runCatching { provider.notePlayedStream(ref, target, stream) }
       .onFailure { Log.w("StreamDekMediaServer", "Could not record played stream for ${ref.serverId}", it) }
+      InAppLogger.warn("Network/MediaServers", "Could not record played stream for ${ref.serverId}")
   }
 
   fun playStream(
@@ -8381,6 +8421,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           playbackNotice = null,
           playerReturnEpisodeId = if (returnToEpisodeStreams) selectedEpisode?.id else null,
         )
+        InAppLogger.info("Player/Playback", "play started: ${detail.type}:${detail.id} via ${stream.addonName}")
       },
       block = {
         val resolved = if (retainedUrl != null) {
@@ -8409,6 +8450,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
             "StreamDekPlayback",
             "[ContinueWatching] sourceResolution=success provider=${playback.stream.addonName.take(48)} resumePosition=${resumePositionSec.takeIf { it > 0.0 } ?: resumePercent}",
           )
+          InAppLogger.info("Player/Playback", "[ContinueWatching] sourceResolution=success provider=${playback.stream.addonName.take(48)}")
         }
 
         if (!uiState.detailIsLive) {
@@ -8622,6 +8664,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     launchWork(
       onStart = {
         if (pendingDirectContinueFallback != null) Log.i("StreamDekPlayback", "[ContinueWatching] sourceResolution=started")
+        if (pendingDirectContinueFallback != null) InAppLogger.info("Player/Playback", "[ContinueWatching] sourceResolution=started")
         uiState = uiState.copy(streamLoading = true, errorMessage = null)
       },
       block = {
@@ -8700,6 +8743,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       onSuccess = { streams ->
         if (searchGeneration != playbackRequestGeneration) {
           Log.i("StreamDekPlayback", "Dropped a finished source search for ${detail.id}: another playback was requested while it ran")
+        InAppLogger.info("Streams/Resolver", "Dropped a finished source search for ${detail.id}: another playback was requested while it ran")
           return@launchWork
         }
         // A media server's own order (Direct Play, Direct Stream, Transcode) is the decision.
@@ -10021,6 +10065,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           deviceDebridManager = null
         }
         .onFailure { android.util.Log.w("StreamDekDebrid", "Could not sync premium service keys: ${it.message}") }
+        InAppLogger.warn("Streams/Debrid", "Could not sync premium service keys: ${it.message}")
     }
   }
 
@@ -14070,6 +14115,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
     cloudStreamLoadJob = viewModelScope.launch(Dispatchers.IO) {
       runCatching { CloudStreamPlugins.manager.loadEnabledProviders() }
         .onFailure { Log.w("StreamDekCloudStream", "Could not bring up synced CloudStream sources", it) }
+        InAppLogger.warn("Plugins/CloudStream", "Could not bring up synced CloudStream sources")
     }
   }
 
@@ -14091,6 +14137,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       manual || incomingAt > localAt -> viewModelScope.launch(Dispatchers.IO) {
         runCatching { manager.restoreCloudState(section.toString()) }
           .onFailure { Log.w("StreamDekSkyStream", "Could not take synced SkyStream collections", it) }
+          InAppLogger.warn("Addons/SkyStream", "Could not take synced SkyStream collections")
       }
       localAt > incomingAt -> syncActiveProfilePlugins()
     }
@@ -14113,6 +14160,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       cloudStreamLoadJob = viewModelScope.launch(Dispatchers.IO) {
         runCatching { CloudStreamPlugins.manager.loadEnabledProviders() }
           .onFailure { Log.w("StreamDekCloudStream", "Could not reload sources after a switch changed elsewhere", it) }
+          InAppLogger.warn("Plugins/CloudStream", "Could not reload sources after a switch changed elsewhere")
       }
     }
     if (merge.localAhead) syncCloudStreamSourceSettings()
@@ -14148,6 +14196,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       root.put(CLOUDSTREAM_SOURCE_SETTINGS_KEY, CloudStreamPlugins.manager.sourceSettingsJson())
       apiClient.putProfilePlugins(session, profileId, root.toString())
         .onFailure { Log.w("StreamDekCloudStream", "Could not sync CloudStream source switches", it) }
+        InAppLogger.warn("Plugins/CloudStream", "Could not sync CloudStream source switches")
     }
   }
 
@@ -14170,6 +14219,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
     cloudStreamLoadJob = viewModelScope.launch(Dispatchers.IO) {
       runCatching { CloudStreamPlugins.manager.loadEnabledProviders() }
         .onFailure { Log.w("StreamDekCloudStream", "Could not restore enabled CloudStream sources", it) }
+        InAppLogger.warn("Plugins/CloudStream", "Could not restore enabled CloudStream sources")
     }
   }
 
@@ -24045,6 +24095,11 @@ private fun SettingsTab(
         }
       }
       item {
+        SettingsSection(stringResource(R.string.settings_section_debugging)) {
+          SettingsNavRow("LOG", Color(0xFF14B8A6), stringResource(R.string.settings_m_debug_logs), stringResource(R.string.settings_route_debug_logs_subtitle), onClick = { onRouteChange(SettingsRoute.DebugLogs) })
+        }
+      }
+      item {
         SettingsSection(stringResource(R.string.settings_category_about)) {
           SettingsNavRow("APP", Color(0xFF38BDF8), stringResource(R.string.settings_category_about), stringResource(R.string.settings_summary_version, BuildConfig.VERSION_NAME), onClick = { onRouteChange(SettingsRoute.About) })
         }
@@ -24870,6 +24925,7 @@ private fun SettingsTab(
             uiState.profiles.firstOrNull { it.id == uiState.activeProfileId }?.name ?: stringResource(R.string.profile_default_name),
           )
         }
+        SettingsRoute.DebugLogs -> item { DebugLogsSettings() }
         SettingsRoute.About -> item {
           SettingsSection(stringResource(R.string.settings_category_about)) {
             SettingsInfoRow(

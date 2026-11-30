@@ -242,6 +242,7 @@ class VlcPlaybackView @JvmOverloads constructor(
       created
     }.onFailure { failure ->
       Log.e(TAG, "libVLC could not be started", failure)
+        InAppLogger.error("Player/VLC", "libVLC could not be started")
       main.post { onErrorCallback?.invoke("libVLC could not be started on this device.") }
     }.getOrNull()
   }
@@ -256,6 +257,7 @@ class VlcPlaybackView @JvmOverloads constructor(
       viewsAttached = true
       applyScale()
     }.onFailure { Log.w(TAG, "attachViews failed", it) }
+    InAppLogger.warn("Player/VLC", "attachViews failed")
   }
 
   private fun load(url: String, startAtMs: Long? = null) {
@@ -298,12 +300,14 @@ class VlcPlaybackView @JvmOverloads constructor(
       if (paused) current.pause()
     }.onFailure { failure ->
       Log.e(TAG, "libVLC could not open the source", failure)
+    InAppLogger.error("Player/VLC", "libVLC could not open the source")
       main.post { onErrorCallback?.invoke(failure.message ?: "libVLC could not open this source.") }
     }
     // The screen routes sources with other headers away from this engine; this is for the case
     // where the viewer switched to libVLC by hand anyway.
     val unsupported = headersLibVlcCannotSend(headers)
     if (unsupported.isNotEmpty()) Log.w(TAG, "libVLC cannot send these request headers: $unsupported")
+    if (unsupported.isNotEmpty()) InAppLogger.warn("Player/VLC", "libVLC cannot send these request headers: $unsupported")
   }
 
   private fun headerValue(name: String): String? =
@@ -399,6 +403,7 @@ class VlcPlaybackView @JvmOverloads constructor(
     if (dolbyVisionReported || video == null || !isDolbyVisionOnlyFourcc(video.fourcc)) return
     dolbyVisionReported = true
     Log.w(TAG, "Dolby Vision sample entry: libVLC plays this without its Dolby Vision metadata")
+    InAppLogger.warn("Player/VLC", "Dolby Vision sample entry: libVLC plays this without its Dolby Vision metadata")
     onDolbyVisionCallback?.invoke()
   }
 

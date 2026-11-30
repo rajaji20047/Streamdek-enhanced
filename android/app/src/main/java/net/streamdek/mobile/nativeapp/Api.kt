@@ -1015,6 +1015,7 @@ class StreamDekApiClient(context: Context? = null) {
             "${request.method} ${request.url.encodedPath} -> ${response.code} in ${System.currentTimeMillis() - started}ms" +
               (response.header("server")?.let { " (via $it)" } ?: ""),
           )
+          InAppLogger.warn("Network/Api", "${request.method} ${request.url.encodedPath} -> ${response.code}")
         }
         response
       } catch (error: Throwable) {
@@ -1022,6 +1023,7 @@ class StreamDekApiClient(context: Context? = null) {
           "StreamDekApi",
           "${request.method} ${request.url.encodedPath} -> ${error.javaClass.simpleName}: ${error.message} after ${System.currentTimeMillis() - started}ms",
         )
+        InAppLogger.warn("Network/Api", "${request.method} ${request.url.encodedPath} -> ${error.javaClass.simpleName}")
         throw error
       }
     }
@@ -1256,6 +1258,7 @@ class StreamDekApiClient(context: Context? = null) {
       }
     }.getOrElse { error ->
       android.util.Log.w("StreamDekCatalogs", "batched home catalogs unavailable, falling back to legacy rows", error)
+      InAppLogger.warn("Metadata/Catalogs", "batched home catalogs unavailable, falling back to legacy rows")
       emptyList()
     }
     if (batched.isNotEmpty()) return batched
@@ -1269,6 +1272,7 @@ class StreamDekApiClient(context: Context? = null) {
         runCatching { MediaSection(id, row.first, fetchMediaList(row.second), nextPage = 2) }
           .getOrElse { error ->
             android.util.Log.w("StreamDekCatalogs", "legacy home row $id failed", error)
+            InAppLogger.warn("Metadata/Catalogs", "legacy home row $id failed")
             null
           }
       }
@@ -2655,6 +2659,7 @@ class StreamDekApiClient(context: Context? = null) {
             failure = error
             val retryable = PluginSyncRetry.retryable(error)
             android.util.Log.w("PluginSync", "upload failed attempt=${attempt + 1} retryable=$retryable category=${error.javaClass.simpleName} status=${(error as? PluginSyncHttpFailure)?.status ?: 0}")
+            InAppLogger.warn("Plugins/Sync", "upload failed attempt=${attempt + 1} retryable=$retryable")
             if (!retryable || attempt == PluginSyncRetry.attempts - 1) break
             delay(PluginSyncRetry.delayMs(attempt, kotlin.random.Random.nextLong(501)))
           }
@@ -2906,6 +2911,7 @@ class StreamDekApiClient(context: Context? = null) {
           .build()
         val response = execute(request, directStreamClient)
         android.util.Log.d("StreamDekStreams", "GET $streamUrl -> ok=${response.ok} code=${response.statusCode}")
+        InAppLogger.debug("Streams/Resolver", "GET ${streamUrl.substringBefore('?')} -> ok=${response.ok} code=${response.statusCode}")
         ensureOk(response, "Failed to refresh addon stream")
         val streams = parseStreamsResponse(response.json).map { stream ->
           stream.copy(
@@ -2914,6 +2920,7 @@ class StreamDekApiClient(context: Context? = null) {
           )
         }
         android.util.Log.d("StreamDekStreams", "$streamUrl -> ${streams.size} streams; urls=${streams.mapNotNull { it.url }.take(3)}")
+        InAppLogger.debug("Streams/Resolver", "${streams.size} streams")
         streams
       }
     }
@@ -3166,10 +3173,12 @@ class StreamDekApiClient(context: Context? = null) {
       if (!response.ok) {
         // Status and route only: a media server response can carry a server token, so no body.
         android.util.Log.w("StreamDekMediaServers", "$method ${path.substringBefore('?')} answered ${response.statusCode}")
+        InAppLogger.warn("Network/MediaServers", "$method ${path.substringBefore('?')} answered ${response.statusCode}")
       }
       if (response.ok) response.json.toString() else null
     }.onFailure { error ->
       android.util.Log.w("StreamDekMediaServers", "$method ${path.substringBefore('?')} failed: ${error.javaClass.simpleName}")
+      InAppLogger.warn("Network/MediaServers", "$method ${path.substringBefore('?')} failed: ${error.javaClass.simpleName}")
     }.getOrNull()
   }
 
@@ -3968,10 +3977,12 @@ class StreamDekApiClient(context: Context? = null) {
   private fun fetchMediaList(path: String, page: Int = 1): List<MediaItem> {
     val pagedPath = if (page > 1) path + (if ("?" in path) "&" else "?") + "page=$page" else path
     android.util.Log.d("StreamDekPaging", "fetchMediaList GET $apiBaseUrl$pagedPath")
+    InAppLogger.debug("Network/Paging", "fetchMediaList GET $pagedPath")
     val response = execute(Request.Builder().url("$apiBaseUrl$pagedPath").build())
     ensureOk(response, "Request failed")
     val items = response.json.optJSONArray("results").toMediaItems()
     android.util.Log.d("StreamDekPaging", "fetchMediaList $pagedPath -> ok=${response.ok} items=${items.size}")
+    InAppLogger.debug("Network/Paging", "fetchMediaList $pagedPath -> ok=${response.ok} items=${items.size}")
     return items
   }
 

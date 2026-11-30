@@ -8,7 +8,12 @@ import org.json.JSONObject
 import java.util.concurrent.Executors
 
 /** No values, account ids, URLs or credentials are written to diagnostics. */
-internal fun settingsDiagnostic(event: String) { Log.i("StreamDekSettings", event) }
+internal fun settingsDiagnostic(event: String) {
+  Log.i("StreamDekSettings", event)
+  // The same event also lands in the in-app debug log buffer, so sync and settings
+  // diagnostics are visible in Settings > Debug Logs without logcat.
+  InAppLogger.info("App/Sync", event)
+}
 
 /** Small user-owned settings files outside AppSettingsStore use the same durable write boundary. */
 internal fun Context.durableSettingsPreferences(name: String): SharedPreferences =

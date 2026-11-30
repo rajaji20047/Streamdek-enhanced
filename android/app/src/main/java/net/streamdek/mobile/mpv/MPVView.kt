@@ -13,6 +13,7 @@ import java.io.FileOutputStream
 import kotlin.math.log2
 import net.streamdek.mobile.BuildConfig
 import net.streamdek.mobile.nativeapp.BufferedRange
+import net.streamdek.mobile.nativeapp.InAppLogger
 import net.streamdek.mobile.nativeapp.PlaybackCodecOptions
 import net.streamdek.mobile.nativeapp.PlaybackStats
 import net.streamdek.mobile.nativeapp.parseMpvSeekableRanges
@@ -223,6 +224,7 @@ class MPVView @JvmOverloads constructor(
             MPVLib.setPropertyBoolean("pause", paused)
         } catch (error: Exception) {
             Log.e(TAG, "Failed to initialize MPV", error)
+            InAppLogger.error("Player/MPV", "Failed to initialize MPV")
             dispatchUi { onErrorCallback?.invoke("Embedded MPV initialization failed: ${error.message}") }
         }
     }

@@ -48,5 +48,6 @@ internal fun settingsRouteKeywords(route: SettingsRoute): String = when (route) 
   SettingsRoute.Account -> "account sign in sign out email sync services subscription"
   SettingsRoute.Profiles -> "profile switch kids pin default avatar family"
   SettingsRoute.BackupRestore -> "backup back up restore export import save file transfer move new phone device reinstall migrate recovery undo"
+  SettingsRoute.DebugLogs -> "debug logs diagnostics logging logcat copy clear buffer in memory"
   SettingsRoute.About -> "about version app info build"
 }

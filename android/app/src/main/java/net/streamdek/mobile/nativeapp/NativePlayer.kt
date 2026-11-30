@@ -1101,9 +1101,11 @@ fun NativePlayerScreen(
     }
     val nextSource = nextUntriedPlaybackSource(availableStreams, session.currentStream, failedSourceKeys.toSet()) ?: run {
       android.util.Log.w("StreamDekLivePlayer", "$reason for ${session.url}; every source has been tried")
+      InAppLogger.warn("Player/Live", "$reason; every source has been tried")
       return false
     }
     android.util.Log.w("StreamDekLivePlayer", "$reason for ${session.url}; trying the next source")
+      InAppLogger.warn("Player/Live", "$reason; trying the next source")
     // No error line: the loading screen that follows says which source is being tried.
     onSelectStream(nextSource, 0.0)
     return true
@@ -1118,6 +1120,7 @@ fun NativePlayerScreen(
     val budget = if (hasLoaded) 5 else 1
     if (liveRetryAttempts >= budget) {
       android.util.Log.w("StreamDekLivePlayer", "retry budget exhausted for ${session.url}, looking for a next source")
+      InAppLogger.warn("Player/Live", "retry budget exhausted, looking for a next source")
       if (!failOverToNextLiveSource("retry budget exhausted")) {
         error = "This live feed keeps stalling. Tap retry or choose another source."
       }
@@ -1126,6 +1129,7 @@ fun NativePlayerScreen(
     lastLiveRetryAtMs = now
     liveRetryAttempts += 1
     android.util.Log.d("StreamDekLivePlayer", "retry attempt $liveRetryAttempts for ${session.url}")
+      InAppLogger.debug("Player/Live", "retry attempt $liveRetryAttempts")
     liveReconnectVersion += 1
   }
 
@@ -1209,6 +1213,7 @@ fun NativePlayerScreen(
       currentTime = resumeAt
       didApplyResume = true
       Log.i("StreamDekPlayer", "[Player] content=${session.mediaType}:${session.mediaId}:${session.seasonNumber ?: "-"}:${session.episodeNumber ?: "-"} requestedResumePosition=${requested.toInt()} seekApplied=${resumeAt.toInt()}")
+      InAppLogger.info("Player/Playback", "content=${session.mediaType}:${session.mediaId} resume=${requested.toInt()}s applied=${resumeAt.toInt()}s")
     }
   }
   val playerProgressCallback: (Double, Double) -> Unit = { position, total ->
@@ -1247,6 +1252,7 @@ fun NativePlayerScreen(
     if (target != ActivePlaybackEngine.VLC) vlcPlayerView = null
     engineTrail.moveTo(target)
     android.util.Log.w("StreamDekPlayer", "Switching playback engine to $target ($reason) at ${pendingEngineResumeSeconds}s; engines so far: ${engineTrail.describe()}")
+      InAppLogger.warn("Player/Engine", "Switching playback engine to $target ($reason)")
     activeEngine = target
   }
   val playerErrorCallback: (String) -> Unit = { message ->
@@ -1268,6 +1274,7 @@ fun NativePlayerScreen(
       switchEngine(ActivePlaybackEngine.MPV, (exoPlayerView?.lastFailureReason ?: ExoFallbackReason.PlaybackFatalError.code) + " Media3 error: $message")
     } else if (session.isLive) {
       android.util.Log.w("StreamDekLivePlayer", "player error for ${session.url}: $message")
+      InAppLogger.warn("Player/Live", "player error: $message")
       error = "Live feed interrupted. Reconnecting..."
       retryOrFailoverLiveFeed()
     } else if (hasLoaded && !reloadedInPlace) {
@@ -1283,6 +1290,7 @@ fun NativePlayerScreen(
         "StreamDekPlayer",
         "playing source dropped at ${currentTime}s; reloading it in place: $message",
       )
+      InAppLogger.warn("Player/Playback", "playing source dropped at ${currentTime}s; reloading it in place")
       activeReload()
     } else {
       session.currentStream?.let { current ->
@@ -1302,6 +1310,7 @@ fun NativePlayerScreen(
   val playerEndCallback: () -> Unit = {
     if (session.isLive) {
       android.util.Log.d("StreamDekLivePlayer", "player end-of-file for ${session.url}")
+      InAppLogger.debug("Player/Playback", "player end-of-file")
       retryOrFailoverLiveFeed()
     } else {
       finishPlayback()
@@ -1403,6 +1412,7 @@ fun NativePlayerScreen(
       exoAudioFinding = exoView.diagnoseAudio()
       if (exoAudioFinding == null) {
         android.util.Log.i("StreamDekPlayer", "Media3 audio recovered in place; staying on Media3")
+        InAppLogger.info("Player/Engine", "Media3 audio recovered in place; staying on Media3")
         return@LaunchedEffect
       }
     }
@@ -1446,6 +1456,7 @@ fun NativePlayerScreen(
     if (vlcBlocker == null || !session.playerEngine.equals("VLC", ignoreCase = true)) return@LaunchedEffect
     autoSkipNotice = if (vlcBlocker == LibVlcBlocker.ClearKey) R.string.player_engine_notice_protected else R.string.player_engine_notice_headers
     android.util.Log.i("StreamDekPlayer", "libVLC skipped for this source ($vlcBlocker): ${headersLibVlcCannotSend(session.requestHeaders)}")
+        InAppLogger.info("Player/Engine", "libVLC skipped for this source ($vlcBlocker)")
   }
 
   if (handoffPickerVisible) {
@@ -3768,6 +3779,7 @@ private suspend fun fetchExternalSubtitles(session: PlayerSession, userSources: 
   // the same empty list and the same silent absence from the panel, which is not a thing anyone
   // can debug from the outside. One line per source says which of those happened.
   Log.i("StreamDekSubtitles", "asking " + sources.size + " source(s) for " + type + "/" + videoId)
+  InAppLogger.info("Metadata/Subtitles", "asking " + sources.size + " source(s) for " + type)
   sources.flatMap { source ->
     runCatching {
       val endpoint = "${source.baseUrl.trimEnd('/')}/subtitles/$type/$videoId.json"
@@ -3932,6 +3944,7 @@ private suspend fun fetchSkipSegments(session: PlayerSession): List<SkipSegment>
   val primary = if (preferred == "theintrodb") theIntroDb() else introDb()
   if (primary.isNotEmpty()) {
     Log.i("StreamDekPlayback", "timing provider=$preferred fallback=none segments=${primary.size}")
+    InAppLogger.info("Player/Playback", "timing provider=$preferred fallback=none segments=${primary.size}")
     return@withContext primary
   }
   if (!session.timingProviderFallbackEnabled) {
@@ -3941,6 +3954,7 @@ private suspend fun fetchSkipSegments(session: PlayerSession): List<SkipSegment>
   val alternate = if (preferred == "theintrodb") introDb() else theIntroDb()
   val actual = if (alternate.isNotEmpty()) if (preferred == "theintrodb") "introdb" else "theintrodb" else "none"
   Log.i("StreamDekPlayback", "timing provider=$actual preferred=$preferred fallback=no_usable_data segments=${alternate.size}")
+  InAppLogger.info("Player/Playback", "timing provider=$actual preferred=$preferred fallback=no_usable_data segments=${alternate.size}")
   alternate
 }
 internal fun streamsRepresentSameSource(candidate: AddonStream, current: AddonStream?): Boolean {
