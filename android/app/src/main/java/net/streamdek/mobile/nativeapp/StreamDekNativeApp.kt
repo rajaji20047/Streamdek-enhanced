@@ -1448,6 +1448,9 @@ private data class AppUiState(
   val guestTransfer: GuestSetupTransfer = GuestSetupTransfer(),
   val returnToDetailAfterPlayer: Boolean = false,
   val playerReturnEpisodeId: String? = null,
+  /** The detail (type to id) to reopen when the player dismisses. Captured at play time so the
+   * return does not depend on uiState.detail still being set when the movie ends. */
+  val playerReturnDetail: Pair<String, String>? = null,
   val showProfilePicker: Boolean = false,
   /** Device-local startup preference; profile identity itself remains account/profile scoped. */
   val rememberLastProfileAtStartup: Boolean = false,
@@ -4967,6 +4970,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       // A cancelled launch still belongs to the title it was opened from. Keeping this true lets
       // MainScene restore that detail route instead of exposing the Activity as the next back target.
       returnToDetailAfterPlayer = uiState.detail != null,
+      playerReturnDetail = uiState.detail?.let { it.type to it.id },
       playerReturnEpisodeId = null,
     )
   }
@@ -5170,7 +5174,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   fun clearBrowseNavigation() { uiState = uiState.copy(browseRow = null, networkBrowseItem = null, mediaHubOpen = false) }
 
   fun clearPlayerReturnTarget() {
-    uiState = uiState.copy(returnToDetailAfterPlayer = false, playerReturnEpisodeId = null)
+    uiState = uiState.copy(returnToDetailAfterPlayer = false, playerReturnEpisodeId = null, playerReturnDetail = null)
   }
 
   fun onPlayerPlaybackEnded() {
@@ -8357,6 +8361,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           streamLoading = true,
           errorMessage = null,
           returnToDetailAfterPlayer = true,
+          // Captured now, not read back at dismiss time: uiState.detail can be replaced while
+          // the movie plays, and the return must land on the page it was played from.
+          playerReturnDetail = detail.type to detail.id,
           playerLaunching = true,
           playerLaunchingLabel = buildSourceLabel(stream) ?: stream.addonName,
           // Enter the player route immediately with metadata only. NativePlayerScreen deliberately
@@ -9783,6 +9790,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     // artwork to show and its card pointed at whatever the hash happened to resolve to.
     uiState = uiState.copy(
       returnToDetailAfterPlayer = false,
+      playerReturnDetail = null,
       playerSession = PlayerSession(
         holdToSpeedEnabled = uiState.holdToSpeedEnabled,
         holdToSpeedMultiplier = uiState.holdToSpeedMultiplier,
@@ -16630,9 +16638,11 @@ private fun MainScene(
     }
   }
 
-  LaunchedEffect(uiState.playerSession, uiState.returnToDetailAfterPlayer, uiState.detail?.id) {
+  LaunchedEffect(uiState.playerSession, uiState.returnToDetailAfterPlayer, uiState.playerReturnDetail, uiState.detail?.id) {
     if (uiState.playerSession == null && uiState.returnToDetailAfterPlayer) {
-      uiState.detail?.let { detail -> openDetail = detail.type to detail.id }
+      // The detail captured at play time wins: it is the page the title was played from, even
+      // if uiState.detail has since been replaced. The live detail is only the fallback.
+      (uiState.playerReturnDetail ?: uiState.detail?.let { it.type to it.id })?.let { openDetail = it }
     }
   }
 
