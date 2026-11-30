@@ -1113,6 +1113,7 @@ class StreamDekApiClient(context: Context? = null) {
     catalogIds: List<String>? = null,
     force: Boolean = false,
     onDefaults: suspend (List<MediaSection>) -> Unit = {},
+    onAddonSection: suspend (MediaSection) -> Unit = {},
   ): Result<List<MediaSection>> = withContext(Dispatchers.IO) {
     runCatching {
       val perf = Perf.span("homeSections")
@@ -1126,7 +1127,7 @@ class StreamDekApiClient(context: Context? = null) {
           }
         }
         val addonSections = async {
-          fetchAddonHomeSections(session, addons, profileId).also { perf.mark("addons", "count=${it.size}") }
+          fetchAddonHomeSections(session, addons, profileId, onAddonSection).also { perf.mark("addons", "count=${it.size}") }
         }
         defaults.await() + addonSections.await()
       }
@@ -1847,7 +1848,12 @@ class StreamDekApiClient(context: Context? = null) {
     }
   }
 
-  private suspend fun fetchAddonHomeSections(session: AuthSession?, addons: List<InstalledAddon>, profileId: String?): List<MediaSection> {
+  private suspend fun fetchAddonHomeSections(
+    session: AuthSession?,
+    addons: List<InstalledAddon>,
+    profileId: String?,
+    onAddonSection: suspend (MediaSection) -> Unit = {},
+  ): List<MediaSection> {
     val enabledAddons = addons.filter { it.enabled }.sortedBy { it.position }
     if (enabledAddons.isEmpty()) return emptyList()
 
@@ -1882,30 +1888,30 @@ class StreamDekApiClient(context: Context? = null) {
                 }
               }.getOrDefault(emptyList()).take(ADDON_CATALOG_MAX_ITEMS)
             }
-            Triple(addon to catalog, index, mappedType to items)
+            if (items.isEmpty()) return@async null
+            val title = buildAddonSectionTitle(
+              addon.manifest.name,
+              catalog.name,
+              if (duplicateCatalogNames[catalog.name.trim().lowercase()] == true) {
+                when (mappedType) { "movie" -> "Movies"; "tv" -> "Series"; else -> null }
+              } else {
+                null
+              },
+            )
+            val section = MediaSection(
+              id = "addon:${addon.id}:${catalog.type.trim().lowercase()}:${catalog.id}:$index",
+              title = title,
+              items = items,
+            )
+            // Publish this row the moment it lands, instead of holding every row until the
+            // slowest catalog answers. A failing hand-off must not take the load down.
+            runCatching { onAddonSection(section) }
+            section
           }
         }
       }.awaitAll()
     }
-    for ((addonAndCatalog, index, mappedAndItems) in catalogResults) {
-      val (addon, catalog) = addonAndCatalog
-      val (mappedType, items) = mappedAndItems
-      if (items.isEmpty()) continue
-        val title = buildAddonSectionTitle(
-          addon.manifest.name,
-          catalog.name,
-          if (duplicateCatalogNames[catalog.name.trim().lowercase()] == true) {
-            when (mappedType) { "movie" -> "Movies"; "tv" -> "Series"; else -> null }
-          } else {
-            null
-          },
-        )
-        sections += MediaSection(
-          id = "addon:${addon.id}:${catalog.type.trim().lowercase()}:${catalog.id}:$index",
-          title = title,
-          items = items,
-        )
-    }
+    sections += catalogResults.filterNotNull()
     return sections
   }
 

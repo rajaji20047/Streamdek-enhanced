@@ -5869,6 +5869,10 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         requestedHomeCatalogIds = (wantedIds + rows.filter { !it.builtin && it.enabled }.map { it.id }).toSet()
         homeLoadCloudStreamSignature = cloudStreamProviderSignature(cloudStreamProviders)
         perf.mark("catalogManifest", "rows=${wantedIds.size}")
+        // Progressive Home: publish each add-on row the moment it lands, instead of
+        // holding every row until the slowest catalog answers. The complete set still
+        // replaces these below; until then the viewer has real rows to look at.
+        val progressiveSections = mutableListOf<MediaSection>()
         apiClient
           .fetchHomeSections(
             uiState.session,
@@ -5893,6 +5897,12 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
                   perf.mark("publishDefaults", "count=${defaults.size}")
                   publishHomeSections(defaults, definitions, rows)
                 }
+              }
+            },
+            onAddonSection = { section ->
+              withContext(Dispatchers.Main) {
+                progressiveSections += section
+                publishHomeSections(progressiveSections.toList(), definitions, rows)
               }
             },
           )
