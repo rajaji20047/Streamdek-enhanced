@@ -21265,18 +21265,23 @@ private fun CardActionsAmbientScaffold(
 }
 
 @Composable
-private fun AmbientActionRow(label: String, icon: ImageVector, onClick: () -> Unit) {
+private fun AmbientActionRow(label: String, icon: ImageVector, onClick: () -> Unit, secondaryLabel: String? = null, enabled: Boolean = true) {
   Row(
     modifier = Modifier
       .fillMaxWidth()
       .clip(StreamDekRadius.thumbShape)
-      .clickable(onClick = onClick)
+      .clickable(enabled = enabled, onClick = onClick)
       .padding(vertical = 14.dp, horizontal = 12.dp),
     horizontalArrangement = Arrangement.SpaceBetween,
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    Text(label, color = Color.White, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-    Icon(icon, contentDescription = null, tint = Color.White.copy(alpha = 0.85f))
+    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(label, color = Color.White.copy(alpha = if (enabled) 1f else 0.45f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+      if (secondaryLabel != null) {
+        Text(secondaryLabel, color = Color.White.copy(alpha = if (enabled) 0.6f else 0.35f), style = MaterialTheme.typography.bodySmall)
+      }
+    }
+    Icon(icon, contentDescription = null, tint = Color.White.copy(alpha = if (enabled) 0.85f else 0.35f))
   }
 }
 
@@ -29607,6 +29612,7 @@ internal fun DownloadActionsDialog(
   onOpenDetails: () -> Unit,
   onRemove: () -> Unit,
   onDismiss: () -> Unit,
+  onExport: (DownloadEntry) -> Unit,
 ) {
   Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
     CardActionsAmbientScaffold(item = download.toMediaItem(), onDismiss = onDismiss) {
@@ -29615,6 +29621,10 @@ internal fun DownloadActionsDialog(
           onPlay()
           onDismiss()
         }
+      }
+      DownloadExportAction(download = download) {
+        onExport(download)
+        onDismiss()
       }
       // Downloads saved before the media record existed have no catalogue id, so there is no
       // page to open — offering it would land on an unrelated title.
@@ -29656,6 +29666,7 @@ private fun DownloadsSettingsSummary(
   val hintPrefs = remember { context.getSharedPreferences(APP_SETTINGS_PREFERENCES, Context.MODE_PRIVATE) }
   var showLongPressHint by remember { mutableStateOf(!hintPrefs.getBoolean("downloads_long_press_hint_dismissed", false)) }
   var actionDownload by remember { mutableStateOf<DownloadEntry?>(null) }
+  val exportDownload = rememberDownloadExport()
   // Re-read from the live list so the menu reflects a download that finished while it was open.
   actionDownload?.let { pending ->
     downloads.firstOrNull { it.id == pending.id }?.let { download ->
@@ -29665,6 +29676,7 @@ private fun DownloadsSettingsSummary(
         onOpenDetails = { onOpenDetails(download) },
         onRemove = { onRemove(download.id) },
         onDismiss = { actionDownload = null },
+        onExport = exportDownload,
       )
     } ?: run { actionDownload = null }
   }

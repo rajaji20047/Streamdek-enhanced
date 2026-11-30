@@ -921,6 +921,7 @@ private fun LibraryDownloadRow(
 ) {
   val context = LocalContext.current
   var actionDownload by remember { mutableStateOf(false) }
+  val exportDownload = rememberDownloadExport()
   if (actionDownload) {
     DownloadActionsDialog(
       download = download,
@@ -928,6 +929,7 @@ private fun LibraryDownloadRow(
       onOpenDetails = { actionDownload = false; onOpenDetails() },
       onRemove = { actionDownload = false; onRemove() },
       onDismiss = { actionDownload = false },
+      onExport = exportDownload,
     )
   }
   Surface(color = MaterialTheme.colorScheme.surface, shape = StreamDekRadius.cardShape) {

@@ -3,11 +3,17 @@ package net.streamdek.mobile.nativeapp
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
+import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
+import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.database.ExoDatabaseProvider
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.NoOpCacheEvictor
@@ -22,8 +28,12 @@ import androidx.media3.exoplayer.offline.Downloader
 import androidx.media3.exoplayer.offline.DownloaderFactory
 import androidx.media3.exoplayer.scheduler.Scheduler
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.Executor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import net.streamdek.mobile.R
 import org.json.JSONObject
 
@@ -134,6 +144,185 @@ object StreamDekDownloads {
   }
 
   internal fun entryOf(download: Download): DownloadEntry = download.toEntry()
+
+  internal fun getDownload(id: String): Download? =
+    currentDownloads().firstOrNull { it.request.id == id }
+
+  /**
+   * Whether a download can be exported, and as what (Phase A: progressive downloads only).
+   *
+   * Segmented (HLS/DASH) downloads are stored as many small segments, not one container file,
+   * and need the Transformer to mux them (Phase B). The closest existing reason string is
+   * [R.string.download_export_container]: the media is not sitting in a single exportable
+   * container. No new string is added for the Phase A gap.
+   */
+  internal suspend fun exportCapability(download: Download): DownloadExportCapability = withContext(Dispatchers.IO) {
+    if (download.state != Download.STATE_COMPLETED) {
+      return@withContext DownloadExportCapability(null, R.string.download_export_not_complete)
+    }
+    // The fork always writes the media record into request.data at download time, so this
+    // never fires for a fork download; kept for parity with official, where a missing data
+    // blob means the file cannot be attributed and is treated as protected.
+    if (download.request.data.isNullOrEmpty()) {
+      return@withContext DownloadExportCapability(null, R.string.download_export_protected)
+    }
+    if (!isProgressiveDownload(download)) {
+      return@withContext DownloadExportCapability(null, R.string.download_export_container)
+    }
+    val format = sniffCachedFormat(download)
+    if (format == null) {
+      DownloadExportCapability(null, R.string.download_export_container)
+    } else {
+      DownloadExportCapability(format, null)
+    }
+  }
+
+  /**
+   * Official's `m90.o()`: a `content:`/`file:` URI is never progressive; otherwise the
+   * content type must read as OTHER and the first 4096 bytes must already be on disk, so the
+   * sniffer can read them without touching the network.
+   *
+   * The mime type is passed as the override exactly as official does it: a mime string never
+   * matches a segmented extension, so this check on its own cannot tell HLS/DASH apart — the
+   * cached-bytes test and the sniffer are what keep segmented media out.
+   */
+  private fun isProgressiveDownload(download: Download): Boolean {
+    val uri = download.request.uri
+    when (uri.scheme?.lowercase()) {
+      "content", "file" -> return false
+    }
+    if (Util.inferContentType(uri, download.request.mimeType) != C.CONTENT_TYPE_OTHER) return false
+    val downloadCache = cache ?: return false
+    // isCached over [0, 4096) rather than a first-span length check: it answers the same
+    // question the sniffer asks — can the first 4096 bytes be read from disk — and also
+    // covers a file cached as several contiguous spans.
+    return downloadCache.isCached(download.cacheKey(), 0, DOWNLOAD_EXPORT_SNIFF_BYTES.toLong())
+  }
+
+  /** Reads the first bytes of the cached file through the cache-only factory and sniffs them. */
+  private fun sniffCachedFormat(download: Download): DownloadFileFormat? {
+    val dataSource = cacheOnlyDataSourceFactory().createDataSource()
+    val header = ByteArray(DOWNLOAD_EXPORT_SNIFF_BYTES)
+    return try {
+      dataSource.open(DataSpec(download.request.uri, 0, DOWNLOAD_EXPORT_SNIFF_BYTES.toLong(), download.cacheKey()))
+      var read = 0
+      while (read < DOWNLOAD_EXPORT_SNIFF_BYTES) {
+        val count = dataSource.read(header, read, DOWNLOAD_EXPORT_SNIFF_BYTES - read)
+        if (count == C.RESULT_END_OF_INPUT || count <= 0) break
+        read += count
+      }
+      if (read == 0) null
+      else sniffDownloadFormat(header, read) ?: formatFromExtensionOrMime(download.request.uri, download.request.mimeType)
+    } catch (_: IOException) {
+      null
+    } finally {
+      runCatching { dataSource.close() }
+    }
+  }
+
+  /**
+   * Exports a progressive download to a temp file in the cache dir, returning the file and
+   * the format it was sniffed as. The temp file is deleted on any failure; the caller owns
+   * it on success (it is deleted once it has been copied to the user's chosen location).
+   */
+  internal suspend fun exportToTempFile(
+    download: Download,
+    onProgress: (Int) -> Unit = {},
+  ): ExportedDownload = withContext(Dispatchers.IO) {
+    val capability = exportCapability(download)
+    val format = capability.format ?: throw ExportFailedException(capability.reason ?: R.string.download_export_failed)
+    val tempFile = File.createTempFile("download-export-", "." + format.extension, appContext.cacheDir)
+    val dataSource = cacheOnlyDataSourceFactory().createDataSource()
+    try {
+      val length = if (download.contentLength > 0) download.contentLength else C.LENGTH_UNSET
+      dataSource.open(DataSpec(download.request.uri, 0, length, download.cacheKey()))
+      onProgress(0)
+      var written = 0L
+      var lastReported = 0
+      FileOutputStream(tempFile).use { out ->
+        val buffer = ByteArray(128 * 1024)
+        while (true) {
+          val count = dataSource.read(buffer, 0, buffer.size)
+          if (count == C.RESULT_END_OF_INPUT || count <= 0) break
+          out.write(buffer, 0, count)
+          written += count
+          if (download.contentLength > 0) {
+            val percent = ((written * 100L) / download.contentLength).toInt().coerceIn(0, 100)
+            if (percent != lastReported) {
+              lastReported = percent
+              onProgress(percent)
+            }
+          }
+        }
+      }
+      if (written == 0L) throw ExportFailedException(R.string.download_export_missing)
+      if (download.contentLength > 0 && written != download.contentLength) {
+        throw ExportFailedException(R.string.download_export_missing)
+      }
+      onProgress(100)
+      ExportedDownload(tempFile, format)
+    } catch (e: ExportFailedException) {
+      tempFile.delete()
+      throw e
+    } catch (e: IOException) {
+      tempFile.delete()
+      throw ExportFailedException(R.string.download_export_missing, cause = e)
+    } finally {
+      runCatching { dataSource.close() }
+    }
+  }
+
+  /**
+   * Copies an exported temp file to the URI the user picked, then deletes the temp file —
+   * on success, on failure, and when the copy itself throws.
+   */
+  internal suspend fun copyToUri(tempFile: File, uri: Uri, onProgress: (Int) -> Unit = {}) {
+    withContext(Dispatchers.IO) {
+      try {
+        val out = appContext.contentResolver.openOutputStream(uri, "wt")
+          ?: throw ExportFailedException(null)
+        val total = tempFile.length()
+        var copied = 0L
+        var lastReported = 0
+        FileInputStream(tempFile).use { input ->
+          out.use {
+            val buffer = ByteArray(128 * 1024)
+            while (true) {
+              val count = input.read(buffer)
+              if (count < 0) break
+              it.write(buffer, 0, count)
+              copied += count
+              if (total > 0) {
+                val percent = ((copied * 100L) / total).toInt().coerceIn(0, 100)
+                if (percent != lastReported) {
+                  lastReported = percent
+                  onProgress(percent)
+                }
+              }
+            }
+            it.flush()
+          }
+        }
+        onProgress(100)
+      } catch (e: ExportFailedException) {
+        throw e
+      } catch (e: IOException) {
+        throw ExportFailedException(null, cause = e)
+      } finally {
+        tempFile.delete()
+      }
+    }
+  }
+
+  /**
+   * The export read source: the shared download cache, read-only, over an upstream that
+   * throws on any cache miss — same shape as official's `m90.u()`, built on the existing
+   * [wrapWithDownloadCache] so an export can never silently re-download over the network.
+   * If downloads were never initialised the cache is absent and the factory falls back to
+   * the throwing upstream, so every read fails instead of going to the network.
+   */
+  private fun cacheOnlyDataSourceFactory(): DataSource.Factory =
+    wrapWithDownloadCache(DataSource.Factory { OfflineOnlyDataSource() })
 
   fun startDownload(
     id: String,
@@ -268,6 +457,21 @@ object StreamDekDownloads {
   }
 
   private const val MEDIA_DATA_VERSION = 1
+}
+
+/** The key a download's bytes are cached under: its custom key, else its URL. */
+@OptIn(UnstableApi::class)
+private fun Download.cacheKey(): String =
+  request.customCacheKey?.takeIf { it.isNotBlank() } ?: request.uri.toString()
+
+/** The export upstream: every read is a cache miss by construction, so it throws instead of
+ * ever fetching over the network. Only reached when the cache does not hold the bytes. */
+private class OfflineOnlyDataSource : DataSource {
+  override fun open(dataSpec: DataSpec): Long = throw IOException("Offline export cache miss")
+  override fun read(buffer: ByteArray, offset: Int, length: Int): Int = throw IOException("Offline export cache miss")
+  override fun getUri(): Uri? = null
+  override fun close() = Unit
+  override fun addTransferListener(transferListener: TransferListener) = Unit
 }
 
 /**
