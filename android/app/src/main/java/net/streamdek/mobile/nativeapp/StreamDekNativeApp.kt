@@ -5791,13 +5791,8 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     // A Home load that succeeded is a new chance for the hero logos and add-on ratings: a
     // failure recorded while the network was down must not suppress them forever, and the
     // resolvers only take twelve at a time, so a retry here is bounded either way.
-    // Except while a TMDB server-error backoff is armed: those keys failed against a dead
-    // backend, and clearing them here would re-enable the same titles for immediate retry.
-    // They clear again once the 5-minute backoff expires.
-    if (!apiClient.isTmdbServerBackoffActive()) {
-      heroLogoFailedKeys.clear()
-      addonRatingFailedKeys.clear()
-    }
+    heroLogoFailedKeys.clear()
+    addonRatingFailedKeys.clear()
     val layout = homeLayoutSections(sections, mergedRows)
     // A reload that brings back exactly what is on screen changes nothing a viewer can see, so it
     // should not cost them anything either: publishing equal rows still recomposed all of Home.
@@ -6074,9 +6069,6 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       "|" + uiState.homeRows.mode.key + "|" + uiState.homeRows.sourceOrder.joinToString(",")
 
   fun resolveHomeHeroTitleLogos(items: List<MediaItem>) {
-    // While the TMDB backend is in its 5-minute server-error backoff, do not start a
-    // batch: the next Home load or hero change after the backoff expires retries them.
-    if (apiClient.isTmdbServerBackoffActive()) return
     val requests = items
       .asSequence()
       .filter { it.titleLogo.isNullOrBlank() }
@@ -6183,9 +6175,6 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   // their items on demand (same batched/cached approach as hero title logos).
   fun resolveAddonCatalogRatings(items: List<MediaItem>) {
     if (!uiState.ratingsEnabled) return
-    // Same 5-minute server-error backoff as the hero logos: no rating batch while the
-    // backend's TMDB service is down.
-    if (apiClient.isTmdbServerBackoffActive()) return
     val requests = items
       .asSequence()
       .filter { it.sourceAddonId != null && it.rating == null && !it.isLiveCatalogItem() }

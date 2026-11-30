@@ -683,17 +683,6 @@ class StreamDekApiClient(context: Context? = null) {
   }
   private val pendingPluginSync = appContext?.getSharedPreferences("plugin_sync_pending", Context.MODE_PRIVATE)
 
-  // TMDB server-error backoff: when the backend's TMDB endpoint answers 5xx, retrying the
-  // same titles every second (hero logo backfill + ratings + details) floods the log and
-  // slows the app while the server is down. A 5xx arms a 5-minute backoff; fetchDetails
-  // then fails fast without a network call until it expires. Genuine not-found failures
-  // (4xx / empty) never arm it, so they keep the existing retry-on-next-Home-load behaviour.
-  private val tmdbServerErrorBackoffMs = 5 * 60 * 1000L
-  private var tmdbServerErrorUntilMs: Long = 0L
-
-  /** True while a TMDB 5xx backoff is armed (5 minutes from the last 5xx). */
-  fun isTmdbServerBackoffActive(): Boolean = System.currentTimeMillis() < tmdbServerErrorUntilMs
-
   // The last good add-on list, so the list is on screen at once instead of waiting on the
   // network every cold start. Keyed by profile: add-ons belong to the profile, not the device.
   private val addonListCache = appContext?.getSharedPreferences("addon_list_cache", Context.MODE_PRIVATE)
@@ -1410,10 +1399,6 @@ class StreamDekApiClient(context: Context? = null) {
   }
   suspend fun fetchDetails(type: String, id: String, fallbackTitle: String? = null, fallbackYear: String? = null, providerOwned: Boolean = false): Result<MediaDetail> = withContext(Dispatchers.IO) {
     runCatching {
-      // Server-error backoff: the backend is down, another network call cannot help.
-      // Fail fast with the same message a failed lookup produces, so callers and any
-      // user-visible error stay unchanged; the resolvers skip their batches entirely.
-      if (isTmdbServerBackoffActive()) throw IllegalStateException("Failed to load details")
       val normalizedType = normalizeMediaType(type)
       if (!MetadataLookupIdentity.supportsType(normalizedType)) throw IllegalArgumentException()
       val idCandidates = if (providerOwned) MediaClassification.enrichmentId(id, true)?.let(::buildDetailIdCandidates).orEmpty()
@@ -1464,7 +1449,6 @@ class StreamDekApiClient(context: Context? = null) {
   private data class ResolvedTmdbId(val id: String, val type: String)
 
   private fun resolveImdbToTmdb(candidate: String, hintType: String): ResolvedTmdbId? {
-    if (isTmdbServerBackoffActive()) return null
     val imdbId = MetadataLookupIdentity.imdbId(candidate) ?: return null
     val hint = normalizeMediaType(hintType)
     val typeCandidates = listOf(hint).filter(MetadataLookupIdentity::supportsType)
@@ -1509,13 +1493,6 @@ class StreamDekApiClient(context: Context? = null) {
     for (candidateId in idCandidates) {
       val response = execute(Request.Builder().url("$apiBaseUrl/tmdb/details/$normalizedType/${Uri.encode(candidateId)}").build())
       if (response.ok) return parseMediaDetail(response.json)
-      // A 5xx means the backend's TMDB service is down, not that this id is unknown:
-      // the next candidate hits the same dead endpoint, so stop here and arm the
-      // 5-minute backoff instead of trying every candidate and then the title search.
-      if (response.statusCode in 500..599) {
-        tmdbServerErrorUntilMs = System.currentTimeMillis() + tmdbServerErrorBackoffMs
-        return null
-      }
     }
     return null
   }
