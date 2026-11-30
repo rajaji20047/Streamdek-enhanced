@@ -6008,7 +6008,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       .filter { homeHeroMediaKey(it) !in uiState.homeHeroTitleLogos }
       .filter { homeHeroMediaKey(it) !in heroLogoFailedKeys }
       .filter { pendingHomeHeroLogoKeys.add(homeHeroMediaKey(it)) }
-      .take(30)
+      .take(12)
       .toList()
     if (requests.isEmpty()) return
     viewModelScope.launch {
@@ -6056,8 +6056,8 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       } finally {
         requests.forEach { pendingHomeHeroLogoKeys.remove(homeHeroMediaKey(it)) }
       }
-      // The resolver only takes thirty at a time, and the hero only re-triggers it
-      // when its items change — so without this, titles past the first thirty would
+      // The resolver only takes twelve at a time, and the hero only re-triggers it
+      // when its items change — so without this, titles past the first twelve would
       // never be attempted. Run the next batch now that this one cleared its keys.
       resolveHomeHeroTitleLogos(items)
     }
