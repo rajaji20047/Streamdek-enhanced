@@ -149,6 +149,7 @@ internal object BackupSettingsRegistry {
         BackupCategory.Appearance,
         "app_appearance", "theme_preset", "header_style", "show_nav_labels", "collapsible_navigation_enabled",
         "fleeks_enabled", "fleeks_hide_navigation", "fleeks_navigation_position",
+        "library_navigation_layout", "show_downloads_in_library",
         "navigation_auto_collapse_seconds", ANIMATION_SPEED_PREFERENCE, APP_LANGUAGE_PREFERENCE,
         NavigationBehaviour.TRIGGER_PREFERENCE, NavigationBehaviour.EXPANDED_HEADERS_PREFERENCE,
         VISUAL_EFFECTS_PREFERENCE, HOME_DENSITY_PREFERENCE, MEDIA_HUB_PREFERENCE, APP_FONT_PREFERENCE,

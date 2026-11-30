@@ -330,6 +330,8 @@ data class CloudPlaybackPreferences(
   val fleeksEnabled: Boolean? = null,
   val fleeksHideNavigation: Boolean? = null,
   val fleeksNavigationPosition: String? = null,
+  val libraryNavigationLayout: String? = null,
+  val showDownloadsInLibrary: Boolean? = null,
   val collapsibleNavigationEnabled: Boolean? = null,
   val navigationAutoCollapseSeconds: Int? = null,
   val syncOnCellular: Boolean? = null,

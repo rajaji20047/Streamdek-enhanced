@@ -14,6 +14,8 @@ internal fun cloudPreferencesPayload(preferences: CloudPlaybackPreferences): JSO
     .put("fleeksEnabled", preferences.fleeksEnabled)
     .put("fleeksHideNavigation", preferences.fleeksHideNavigation)
     .put("fleeksNavigationPosition", preferences.fleeksNavigationPosition)
+    .put("libraryNavigationLayout", preferences.libraryNavigationLayout)
+    .put("showDownloadsInLibrary", preferences.showDownloadsInLibrary)
     .put("collapsibleNavigationEnabled", preferences.collapsibleNavigationEnabled)
     .put("navigationAutoCollapseSeconds", preferences.navigationAutoCollapseSeconds)
     .put("syncOverCellular", preferences.syncOnCellular)
@@ -304,6 +306,8 @@ internal fun parseCloudSettings(accountPreferences: JSONObject, profilePreferenc
     fleeksEnabled = optionalBoolean(app, "fleeksEnabled"),
     fleeksHideNavigation = optionalBoolean(app, "fleeksHideNavigation"),
     fleeksNavigationPosition = optionalString(app, "fleeksNavigationPosition"),
+    libraryNavigationLayout = optionalString(app, "libraryNavigationLayout"),
+    showDownloadsInLibrary = optionalBoolean(app, "showDownloadsInLibrary"),
     collapsibleNavigationEnabled = optionalBoolean(app, "collapsibleNavigationEnabled"),
     navigationAutoCollapseSeconds = optionalInt(app, "navigationAutoCollapseSeconds"),
     syncOnCellular = optionalBoolean(app, "syncOverCellular"),

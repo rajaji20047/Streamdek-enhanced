@@ -436,6 +436,8 @@ private enum class MainTab(@StringRes val labelRes: Int) {
   /** Continue Watching and Watchlist together, in their place while [Plex] is shown. */
   Library(R.string.nav_library),
 }
+/** Whether Continue Watching and Watchlist are two tabs, or one Library tab. */
+internal enum class LibraryNavigationLayout { Separate, Combined }
 private enum class LibraryTab { Continue, Watchlist, Profiles, Addons, Trakt }
 private enum class DetailTab { About, Episodes, Streams }
 private enum class DetailPageStyle { Classic, Centered }
@@ -1164,6 +1166,9 @@ private data class AppearanceUiSettings(
   val fleeksEnabled: Boolean = true,
   val fleeksHideNavigation: Boolean = false,
   val fleeksNavigationPosition: String = "bottom",
+  /** Separate tabs, or one Library tab holding Continue Watching, Watchlist and Downloads. */
+  val libraryNavigationLayout: LibraryNavigationLayout = LibraryNavigationLayout.Separate,
+  val showDownloadsInLibrary: Boolean = false,
   val collapsibleNavigationEnabled: Boolean = false,
   /** Device-local: what triggers the collapse. See [NavigationBehaviour] for why it is a second key. */
   val navigationCollapsesOnScroll: Boolean = false,
@@ -1613,6 +1618,8 @@ private data class AppUiState(
   val fleeksEnabled: Boolean get() = appearanceSettings.fleeksEnabled
   val fleeksHideNavigation: Boolean get() = appearanceSettings.fleeksHideNavigation
   val fleeksNavigationPosition: String get() = appearanceSettings.fleeksNavigationPosition
+  val libraryNavigationLayout: LibraryNavigationLayout get() = appearanceSettings.libraryNavigationLayout
+  val showDownloadsInLibrary: Boolean get() = appearanceSettings.showDownloadsInLibrary
   val collapsibleNavigationEnabled: Boolean get() = appearanceSettings.collapsibleNavigationEnabled
   val navigationCollapsesOnScroll: Boolean get() = appearanceSettings.navigationCollapsesOnScroll
   val expandedHeadersScrollAware: Boolean get() = appearanceSettings.expandedHeadersScrollAware
@@ -2376,6 +2383,8 @@ private class AppSettingsStore(
       fleeksEnabled = prefs.getBoolean("fleeks_enabled", true),
       fleeksHideNavigation = prefs.getBoolean("fleeks_hide_navigation", false),
       fleeksNavigationPosition = prefs.getString("fleeks_navigation_position", "bottom") ?: "bottom",
+      libraryNavigationLayout = runCatching { LibraryNavigationLayout.valueOf(prefs.getString("library_navigation_layout", LibraryNavigationLayout.Separate.name) ?: LibraryNavigationLayout.Separate.name) }.getOrDefault(LibraryNavigationLayout.Separate),
+      showDownloadsInLibrary = prefs.getBoolean("show_downloads_in_library", false),
       collapsibleNavigationEnabled = prefs.getBoolean("collapsible_navigation_enabled", false),
       navigationCollapsesOnScroll = prefs.getString(NavigationBehaviour.TRIGGER_PREFERENCE, null) == NavigationBehaviour.TRIGGER_SCROLL,
       // Absent means scroll-aware: a header that makes room while scrolling is what the rest of the
@@ -2481,6 +2490,8 @@ private class AppSettingsStore(
   fun saveFleeksEnabled(value: Boolean) { prefs.edit().putBoolean("fleeks_enabled", value).apply() }
   fun saveFleeksHideNavigation(value: Boolean) { prefs.edit().putBoolean("fleeks_hide_navigation", value).apply() }
   fun saveFleeksNavigationPosition(value: String) { prefs.edit().putString("fleeks_navigation_position", value).apply() }
+  fun saveLibraryNavigationLayout(value: LibraryNavigationLayout) { prefs.edit().putString("library_navigation_layout", value.name).apply() }
+  fun saveShowDownloadsInLibrary(value: Boolean) { prefs.edit().putBoolean("show_downloads_in_library", value).apply() }
   fun saveCollapsibleNavigationEnabled(value: Boolean) { prefs.edit().putBoolean("collapsible_navigation_enabled", value).apply() }
   /** Device prefs, never [profilePrefs] or the cloud payload: see [NavigationBehaviour]. */
   fun saveNavigationCollapsesOnScroll(value: Boolean) {
@@ -11178,6 +11189,8 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     preferences.fleeksEnabled?.let(appSettingsStore::saveFleeksEnabled)
     preferences.fleeksHideNavigation?.let(appSettingsStore::saveFleeksHideNavigation)
     preferences.fleeksNavigationPosition?.let(appSettingsStore::saveFleeksNavigationPosition)
+    preferences.libraryNavigationLayout?.let { runCatching { LibraryNavigationLayout.valueOf(it) }.getOrNull()?.let(appSettingsStore::saveLibraryNavigationLayout) }
+    preferences.showDownloadsInLibrary?.let(appSettingsStore::saveShowDownloadsInLibrary)
     preferences.collapsibleNavigationEnabled?.let(appSettingsStore::saveCollapsibleNavigationEnabled)
     preferences.navigationAutoCollapseSeconds?.let(appSettingsStore::saveNavigationAutoCollapseSeconds)
     preferences.syncOnCellular?.let(appSettingsStore::saveSyncOnCellular)
@@ -12609,6 +12622,8 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       fleeksEnabled = uiState.fleeksEnabled,
       fleeksHideNavigation = uiState.fleeksHideNavigation,
       fleeksNavigationPosition = uiState.fleeksNavigationPosition,
+      libraryNavigationLayout = uiState.libraryNavigationLayout.name,
+      showDownloadsInLibrary = uiState.showDownloadsInLibrary,
       collapsibleNavigationEnabled = uiState.collapsibleNavigationEnabled,
       navigationAutoCollapseSeconds = uiState.navigationAutoCollapseSeconds,
       syncOnCellular = uiState.syncOnCellular,
@@ -12806,6 +12821,8 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
   fun setEpisodeLayout(layout: EpisodeLayout) { appSettingsStore.saveEpisodeLayout(layout); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(episodeLayout = layout)); syncCloudPreferences() }
   fun setShowNavLabels(value: Boolean) { appSettingsStore.saveShowNavLabels(value); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(showNavLabels = value)); syncCloudPreferences() }
   fun setCollapsibleNavigationEnabled(value: Boolean) { appSettingsStore.saveCollapsibleNavigationEnabled(value); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(collapsibleNavigationEnabled = value)); syncCloudPreferences() }
+  fun setLibraryNavigationLayout(value: LibraryNavigationLayout) { appSettingsStore.saveLibraryNavigationLayout(value); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(libraryNavigationLayout = value)); syncCloudPreferences() }
+  fun setShowDownloadsInLibrary(value: Boolean) { appSettingsStore.saveShowDownloadsInLibrary(value); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(showDownloadsInLibrary = value)); syncCloudPreferences() }
   /**
    * The whole choice travels under `platforms.mobile`; the older "collapses at all" switch is still
    * written beside it for builds that only know that.
@@ -16592,6 +16609,8 @@ private fun MainScene(
   var selectedTab by rememberSaveable { mutableStateOf(MainTab.Home) }
   var previousTab by rememberSaveable { mutableStateOf(MainTab.Home) }
   val plexNavigationVisible = uiState.mediaNavigationVisible
+  /** One Library tab holds Continue Watching and Watchlist, whether Plex put them there or the viewer combined them. */
+  val combinedLibraryVisible = plexNavigationVisible || uiState.libraryNavigationLayout == LibraryNavigationLayout.Combined
   // One entry for the viewer's own servers: one server's mark and name, or the marks of every server
   // switched on and "My Media".
   val mediaTabProviders = buildList {
@@ -16603,12 +16622,13 @@ private fun MainScene(
     mediaTabProviders.size > 1 -> R.string.media_server_my_media
     else -> mediaServerBrand(mediaTabProviders.firstOrNull()).name
   }
-  // The tab set follows the Plex connection: a tab that is no longer offered hands over to the one
-  // that now holds its content, rather than leaving the viewer on a page the bar does not show.
-  LaunchedEffect(plexNavigationVisible) {
+  // The tab set follows the Plex connection and the Library layout: a tab that is no longer
+  // offered hands over to the one that now holds its content, rather than leaving the viewer on
+  // a page the bar does not show.
+  LaunchedEffect(combinedLibraryVisible) {
     fun mapped(tab: MainTab): MainTab = when {
-      plexNavigationVisible && (tab == MainTab.Continue || tab == MainTab.Watchlist) -> MainTab.Library
-      !plexNavigationVisible && tab == MainTab.Library -> MainTab.Continue
+      combinedLibraryVisible && (tab == MainTab.Continue || tab == MainTab.Watchlist) -> MainTab.Library
+      !combinedLibraryVisible && tab == MainTab.Library -> MainTab.Continue
       !plexNavigationVisible && tab == MainTab.Plex -> MainTab.Home
       else -> tab
     }
@@ -17098,10 +17118,10 @@ private fun MainScene(
                 if (showExpandedContent) {
                   // The highlight is one shape behind the row that travels to the chosen tab,
                   // rather than a background each tab switches on and off for itself.
-                  val navOrder = if (plexNavigationVisible) {
-                    listOf(MainTab.Home, MainTab.Search, MainTab.Plex, MainTab.Library, MainTab.Settings)
-                  } else {
-                    listOf(MainTab.Home, MainTab.Search, MainTab.Continue, MainTab.Watchlist, MainTab.Settings)
+                  val navOrder = when {
+                    plexNavigationVisible -> listOf(MainTab.Home, MainTab.Search, MainTab.Plex, MainTab.Library, MainTab.Settings)
+                    combinedLibraryVisible -> listOf(MainTab.Home, MainTab.Search, MainTab.Library, MainTab.Settings)
+                    else -> listOf(MainTab.Home, MainTab.Search, MainTab.Continue, MainTab.Watchlist, MainTab.Settings)
                   }
                   val selectionLayerBackdrop = if (useLiquidGlassNav) rememberNavigationLayerBackdrop() else null
                   val selectionTint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (lightNavigation) 0.11f else 0.14f)
@@ -17120,9 +17140,11 @@ private fun MainScene(
                       horizontalArrangement = Arrangement.SpaceEvenly,
                       verticalAlignment = Alignment.CenterVertically,
                     ) {
-                    // Five places either way, so connecting Plex never reflows the bar: Continue and
-                    // Watchlist become one Library, and Plex takes the freed place.
-                    (if (plexNavigationVisible) listOf(
+                    // Five places with Plex or separate tabs, four when the Library is combined
+                    // without Plex: Continue and Watchlist become one Library, and Plex takes the
+                    // freed place when it connects.
+                    (when {
+                      plexNavigationVisible -> listOf(
                       MainTab.Home to StreamDekNavIcons.HomeOutline,
                       MainTab.Search to StreamDekNavIcons.SearchOutline,
                       MainTab.Plex to when {
@@ -17132,13 +17154,21 @@ private fun MainScene(
                       },
                       MainTab.Library to StreamDekNavIcons.LibraryOutline,
                       MainTab.Settings to StreamDekNavIcons.SettingsOutline,
-                    ) else listOf(
+                      )
+                      combinedLibraryVisible -> listOf(
+                        MainTab.Home to StreamDekNavIcons.HomeOutline,
+                        MainTab.Search to StreamDekNavIcons.SearchOutline,
+                        MainTab.Library to StreamDekNavIcons.LibraryOutline,
+                        MainTab.Settings to StreamDekNavIcons.SettingsOutline,
+                      )
+                      else -> listOf(
                       MainTab.Home to StreamDekNavIcons.HomeOutline,
                       MainTab.Search to StreamDekNavIcons.SearchOutline,
                       MainTab.Continue to StreamDekNavIcons.ContinueOutline,
                       MainTab.Watchlist to StreamDekNavIcons.WatchlistOutline,
                       MainTab.Settings to StreamDekNavIcons.SettingsOutline,
-                    )).forEach { (tab, restingIcon) ->
+                      )
+                    }).forEach { (tab, restingIcon) ->
                       val selected = selectedTab == tab
                       // StreamDek's own marks have a filled drawing for the chosen tab. The media
                       // server's mark is that service's own: one drawing, changing only in tint.
@@ -17409,7 +17439,7 @@ private fun MainScene(
             ) {
               when (tab) {
                 MainTab.Home -> browseStateHolder.SaveableStateProvider("tab_home") {
-              HomeTab(uiState = uiState, scrollToTopSignal = homeScrollToTopSignal, onReload = { viewModel.loadHome(force = true) }, onOpen = { item -> if (item.type == "network") viewModel.setNetworkBrowseItem(item) else { openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) } }, onPlayContinueWatching = { item -> if (!viewModel.resumeContinueWatching(item, onUnavailable = { openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) })) { openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) } }, onViewAll = { row -> if (row.id == MEDIA_HUB_ROW_ID) viewModel.setMediaHubOpen(true) else if (row.id == "continue") selectedTab = if (plexNavigationVisible) MainTab.Library else MainTab.Continue else if (row.id == "watchlist") selectedTab = if (plexNavigationVisible) MainTab.Library else MainTab.Watchlist else viewModel.setBrowseRow(when (row.id) { "m3u_playlists_live" -> row.copy(items = uiState.m3uChannels); "m3u_playlists_vod" -> row.copy(items = uiState.m3uVodItems); else -> fullSectionRow(uiState, row) }) }, onToggleWatchlist = viewModel::toggleWatchlist, onMarkWatched = viewModel::markWatched, onMarkEarlierEpisodesWatched = viewModel::markEarlierEpisodesWatched, onRestartFromBeginning = { item -> viewModel.restartFromBeginning(item); openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) }, onRemoveFromContinueWatching = viewModel::removeFromContinueWatching, onResolveHeroTitleLogos = viewModel::resolveHomeHeroTitleLogos, onResolveAddonRatings = viewModel::resolveAddonCatalogRatings, onToggleFavourite = viewModel::toggleFavouriteChannel, onEnableAddon = { addon -> viewModel.toggleAddon(addon, true) }, onOpenAddons = { viewModel.clearBrowseNavigation(); if (selectedTab != MainTab.Settings) previousTab = selectedTab; selectedTab = MainTab.Settings; settingsStackRaw = SettingsRoute.Addons.name }, handoffDevices = uiState.handoffDevices, onRefreshHandoffDevices = viewModel::refreshHandoffDevices, onHandoffLive = viewModel::handoffLiveChannel, onHandoffContinueWatching = viewModel::handoffContinueWatching)
+              HomeTab(uiState = uiState, scrollToTopSignal = homeScrollToTopSignal, onReload = { viewModel.loadHome(force = true) }, onOpen = { item -> if (item.type == "network") viewModel.setNetworkBrowseItem(item) else { openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) } }, onPlayContinueWatching = { item -> if (!viewModel.resumeContinueWatching(item, onUnavailable = { openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) })) { openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) } }, onViewAll = { row -> if (row.id == MEDIA_HUB_ROW_ID) viewModel.setMediaHubOpen(true) else if (row.id == "continue") selectedTab = if (combinedLibraryVisible) MainTab.Library else MainTab.Continue else if (row.id == "watchlist") selectedTab = if (combinedLibraryVisible) MainTab.Library else MainTab.Watchlist else viewModel.setBrowseRow(when (row.id) { "m3u_playlists_live" -> row.copy(items = uiState.m3uChannels); "m3u_playlists_vod" -> row.copy(items = uiState.m3uVodItems); else -> fullSectionRow(uiState, row) }) }, onToggleWatchlist = viewModel::toggleWatchlist, onMarkWatched = viewModel::markWatched, onMarkEarlierEpisodesWatched = viewModel::markEarlierEpisodesWatched, onRestartFromBeginning = { item -> viewModel.restartFromBeginning(item); openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) }, onRemoveFromContinueWatching = viewModel::removeFromContinueWatching, onResolveHeroTitleLogos = viewModel::resolveHomeHeroTitleLogos, onResolveAddonRatings = viewModel::resolveAddonCatalogRatings, onToggleFavourite = viewModel::toggleFavouriteChannel, onEnableAddon = { addon -> viewModel.toggleAddon(addon, true) }, onOpenAddons = { viewModel.clearBrowseNavigation(); if (selectedTab != MainTab.Settings) previousTab = selectedTab; selectedTab = MainTab.Settings; settingsStackRaw = SettingsRoute.Addons.name }, handoffDevices = uiState.handoffDevices, onRefreshHandoffDevices = viewModel::refreshHandoffDevices, onHandoffLive = viewModel::handoffLiveChannel, onHandoffContinueWatching = viewModel::handoffContinueWatching)
             }
             MainTab.Search -> browseStateHolder.SaveableStateProvider("tab_search") {
               SearchTab(uiState = uiState, ownerKey = watchedOwnerKey(uiState.session, uiState.activeProfileId), onSearch = viewModel::search, onOpen = { item -> openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) }, onToggleWatchlist = viewModel::toggleWatchlist, onMarkWatched = viewModel::markWatched)
@@ -17476,6 +17506,18 @@ private fun MainScene(
                 onRemoveFromContinueWatching = viewModel::removeFromContinueWatching,
                 onRefreshHandoffDevices = viewModel::refreshHandoffDevices,
                 onHandoffContinueWatching = viewModel::handoffContinueWatching,
+                downloads = uiState.downloads,
+                showDownloads = uiState.showDownloadsInLibrary,
+                onRefreshDownloads = viewModel::refreshDownloads,
+                onPlayDownload = { viewModel.playDownload(it) },
+                onOpenDownloadDetails = { entry ->
+                  val mediaId = entry.media.mediaId
+                  if (mediaId.isNotBlank()) {
+                    openDetail = entry.media.mediaType to mediaId
+                    viewModel.loadDetail(entry.media.mediaType, mediaId, entry.toMediaItem())
+                  }
+                },
+                onRemoveDownload = viewModel::removeDownload,
               )
             }
             MainTab.Watchlist -> browseStateHolder.SaveableStateProvider("tab_watchlist") {
@@ -24313,6 +24355,26 @@ private fun SettingsTab(
                   onSecondsChange = onNavigationAutoCollapseSecondsChange,
                 )
               }
+              SettingsDivider()
+              SettingsChoiceRow(
+                "LIB", Color(0xFF8B5CF6),
+                stringResource(R.string.settings_library_navigation),
+                stringResource(R.string.settings_library_navigation_description),
+                options = listOf(LibraryNavigationLayout.Separate.name, LibraryNavigationLayout.Combined.name),
+                selected = uiState.libraryNavigationLayout.name,
+                optionDescriptions = mapOf(LibraryNavigationLayout.Combined.name to stringResource(R.string.library_navigation_combined_description)),
+                optionLabel = { name -> if (name == LibraryNavigationLayout.Combined.name) stringResource(R.string.library_navigation_combined) else stringResource(R.string.library_navigation_separate) },
+                onSelected = { playerSettingsViewModel.setLibraryNavigationLayout(runCatching { LibraryNavigationLayout.valueOf(it) }.getOrDefault(LibraryNavigationLayout.Separate)) },
+              )
+              SettingsDivider()
+              SettingsSwitchRow(
+                "DL", Color(0xFF22C55E),
+                stringResource(R.string.settings_show_downloads_in_library),
+                if (uiState.libraryNavigationLayout == LibraryNavigationLayout.Combined) stringResource(R.string.settings_show_downloads_in_library_detail) else stringResource(R.string.settings_show_downloads_in_library_needs_library),
+                uiState.showDownloadsInLibrary,
+                playerSettingsViewModel::setShowDownloadsInLibrary,
+                enabled = uiState.libraryNavigationLayout == LibraryNavigationLayout.Combined,
+              )
             }
           }
         }
@@ -29323,7 +29385,7 @@ private fun DownloadEntry.toMediaItem(): MediaItem = MediaItem(
  * gesture behaves the same wherever a title appears.
  */
 @Composable
-private fun DownloadActionsDialog(
+internal fun DownloadActionsDialog(
   download: DownloadEntry,
   onPlay: () -> Unit,
   onOpenDetails: () -> Unit,

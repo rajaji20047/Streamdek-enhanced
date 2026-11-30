@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,18 +33,29 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -71,7 +83,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -82,6 +96,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import dev.chrisbanes.haze.rememberHazeState
 import net.streamdek.mobile.R
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import net.streamdek.mobile.nativeapp.mediaserver.EMBY_PROVIDER_ID
 import net.streamdek.mobile.nativeapp.mediaserver.JELLYFIN_PROVIDER_ID
@@ -703,6 +718,17 @@ private fun PinnedServerBar(name: String, provider: String) {
  * position and size, pushing Continue Watching up and out, and docks there. Scrolling back reverses
  * it. Everything here is read while drawing, so the hand-off costs no recomposition per frame.
  */
+/** One section of the combined Library tab. */
+private enum class LibrarySection { Continue, Watchlist, Downloads }
+
+/**
+ * The combined Library tab: Continue Watching, Watchlist and — when the viewer turned it on —
+ * Downloads, as swipeable sections, like official 2.2.10.
+ *
+ * Each section is its own [LibraryPage], so the header, the filter chips and the grid density
+ * behave exactly as the single-scroll Library did; the section pills above the pager are the
+ * only new chrome. A section's scroll position is kept while the tab lives.
+ */
 @Composable
 internal fun LibraryTab(
   continueWatching: List<MediaItem>,
@@ -719,6 +745,12 @@ internal fun LibraryTab(
   onRemoveFromContinueWatching: (MediaItem) -> Unit,
   onRefreshHandoffDevices: () -> Unit,
   onHandoffContinueWatching: suspend (MediaItem, LinkedTvDevice) -> Result<PlaybackHandoffReceipt>,
+  downloads: List<DownloadEntry> = emptyList(),
+  showDownloads: Boolean = false,
+  onRefreshDownloads: () -> Unit = {},
+  onPlayDownload: (DownloadEntry) -> Unit = {},
+  onOpenDownloadDetails: (DownloadEntry) -> Unit = {},
+  onRemoveDownload: (String) -> Unit = {},
 ) {
   var filter by rememberSaveable { mutableStateOf(MediaFilter.All) }
   var columns by rememberSaveable { mutableStateOf(3) }
@@ -726,158 +758,250 @@ internal fun LibraryTab(
     watchlistItems.sortedWith(compareByDescending<MediaItem> { it.addedAt ?: Long.MIN_VALUE }.thenByDescending { it.updatedAt ?: Long.MIN_VALUE })
   }
   val library = remember(continueWatching, watchlist, filter) { unifiedLibrary(continueWatching.filteredBy(filter), watchlist.filteredBy(filter)) }
-  val listState = rememberLazyListState()
-  ReportScrollTop { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 }
+  val downloadsFiltered = remember(downloads, filter) {
+    val filtered = when (filter) {
+      MediaFilter.All -> downloads
+      MediaFilter.Movies -> downloads.filter { it.media.mediaType == "movie" }
+      MediaFilter.Series -> downloads.filter { it.media.mediaType == "tv" || it.media.mediaType == "series" }
+    }
+    filtered.sortedByDescending { it.startTimeMs }
+  }
+  val sections = remember(showDownloads) {
+    buildList {
+      add(LibrarySection.Continue)
+      add(LibrarySection.Watchlist)
+      if (showDownloads) add(LibrarySection.Downloads)
+    }
+  }
+  val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { sections.size })
+  val scope = androidx.compose.runtime.rememberCoroutineScope()
+  val listStates = remember { mutableMapOf<LibrarySection, LazyListState>() }
+  fun listStateOf(section: LibrarySection) = listStates.getOrPut(section) { LazyListState() }
+  val currentSection = sections.getOrElse(pagerState.currentPage) { LibrarySection.Continue }
+  ReportScrollTop { listStateOf(currentSection).firstVisibleItemIndex == 0 && listStateOf(currentSection).firstVisibleItemScrollOffset == 0 }
   val continueTitle = stringResource(R.string.library_section_continue)
   val watchlistTitle = stringResource(R.string.library_section_watchlist)
-  val hasContinue = library.continueWatching.isNotEmpty()
-  val hasWatchlist = library.watchlist.isNotEmpty()
-  val density = LocalDensity.current
-  // How far below the row the incoming heading starts to move in.
-  val handoffPx = with(density) { 72.dp.toPx() }
-  // Where the filter row and its heading are, and where the Watchlist heading is, in window pixels.
-  var rowCenterY by remember { mutableFloatStateOf(Float.NaN) }
-  var rowTitleLeft by remember { mutableFloatStateOf(0f) }
-  var headingCenterY by remember { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
-  var headingLeft by remember { mutableFloatStateOf(0f) }
-  /** 0 while the Watchlist heading is well below the row, 1 once it has reached it. */
-  fun handoff(): Float {
-    if (rowCenterY.isNaN() || headingCenterY == Float.POSITIVE_INFINITY) return 0f
-    return (1f - (headingCenterY - rowCenterY) / handoffPx).coerceIn(0f, 1f)
+  val downloadsTitle = stringResource(R.string.library_section_downloads)
+  fun titleOf(section: LibrarySection) = when (section) {
+    LibrarySection.Continue -> continueTitle
+    LibrarySection.Watchlist -> watchlistTitle
+    LibrarySection.Downloads -> downloadsTitle
   }
-  val pinnedTitle by remember(hasContinue, hasWatchlist, continueTitle, watchlistTitle) {
-    derivedStateOf {
-      when {
-        !hasContinue && !hasWatchlist -> null
-        !hasContinue -> watchlistTitle
-        !hasWatchlist -> continueTitle
-        else -> {
-          val info = listState.layoutInfo
-          val headingShown = info.visibleItemsInfo.any { it.key == WatchlistHeadingKey }
-          val reached = if (headingShown) headingCenterY <= rowCenterY
-            // Off screen: past it if the Watchlist grid is what is showing at the top.
-            else info.visibleItemsInfo.firstOrNull()?.key == WatchlistGridKey
-          if (reached) watchlistTitle else continueTitle
+  fun countOf(section: LibrarySection) = when (section) {
+    LibrarySection.Continue -> library.continueWatching.size
+    LibrarySection.Watchlist -> library.watchlist.size
+    LibrarySection.Downloads -> downloadsFiltered.size
+  }
+  // The live readings (speed, time left) move once a second while the tab is open, as Settings does.
+  LaunchedEffect(showDownloads) {
+    if (!showDownloads) return@LaunchedEffect
+    while (true) {
+      onRefreshDownloads()
+      delay(1_000)
+    }
+  }
+  Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Row(
+      modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      sections.forEachIndexed { index, section ->
+        FilterChip(
+          selected = pagerState.currentPage == index,
+          onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
+          label = { Text(titleOf(section), maxLines = 1) },
+        )
+      }
+    }
+    androidx.compose.foundation.pager.HorizontalPager(
+      state = pagerState,
+      modifier = Modifier.fillMaxWidth().weight(1f),
+      beyondViewportPageCount = 1,
+      key = { sections[it] },
+    ) { page ->
+      val section = sections[page]
+      LibraryPage(
+        title = titleOf(section),
+        count = countOf(section),
+        selectedFilter = filter,
+        onFilterChange = { filter = it },
+        columns = columns,
+        onToggleColumns = { columns = if (columns == 3) 2 else 3 },
+        style = headerStyle,
+        listState = listStateOf(section),
+        trailingAction = null,
+      ) {
+        when (section) {
+          LibrarySection.Continue -> {
+            if (library.continueWatching.isEmpty()) {
+              item(key = "library-continue-empty") { LibrarySectionEmptyState(filter, isWatchlist = false) }
+            } else {
+              item(key = "library-continue") {
+                MediaGrid(
+                  library.continueWatching, onPlay, columns = columns, onToggleWatchlist = onToggleWatchlist, watchlistItems = watchlistItems,
+                  onMarkWatched = onMarkWatched, onMarkEarlierEpisodesWatched = onMarkEarlierEpisodesWatched, continueWatchingActions = true,
+                  onRestartFromBeginning = onRestartFromBeginning, onRemoveFromContinueWatching = onRemoveFromContinueWatching, onOpenDetails = onOpenDetails,
+                  handoffDevices = handoffDevices, onRefreshHandoffDevices = onRefreshHandoffDevices, onHandoffToTv = onHandoffContinueWatching,
+                )
+              }
+            }
+          }
+          LibrarySection.Watchlist -> {
+            if (library.watchlist.isEmpty()) {
+              item(key = "library-watchlist-empty") { LibrarySectionEmptyState(filter, isWatchlist = true) }
+            } else {
+              item(key = "library-watchlist") {
+                MediaGrid(library.watchlist, onOpen, columns = columns, showMeta = false, onToggleWatchlist = onToggleWatchlist, watchlistItems = watchlistItems, includeRemoveAction = true, onMarkWatched = onMarkWatched)
+              }
+            }
+          }
+          LibrarySection.Downloads -> {
+            if (downloadsFiltered.isEmpty()) {
+              item(key = "library-downloads-empty") {
+                LibraryEmptyState(
+                  icon = { Icon(Icons.Rounded.VideoLibrary, null, tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f), modifier = Modifier.size(54.dp)) },
+                  title = stringResource(R.string.library_downloads_empty_title), subtitle = stringResource(R.string.library_downloads_empty_detail),
+                )
+              }
+            } else {
+              items(downloadsFiltered, key = { it.id }) { download ->
+                LibraryDownloadRow(
+                  download = download,
+                  onPlay = { onPlayDownload(download) },
+                  onOpenDetails = { onOpenDownloadDetails(download) },
+                  onRemove = { onRemoveDownload(download.id) },
+                  onRefresh = onRefreshDownloads,
+                )
+              }
+            }
+          }
         }
       }
     }
   }
-  LibraryPage(
-    title = stringResource(R.string.nav_library),
-    count = library.continueWatching.size + library.watchlist.size,
-    selectedFilter = filter,
-    onFilterChange = { filter = it },
-    columns = columns,
-    onToggleColumns = { columns = if (columns == 3) 2 else 3 },
-    style = headerStyle,
-    listState = listState,
-    trailingAction = null,
-    pinnedTitle = pinnedTitle,
-    // Only Continue Watching is pushed out; once Watchlist has docked it stays put.
-    pinnedTitleExit = { if (pinnedTitle == continueTitle && hasWatchlist) handoff() else 0f },
-    onPinnedRowPlaced = { top, height, titleLeft ->
-      rowCenterY = top + height / 2f
-      rowTitleLeft = titleLeft
-    },
-  ) {
-    if (library.isEmpty) {
-      item(key = "library-empty") {
-        LibraryEmptyState(
-          icon = { Icon(Icons.Rounded.VideoLibrary, null, tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f), modifier = Modifier.size(54.dp)) },
-          title = stringResource(R.string.library_unified_empty), subtitle = stringResource(R.string.library_unified_empty_note),
-        )
-      }
-    }
-    // Continue Watching's heading is the filter row's own at rest, so it is not repeated here.
-    if (hasContinue) {
-      item(key = "library-continue") {
-        MediaGrid(
-          library.continueWatching, onPlay, columns = columns, onToggleWatchlist = onToggleWatchlist, watchlistItems = watchlistItems,
-          onMarkWatched = onMarkWatched, onMarkEarlierEpisodesWatched = onMarkEarlierEpisodesWatched, continueWatchingActions = true,
-          onRestartFromBeginning = onRestartFromBeginning, onRemoveFromContinueWatching = onRemoveFromContinueWatching, onOpenDetails = onOpenDetails,
-          handoffDevices = handoffDevices, onRefreshHandoffDevices = onRefreshHandoffDevices, onHandoffToTv = onHandoffContinueWatching,
-        )
-      }
-    }
-    if (hasWatchlist) {
-      // Only when Continue Watching precedes it; alone, the row already names it.
-      if (hasContinue) item(key = WatchlistHeadingKey) {
-        DockingSectionTitle(
-          title = watchlistTitle,
-          count = library.watchlist.size,
-          progress = ::handoff,
-          targetLeft = { rowTitleLeft },
-          onPlaced = { centerY, left ->
-            headingCenterY = centerY
-            headingLeft = left
-          },
-          startLeft = { headingLeft },
-        )
-      }
-      item(key = WatchlistGridKey) {
-        MediaGrid(library.watchlist, onOpen, columns = columns, showMeta = false, onToggleWatchlist = onToggleWatchlist, watchlistItems = watchlistItems, includeRemoveAction = true, onMarkWatched = onMarkWatched)
-      }
-    }
-  }
 }
 
-private const val WatchlistHeadingKey = "library-watchlist-title"
-private const val WatchlistGridKey = "library-watchlist"
+/** A section's empty state: the filter message while a filter is on, its own message otherwise. */
+@Composable
+private fun LibrarySectionEmptyState(filter: MediaFilter, isWatchlist: Boolean) {
+  if (filter != MediaFilter.All) {
+    LibraryEmptyState(
+      icon = { Icon(Icons.Rounded.VideoLibrary, null, tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f), modifier = Modifier.size(54.dp)) },
+      title = stringResource(R.string.library_filter_empty_title), subtitle = stringResource(R.string.library_filter_empty_detail),
+    )
+  } else if (isWatchlist) {
+    LibraryEmptyState(
+      icon = { Icon(Icons.Rounded.VideoLibrary, null, tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f), modifier = Modifier.size(54.dp)) },
+      title = stringResource(R.string.watchlist_empty_title), subtitle = stringResource(R.string.watchlist_empty_detail),
+    )
+  } else {
+    LibraryEmptyState(
+      icon = { Icon(Icons.Rounded.VideoLibrary, null, tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f), modifier = Modifier.size(54.dp)) },
+      title = stringResource(R.string.library_unified_empty), subtitle = stringResource(R.string.library_unified_empty_note),
+    )
+  }
+}
 
 /**
- * A section heading that docks into the pinned filter row.
- *
- * Styled as the row's own heading (22sp bold), so that as [progress] runs to 1 it can slide to the
- * row's heading position ([targetLeft]) and shrink to the row's compact size and be indistinguishable
- * from it at the moment the row takes it over; it is hidden from then on, the row showing it. Its
- * count fades on the way, since the row's heading carries none. Position is reported from outside
- * the moving layer, so the movement never feeds back into what is measured.
+ * One downloaded title in the Library's Downloads section: the same row Settings shows —
+ * tap plays a finished download, long-press opens its actions.
  */
 @Composable
-private fun DockingSectionTitle(
-  title: String,
-  count: Int,
-  progress: () -> Float,
-  targetLeft: () -> Float,
-  startLeft: () -> Float,
-  onPlaced: (centerY: Float, left: Float) -> Unit,
+private fun LibraryDownloadRow(
+  download: DownloadEntry,
+  onPlay: () -> Unit,
+  onOpenDetails: () -> Unit,
+  onRemove: () -> Unit,
+  onRefresh: () -> Unit,
 ) {
-  val motionless = LocalMotionSettings.current.motionless
-  Row(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    Text(
-      title,
-      style = appTextStyle(androidx.compose.ui.text.TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold)),
-      color = MaterialTheme.colorScheme.onBackground,
-      maxLines = 1,
-      modifier = Modifier
-        .onGloballyPositioned { c -> onPlaced(c.positionInWindow().y + c.size.height / 2f, c.positionInWindow().x) }
-        .graphicsLayer {
-          val t = progress()
-          alpha = if (t >= 1f) 0f else 1f
-          if (!motionless) {
-            val scale = 1f - (1f - DockedTitleScale) * t
-            scaleX = scale
-            scaleY = scale
-            translationX = (targetLeft() - startLeft()) * t
-          }
-          transformOrigin = TransformOrigin(0f, 0.5f)
-        },
-    )
-    Text(
-      count.toString(),
-      style = MaterialTheme.typography.titleSmall,
-      color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
-      modifier = Modifier.graphicsLayer { alpha = 1f - progress() },
+  val context = LocalContext.current
+  var actionDownload by remember { mutableStateOf(false) }
+  if (actionDownload) {
+    DownloadActionsDialog(
+      download = download,
+      onPlay = { actionDownload = false; onPlay() },
+      onOpenDetails = { actionDownload = false; onOpenDetails() },
+      onRemove = { actionDownload = false; onRemove() },
+      onDismiss = { actionDownload = false },
     )
   }
+  Surface(color = MaterialTheme.colorScheme.surface, shape = StreamDekRadius.cardShape) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .pointerInput(download.id, download.state) {
+          detectTapGestures(
+            onTap = { if (download.state == DownloadState.COMPLETED) onPlay() },
+            onLongPress = { actionDownload = true },
+          )
+        }
+        .padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+          Text(DownloadProgressText.title(context, download.media), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text(
+            when (download.state) {
+              DownloadState.COMPLETED -> DownloadProgressText.completedSize(context, download)
+                ?.let { stringResource(R.string.download_status_completed_size, it) } ?: stringResource(R.string.download_status_completed)
+              DownloadState.FAILED -> stringResource(R.string.download_status_failed)
+              DownloadState.REMOVING -> stringResource(R.string.download_status_removing)
+              DownloadState.QUEUED -> stringResource(R.string.download_status_queued)
+              DownloadState.PAUSED -> stringResource(R.string.download_status_paused)
+              DownloadState.DOWNLOADING -> DownloadProgressText.status(context, download)
+            },
+            color = if (download.state == DownloadState.DOWNLOADING) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.60f),
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = if (download.state == DownloadState.DOWNLOADING) FontWeight.SemiBold else null,
+          )
+        }
+        if (download.state == DownloadState.COMPLETED) {
+          IconButton(onClick = onPlay) { Icon(Icons.Rounded.PlayArrow, "Play download", tint = MaterialTheme.colorScheme.primary) }
+        }
+        if (download.state == DownloadState.DOWNLOADING || download.state == DownloadState.QUEUED) {
+          IconButton(onClick = { StreamDekDownloads.pauseDownload(download.id); onRefresh() }) {
+            Icon(Icons.Rounded.Pause, stringResource(R.string.action_pause), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f))
+          }
+        } else if (download.state == DownloadState.PAUSED) {
+          IconButton(onClick = { StreamDekDownloads.resumeDownload(download.id); onRefresh() }) {
+            Icon(Icons.Rounded.Download, stringResource(R.string.action_resume), tint = MaterialTheme.colorScheme.primary)
+          }
+        }
+        IconButton(onClick = onRemove) { Icon(Icons.Rounded.Delete, "Remove download", tint = Color(0xFFEF476F)) }
+      }
+      if (download.state == DownloadState.DOWNLOADING) {
+        LinearProgressIndicator(
+          progress = { (download.percentDownloaded / 100f).coerceIn(0f, 1f) },
+          modifier = Modifier.fillMaxWidth().height(6.dp).clip(StreamDekRadius.pill),
+        )
+      }
+      if (download.state == DownloadState.DOWNLOADING || download.state == DownloadState.PAUSED) {
+        val downloading = download.state == DownloadState.DOWNLOADING
+        val details = listOfNotNull(
+          DownloadProgressText.speed(context, download)?.takeIf { downloading }?.let { Icons.Rounded.Speed to it },
+          DownloadProgressText.size(context, download)?.let { Icons.Rounded.Storage to it },
+          if (downloading) {
+            Icons.Rounded.Schedule to (DownloadProgressText.eta(context, download) ?: stringResource(R.string.download_eta_calculating))
+          } else {
+            null
+          },
+        )
+        if (details.isNotEmpty()) {
+          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            details.forEach { (icon, text) ->
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f), modifier = Modifier.size(16.dp))
+                Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
 }
-
-/** The pinned row's compact heading scale; see PinnedSectionChrome. */
-private const val DockedTitleScale = 0.82f
 
 /** The server's mark in one of its lists' search field, before the search icon, so the list reads as that server's. */
 @Composable
