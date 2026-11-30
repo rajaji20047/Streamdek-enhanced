@@ -87,6 +87,7 @@ object InAppLogger {
       "metadata", "tmdb", "mdblist", "trakt", "simkl" -> "Metadata"
       "network", "http", "datasource", "supabase" -> "Network"
       "app", "auth", "profile", "sync" -> "App"
+      "ui", "navigation", "search" -> "UI"
       else -> tag.substringBefore("/").replaceFirstChar { it.titlecase(Locale.US) }.ifBlank { "Other" }
     }
   }

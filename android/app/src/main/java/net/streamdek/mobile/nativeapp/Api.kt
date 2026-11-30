@@ -1403,7 +1403,10 @@ class StreamDekApiClient(context: Context? = null) {
       if (!MetadataLookupIdentity.supportsType(normalizedType)) throw IllegalArgumentException()
       val idCandidates = if (providerOwned) MediaClassification.enrichmentId(id, true)?.let(::buildDetailIdCandidates).orEmpty()
         else buildDetailIdCandidates(id)
-      fetchDetailsByCandidates(normalizedType, idCandidates)?.let { return@runCatching it }
+      fetchDetailsByCandidates(normalizedType, idCandidates)?.let {
+        InAppLogger.debug("Metadata/Details", "resolved $normalizedType:$id via id candidates")
+        return@runCatching it
+      }
 
       val title = fallbackTitle?.trim().orEmpty()
       // Some bridge catalogs hand out placeholder titles (a bare "_", "-", "?" or similar) for
@@ -1428,9 +1431,13 @@ class StreamDekApiClient(context: Context? = null) {
             resolved?.let { fetchDetailsByCandidates(it.type, buildDetailIdCandidates(it.id)) }
           }
         }.awaitAll().firstOrNull { it != null }
-        found?.let { return@runCatching it }
+        found?.let {
+          InAppLogger.debug("Metadata/Details", "resolved $normalizedType:$id via title search")
+          return@runCatching it
+        }
       }
 
+      InAppLogger.warn("Metadata/Details", "no details for $normalizedType:$id")
       throw IllegalStateException("Failed to load details")
     }
   }
@@ -1782,12 +1789,14 @@ class StreamDekApiClient(context: Context? = null) {
       // Cache the raw list so the next cold start shows it at once instead of waiting on the
       // network. The parse below is what the screen reads; the cache is only the raw JSON.
       addonListCache?.edit()?.putString(addonCacheKey(profileId), addons.toString())?.apply()
-      buildList {
+      val result = buildList {
         for (index in 0 until addons.length()) {
           val item = addons.optJSONObject(index) ?: continue
           add(parseAddon(item))
         }
       }
+      InAppLogger.info("Addons/Fetch", "fetchAddons profile=${profileId?.take(8)} -> ${result.size} addons")
+      result
     }
   }
 
@@ -1800,6 +1809,7 @@ class StreamDekApiClient(context: Context? = null) {
         profileId = profileId,
       )
       ensureOk(response, "Failed to install add-on")
+      InAppLogger.info("Addons/Install", "installAddon ${url.substringAfter("://").substringBefore("/").take(60)}")
     }
   }
 
@@ -1813,6 +1823,7 @@ class StreamDekApiClient(context: Context? = null) {
           profileId = profileId,
         )
         ensureOk(response, "Failed to update add-on")
+        InAppLogger.info("Addons/Install", "toggleAddon $addonId enabled=$enabled")
       }
     }
 
@@ -1838,6 +1849,7 @@ class StreamDekApiClient(context: Context? = null) {
         .build()
       val response = execute(request)
       ensureOk(response, "Failed to uninstall add-on")
+      InAppLogger.info("Addons/Install", "uninstallAddon $addonId")
     }
   }
 

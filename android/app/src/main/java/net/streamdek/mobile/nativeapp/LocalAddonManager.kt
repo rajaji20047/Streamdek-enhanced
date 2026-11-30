@@ -237,6 +237,7 @@ object LocalAddonManager {
     if (fetched.isNotEmpty()) {
       writeAll(existing.map { it.copy(manifestJson = fetched[it.id] ?: it.manifestJson) })
     }
+    InAppLogger.info("Addons/Local", "local addons refreshed: ${fetched.size} of ${existing.size} manifests")
   }
 
   private fun fetchManifestBody(url: String): String = try {

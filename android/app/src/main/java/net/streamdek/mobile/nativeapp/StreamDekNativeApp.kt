@@ -6144,6 +6144,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         // not loaded yet stay out of the failed set, so the next backfill trigger
         // (hero change, or the add-ons landing) retries them.
         resolved.filter { it.second == null && !it.third }.forEach { heroLogoFailedKeys.add(it.first) }
+        InAppLogger.info("Metadata/Logos", "hero logos batch: ${succeeded.size} resolved, ${resolved.count { it.second == null && !it.third }} failed")
       } finally {
         requests.forEach { pendingHomeHeroLogoKeys.remove(homeHeroMediaKey(it)) }
       }
@@ -6210,6 +6211,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       return
     }
     val generation = ++searchRequestGeneration
+    InAppLogger.info("UI/Search", "search \"$normalized\"")
     uiState = uiState.copy(searchLoading = true, errorMessage = null)
     viewModelScope.launch {
       apiClient.search(normalized)
@@ -6958,6 +6960,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     }
     // A fresh correlation id per title opened; every stage that follows carries it.
     detailCorrelationId = Telemetry.newCorrelationId()
+    InAppLogger.debug("Metadata/Details", "loadDetail $type:$id")
     Telemetry.contentOpened(mediaId = id, mediaType = type, title = fallbackItem?.title)
     detailCloudStreamOrigin = null
     detailMediaServerRef = null
@@ -9187,6 +9190,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     // rows the account already holds. publishHomeSections saves the same way.
     appSettingsStore.receive { appSettingsStore.saveHomeCatalogRows(mergedRows) }
     if (homeAddonsChanged) loadHome(force = true, silent = homeLoadSilent)
+    InAppLogger.info("Addons/List", "published ${published.size} addons (${preserved.size} local preserved), home reloaded=$homeAddonsChanged")
   }
 
   /**
@@ -16619,6 +16623,7 @@ private fun MainScene(
       settingsStack.contains(route) -> settingsStack.subList(0, settingsStack.indexOf(route) + 1).joinToString("|") { it.name }
       else -> (settingsStack + route).joinToString("|") { it.name }
     }
+    if (route != null) InAppLogger.info("UI/Navigation", "settings -> $route")
   }
   fun popSettingsRoute() {
     settingsStackRaw = settingsStack.dropLast(1).joinToString("|") { it.name }
@@ -17131,6 +17136,7 @@ private fun MainScene(
                             setSettingsRoute(null)
                             if (selectedTab != tab) previousTab = selectedTab
                             selectedTab = tab
+                            InAppLogger.info("UI/Navigation", "tab -> $tab")
                             if (uiState.collapsibleNavigationEnabled) navigationActivityKey += 1
                           },
                         horizontalAlignment = Alignment.CenterHorizontally,
