@@ -671,6 +671,89 @@ class StreamDekApiClient(context: Context? = null) {
   private val addonListCache = appContext?.getSharedPreferences("addon_list_cache", Context.MODE_PRIVATE)
   private fun addonCacheKey(profileId: String?): String = "addons:${profileId?.ifBlank { null } ?: "default"}"
 
+  // The last good home sections, so Home shows content at once instead of waiting on the
+  // slowest add-on catalog every cold start. Keyed by profile: rows belong to the profile.
+  //
+  // v2: only flat display fields are stored (id/title/poster/etc. as plain strings and
+  // numbers, read back with optString/opt and rebuilt through the constructors). The v1
+  // cache Gson-serialized whole MediaSection objects; Gson creates them without calling
+  // the constructor, which can leave non-null Kotlin fields null and force-stop the app
+  // when Home reads them. v2 cannot do that: every field is read with a safe default,
+  // and items/sections with a blank id or title are dropped, never built. A separate
+  // prefs file (home_sections_cache_v2) so v1's Gson data is never read.
+  private val homeSectionsCache = appContext?.getSharedPreferences("home_sections_cache_v2", Context.MODE_PRIVATE)
+  private fun homeSectionsCacheKey(profileId: String?): String = "sections:${profileId?.ifBlank { null } ?: "default"}"
+
+  /** The last home sections this profile fetched, or empty when nothing was ever cached. */
+  fun cachedHomeSections(profileId: String?): List<MediaSection> {
+    val raw = homeSectionsCache?.getString(homeSectionsCacheKey(profileId), null) ?: return emptyList()
+    return runCatching {
+      val json = JSONArray(raw)
+      buildList {
+        for (i in 0 until json.length()) {
+          val sectionJson = json.optJSONObject(i) ?: continue
+          val sectionId = sectionJson.optString("id").takeIf { it.isNotBlank() } ?: continue
+          val title = sectionJson.optString("title")
+          val itemsJson = sectionJson.optJSONArray("items") ?: continue
+          val items = buildList {
+            for (j in 0 until itemsJson.length()) {
+              val itemJson = itemsJson.optJSONObject(j) ?: continue
+              val itemId = itemJson.optString("id").takeIf { it.isNotBlank() } ?: continue
+              val itemTitle = itemJson.optString("title").takeIf { it.isNotBlank() } ?: continue
+              add(
+                MediaItem(
+                  id = itemId,
+                  type = itemJson.optString("type").takeIf { it.isNotBlank() } ?: "movie",
+                  title = itemTitle,
+                  year = itemJson.optString("year").takeIf { it.isNotBlank() },
+                  poster = itemJson.optString("poster").takeIf { it.isNotBlank() },
+                  backdrop = itemJson.optString("backdrop").takeIf { it.isNotBlank() },
+                  rating = (itemJson.opt("rating") as? Number)?.toDouble(),
+                  description = itemJson.optString("description"),
+                  titleLogo = itemJson.optString("titleLogo").takeIf { it.isNotBlank() },
+                  sourceAddonId = itemJson.optString("sourceAddonId").takeIf { it.isNotBlank() },
+                )
+              )
+            }
+          }
+          if (items.isNotEmpty()) add(MediaSection(id = sectionId, title = title, items = items))
+        }
+      }
+    }.getOrElse { emptyList() }
+  }
+
+  /** Saves the freshly fetched home sections so the next cold start shows them at once. */
+  fun saveHomeSections(profileId: String?, sections: List<MediaSection>) {
+    runCatching {
+      val json = JSONArray()
+      for (section in sections) {
+        val sectionJson = JSONObject()
+        sectionJson.put("id", section.id)
+        sectionJson.put("title", section.title)
+        val itemsJson = JSONArray()
+        // Only the first 30 items per row: enough to fill the screen and scroll a little,
+        // and it keeps the cache small. The fresh load replaces the whole row anyway.
+        for (item in section.items.take(30)) {
+          val itemJson = JSONObject()
+          itemJson.put("id", item.id)
+          itemJson.put("type", item.type)
+          itemJson.put("title", item.title)
+          item.year?.let { itemJson.put("year", it) }
+          item.poster?.let { itemJson.put("poster", it) }
+          item.backdrop?.let { itemJson.put("backdrop", it) }
+          item.rating?.let { itemJson.put("rating", it) }
+          itemJson.put("description", item.description)
+          item.titleLogo?.let { itemJson.put("titleLogo", it) }
+          item.sourceAddonId?.let { itemJson.put("sourceAddonId", it) }
+          itemsJson.put(itemJson)
+        }
+        sectionJson.put("items", itemsJson)
+        json.put(sectionJson)
+      }
+      homeSectionsCache?.edit()?.putString(homeSectionsCacheKey(profileId), json.toString())?.apply()
+    }
+  }
+
   /** The last add-on list this profile fetched, or empty when nothing was ever cached. */
   fun cachedAddons(profileId: String?): List<InstalledAddon> {
     val raw = addonListCache?.getString(addonCacheKey(profileId), null) ?: return emptyList()

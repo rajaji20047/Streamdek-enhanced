@@ -5858,7 +5858,22 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     // gap used to look like a change and queue a whole second load for the same providers.
     homeLoadCloudStreamSignature = cloudStreamProviderSignature(loadedCloudStreamProviders())
     launchWork(
-      onStart = { if (!silent) uiState = uiState.copy(homeLoading = true, errorMessage = null) },
+      onStart = {
+        if (!silent) uiState = uiState.copy(homeLoading = true, errorMessage = null)
+        // Show the last fetched rows at once instead of a skeleton while the network
+        // answers. The fresh load below replaces them when it lands; until then the
+        // viewer sees their Home, and the slowest add-on catalog no longer holds the
+        // whole screen behind a loading state.
+        if (uiState.homeSections.isEmpty()) {
+          val cached = apiClient.cachedHomeSections(uiState.activeProfileId)
+          if (cached.isNotEmpty()) {
+            publishHomeSections(cached, uiState.catalogDefinitions, uiState.homeCatalogRows)
+            // publishHomeSections clears homeLoading; the fresh load is still running,
+            // so put it back — the cached rows are on screen, the spinner stays honest.
+            if (!silent) uiState = uiState.copy(homeLoading = true)
+          }
+        }
+      },
       block = {
         val perf = Perf.span("home", if (force) "forced" else "normal")
         // The registry says which default rows exist; the viewer's saved layout says which of
@@ -5946,6 +5961,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       },
       onSuccess = { (sections, definitions, rows) ->
         publishHomeSections(sections, definitions, rows)
+        if (sections.isNotEmpty()) apiClient.saveHomeSections(uiState.activeProfileId, sections)
         finishHomeLoad()
       },
       // A background reload that fails leaves the rows already on screen alone rather than
