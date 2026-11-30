@@ -1310,9 +1310,11 @@ class StreamDekApiClient(context: Context? = null) {
         val queries = listOf(title, cleanSearchTitle(title)).filter { it.isNotBlank() }.distinctBy { it.lowercase() }
         for (query in queries) {
           val encoded = encodeQuery(query)
+          // The two search paths ask the same question; ask them together instead of one
+          // after the other, and take the first answer that has anything in it.
           val searchItems = listOf("/tmdb/search?q=$encoded", "/tmdb/search?query=$encoded")
-            .firstNotNullOfOrNull { path -> runCatching { fetchMediaList(path) }.getOrNull()?.takeIf { it.isNotEmpty() } }
-            .orEmpty()
+            .map { path -> async { runCatching { fetchMediaList(path) }.getOrNull()?.takeIf { it.isNotEmpty() } } }
+            .awaitAll().firstOrNull { !it.isNullOrEmpty() }.orEmpty()
           val resolved = MediaClassification.uniqueTitleMatch(title, fallbackYear, searchItems, normalizedType)
           if (resolved != null) {
             fetchDetailsByCandidates(resolved.type, buildDetailIdCandidates(resolved.id))?.let { return@runCatching it }

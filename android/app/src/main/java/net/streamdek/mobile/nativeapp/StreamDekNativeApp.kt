@@ -6824,16 +6824,28 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
             val earlyEnrichment = if (cardLookupId != null && MetadataLookupIdentity.supportsType(cardType)) {
               async { apiClient.fetchDetails(cardType, id, fallbackItem.title, fallbackItem.year, providerOwned = true).getOrNull() }
             } else null
-            val early = earlyEnrichment?.await()
-            // With TMDB's answer in hand the add-on gets a short grace to add its own touches;
-            // without one, its answer is what the page is built from, so it gets longer - but never
-            // the whole request timeout. A local bridge on the same network keeps the longer wait.
-            val metaWaitMs = if (early != null) DETAIL_ADDON_META_GRACE_MS else DETAIL_ADDON_META_TIMEOUT_MS
-            val rawMeta = withTimeoutOrNull(metaWaitMs) { metaRequest.await() }
-            metaRequest.cancel()
+            // Infuse method: TMDB is a parallel warmup, not a gate. Give the add-on meta a
+            // short window to answer first and publish it the moment it does, so the page
+            // renders; TMDB enriches it afterwards instead of holding the page on its skeleton.
+            var rawMeta = withTimeoutOrNull(DETAIL_ADDON_META_GRACE_MS) { metaRequest.await() }
             // An add-on that advertises `meta` but cannot describe this item is treated as though it
             // had not answered: the card's own id is what TMDB and the stream add-ons get.
-            val bridgeMeta = rawMeta?.takeIf { isUsableAddonMeta(it, id, isLocalMetaAddon) }
+            var bridgeMeta = rawMeta?.takeIf { isUsableAddonMeta(it, id, isLocalMetaAddon) }
+            if (bridgeMeta != null && detailGeneration == detailRequestGeneration) {
+              uiState = uiState.copy(detail = bridgeMeta.toFallbackDetail(fallbackItem), detailLoading = false)
+            }
+            val early = earlyEnrichment?.await()
+            // The meta did not answer in the short window; give it the same wait the page used
+            // to give it after TMDB, so a slow add-on can still contribute its touches.
+            if (bridgeMeta == null) {
+              // With TMDB's answer in hand the add-on gets a short grace to add its own touches;
+              // without one, its answer is what the page is built from, so it gets longer - but never
+              // the whole request timeout. A local bridge on the same network keeps the longer wait.
+              val metaWaitMs = if (early != null) DETAIL_ADDON_META_GRACE_MS else DETAIL_ADDON_META_TIMEOUT_MS
+              rawMeta = withTimeoutOrNull(metaWaitMs) { metaRequest.await() }
+              bridgeMeta = rawMeta?.takeIf { isUsableAddonMeta(it, id, isLocalMetaAddon) }
+            }
+            metaRequest.cancel()
             val enriched = early ?: run {
               val lookupId = bridgeMeta?.let { meta -> meta.tmdbId?.let { "tmdb:$it" } ?: meta.imdbId ?: meta.id } ?: id
               val resolvedType = bridgeMeta?.type?.takeIf { it != "unknown" } ?: cardType
