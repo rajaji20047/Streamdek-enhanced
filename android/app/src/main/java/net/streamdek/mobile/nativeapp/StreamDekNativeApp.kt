@@ -17741,7 +17741,12 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
       else -> page
     }.coerceIn(0, size - 1)
     val nearEdge = page < size || page >= HOME_HERO_LOOP_PAGES - size
-    if (nearEdge || homeHeroItemIndex(page, size) != shown) pagerState.requestScrollToPage(homeHeroLoopStart(size) + shown)
+    // A snap while the viewer is mid-swipe reads as the hero jumping under the
+    // finger: the re-centre can wait. The size change that asked for it is already
+    // recorded (heroLoopSize), so the next size change re-centres from the right
+    // place; skipping one snap never strands the loop, it only leaves the current
+    // page showing whatever it shows until then.
+    if ((nearEdge || homeHeroItemIndex(page, size) != shown) && !pagerState.isScrollInProgress) pagerState.requestScrollToPage(homeHeroLoopStart(size) + shown)
   }
   val listState = rememberLazyListState()
   val heroAtTop by remember(listState) {
