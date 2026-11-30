@@ -72,6 +72,23 @@ private const val CLIENT_PREVIOUS_DEVICE_ID_KEY = "previous_device_id"
 internal const val HOME_ROW_PREVIEW_LIMIT = 20
 
 /**
+ * The longest videoId the backend accepts (its VALIDATION_FAILED limit, max 191).
+ *
+ * Add-on and CloudStream ids are often long URLs, and a title looked up by one of those
+ * is sent to the backend as-is for streams and id resolution. The backend rejects any
+ * videoId longer than this, so the three backend calls below refuse one up front instead
+ * of sending a request the server is guaranteed to reject. The device-to-add-on direct
+ * fetch has no such limit and is not guarded.
+ */
+private const val MAX_BACKEND_VIDEO_ID_LENGTH = 191
+
+private fun requireBackendVideoId(videoId: String) {
+  require(videoId.length <= MAX_BACKEND_VIDEO_ID_LENGTH) {
+    "Video id is too long for the server (${videoId.length} characters, max $MAX_BACKEND_VIDEO_ID_LENGTH)"
+  }
+}
+
+/**
  * How much of an add-on catalog's answer is kept.
  *
  * This used to be the preview length, so 20 items were kept and the rest of a response the
@@ -2774,6 +2791,7 @@ class StreamDekApiClient(context: Context? = null) {
   ): Result<List<AddonStream>> =
     withContext(Dispatchers.IO) {
       runCatching {
+        requireBackendVideoId(videoId)
         val headers = authHeaders(session, includeContentType = false, profileId = profileId)
           // Joins this device's playback outcome to the add-on calls and debrid resolves the
           // backend makes because of it. Without it the two halves of the funnel are separate
@@ -2825,6 +2843,7 @@ class StreamDekApiClient(context: Context? = null) {
   suspend fun resolveAddonVideoId(session: AuthSession?, type: String, videoId: String): Result<String> =
     withContext(Dispatchers.IO) {
       runCatching {
+        requireBackendVideoId(videoId)
         val response = execute(
           Request.Builder()
             .url("$apiBaseUrl/addons/resolve-id/${encodeQuery(type)}/${encodeQuery(videoId)}")
@@ -2839,6 +2858,7 @@ class StreamDekApiClient(context: Context? = null) {
   suspend fun fetchStreamsFromAddon(session: AuthSession?, addonId: String, type: String, videoId: String, profileId: String? = null, nativeIdentity: Boolean = false): Result<List<AddonStream>> =
     withContext(Dispatchers.IO) {
       runCatching {
+        requireBackendVideoId(videoId)
         val response = execute(
           Request.Builder()
             .url("$apiBaseUrl/addons/streams/single/${Uri.encode(addonId)}/${Uri.encode(type)}/${Uri.encode(videoId)}?nativeIdentity=$nativeIdentity")
