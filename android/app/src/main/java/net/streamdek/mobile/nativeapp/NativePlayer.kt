@@ -350,6 +350,9 @@ fun NativePlayerScreen(
   onScrobble: (String, Double) -> Unit,
   onProgressCheckpoint: (Double, Double) -> Unit,
   onSelectStream: (AddonStream, Double) -> Unit,
+  /** Official 2.2.10 `refreshFailedRetainedUrl`: a retained URL that failed is refreshed
+   * (cleared + re-resolved) at the same position instead of being retried dead. */
+  onRefreshFailedRetainedUrl: (Double) -> Boolean = { false },
   onReloadStreams: () -> Unit,
   onPlaybackEnded: () -> Unit,
   onRecommendedPlaybackEnded: (MediaItem) -> Unit = { onPlaybackEnded() },
@@ -1302,6 +1305,10 @@ fun NativePlayerScreen(
         failedSourceKeys.add(playerStreamIdentity(nextSource))
         error = "Source failed. Switching to another stream..."
         onSelectStream(nextSource, progressPercent())
+      } else if (session.retainedUrlUsed && onRefreshFailedRetainedUrl(progressPercent())) {
+        // The retained link is stale: it was cleared and is being re-resolved at the same
+        // position, so the dead URL is never fed to another engine.
+        error = "Source failed. Refreshing stream..."
       } else {
         error = message
       }

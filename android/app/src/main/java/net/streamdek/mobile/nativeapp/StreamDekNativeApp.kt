@@ -8506,7 +8506,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         val resumePositionSec = if (resumePercentOverride != null) 0.0 else resumeEntry?.positionSeconds ?: 0.0
         pendingDirectContinueFallback = null
         pendingDirectContinueEpisode = null
-        val builtSession = buildPlayerSession(playback.url, detail, buildSourceLabel(playback.stream), selectedEpisode, playback.stream, resumePercent, resumePositionSec)
+        val builtSession = buildPlayerSession(playback.url, detail, buildSourceLabel(playback.stream), selectedEpisode, playback.stream, resumePercent, resumePositionSec, retainedUrlUsed = retainedUrl != null)
         if (resumePositionSec > 0.0 || resumePercent > 0.0) {
           Log.i(
             "StreamDekPlayback",
@@ -8622,6 +8622,29 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       return true
     }
     return false
+  }
+
+  /**
+   * Official 2.2.10 recovery for a retained URL that failed in the player
+   * (`refreshFailedRetainedUrl`): the saved link is stale, so drop it — and the stored stream
+   * that would replay it, or [playBestStream] loops straight back to the same dead link — and
+   * resolve fresh at the same position. False when the session did not use a retained URL, so
+   * the caller falls through to the plain error.
+   */
+  fun refreshFailedRetainedUrl(resumePercent: Double): Boolean {
+    val detail = uiState.detail ?: return false
+    val session = uiState.playerSession ?: return false
+    if (!session.retainedUrlUsed) return false
+    val ownerKey = activeOwnerKey() ?: GUEST_OWNER_KEY
+    val contentId = playbackMemoryKey(detail.id, normalizedMediaType(detail.type), session.seasonNumber, session.episodeNumber)
+    retainedStreamStore.remove(ownerKey, contentId)
+    session.currentStream?.let { retainedStreamStore.recordResult(ownerKey, it.addonId, false) }
+    loadPlaybackMemoryEntry(detail, uiState.selectedEpisode)?.let { playbackResumeStore.save(ownerKey, it.copy(stream = null), touch = false) }
+    uiState = uiState.copy(localResumeEntries = loadResumeEntries())
+    Log.i("StreamDekPlayback", "[ContinueWatching] refreshFailedRetainedUrl ${detail.type}:${detail.id}")
+    InAppLogger.info("Player/Playback", "[ContinueWatching] refreshFailedRetainedUrl ${detail.type}:${detail.id}")
+    playBestStream(uiState.selectedEpisode, resumePercentOverride = resumePercent)
+    return true
   }
   /**
    * A live source has started showing a picture. It is remembered as the channel's source whenever
@@ -15267,7 +15290,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
 
   private fun traktItemId(item: TraktItem): String = item.tmdbId?.toString() ?: item.id
 
-  private fun buildPlayerSession(url: String, detail: MediaDetail, sourceLabel: String?, episode: EpisodeItem?, stream: AddonStream, resumePercent: Double = 0.0, resumePositionSec: Double = 0.0): PlayerSession = PlayerSession(
+  private fun buildPlayerSession(url: String, detail: MediaDetail, sourceLabel: String?, episode: EpisodeItem?, stream: AddonStream, resumePercent: Double = 0.0, resumePositionSec: Double = 0.0, retainedUrlUsed: Boolean = false): PlayerSession = PlayerSession(
     holdToSpeedEnabled = uiState.holdToSpeedEnabled,
     holdToSpeedMultiplier = uiState.holdToSpeedMultiplier,
     swipeToSeekEnabled = uiState.swipeToSeekEnabled,
@@ -15306,6 +15329,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
     preferredAudioLanguage = uiState.preferredAudioLanguage,
     resumePercent = resumePercent,
     resumePositionSec = resumePositionSec,
+    retainedUrlUsed = retainedUrlUsed,
     currentStream = stream,
     imdbId = detail.imdbId ?: detail.id.takeIf { it.startsWith("tt") },
     tmdbId = detail.id.toIntOrNull()?.takeIf { it > 0 },
@@ -15688,6 +15712,7 @@ private fun StreamDekNativeAppContent(
                 onScrobble = viewModel::scrobblePlayer,
                 onProgressCheckpoint = viewModel::savePlayerProgressCheckpoint,
                 onSelectStream = { stream, resumePercent -> viewModel.playStream(stream, resumePercentOverride = resumePercent) },
+                onRefreshFailedRetainedUrl = viewModel::refreshFailedRetainedUrl,
                 onReloadStreams = { viewModel.loadStreamsForCurrentDetail(uiState.selectedEpisode) },
                 onPlaybackEnded = viewModel::onPlayerPlaybackEnded,
                 onRecommendedPlaybackEnded = viewModel::playRecommendedFromEnding,

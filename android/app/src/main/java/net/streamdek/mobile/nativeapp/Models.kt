@@ -671,6 +671,9 @@ data class PlayerSession(
   val renderSurface: String = "Standard",
   val resumePercent: Double = 0.0,
   val resumePositionSec: Double = 0.0,
+  /** True when this session plays a retained (Fast Resume) URL. Official 2.2.10 tracks it so a
+   * failed retained link is refreshed instead of being retried dead. */
+  val retainedUrlUsed: Boolean = false,
   val currentStream: AddonStream? = null,
   val imdbId: String? = null,
   val tmdbId: Int? = null,
