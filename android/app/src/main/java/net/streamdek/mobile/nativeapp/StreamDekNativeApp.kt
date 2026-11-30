@@ -18011,6 +18011,7 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
             showSynopsis = uiState.showHeroSynopsis,
             scrollOffset = { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else 0 },
             modifier = Modifier.fillMaxWidth(),
+            onResolveHeroTitleLogos = onResolveHeroTitleLogos,
           )
         }
       }
@@ -18446,6 +18447,12 @@ private fun HomeHeroCarousel(
   showSynopsis: Boolean,
   scrollOffset: () -> Int,
   modifier: Modifier = Modifier,
+  // The logo for the title on screen is fetched the moment its backdrop loads,
+  // instead of waiting for the backfill's batch turn: the poster and the logo
+  // are for the same title, so the logo ride along with the poster. The resolver
+  // itself still guards against re-fetching a resolved, failed or pending key,
+  // so a poster that reloads (swipe back, recomposition) is a no-op.
+  onResolveHeroTitleLogos: (List<MediaItem>) -> Unit = {},
 ) {
   if (items.isEmpty()) return
   val lightMode = MaterialTheme.colorScheme.background.luminance() > 0.5f
@@ -18529,6 +18536,9 @@ private fun HomeHeroCarousel(
               AsyncImage(
                 model = item.backdrop ?: item.poster,
                 contentDescription = item.title,
+                // The poster just loaded, so the title is on screen: fetch its logo
+                // now, with the poster, instead of waiting for the backfill batch.
+                onSuccess = { onResolveHeroTitleLogos(listOf(item)) },
                 // One page of offset moves exactly one hero width, so the next backdrop sits flush
                 // against the current one and tracks the finger. `size.width` is the layer's width
                 // in pixels — the previous multiplier was built on `maxWidth.value`, which is the
