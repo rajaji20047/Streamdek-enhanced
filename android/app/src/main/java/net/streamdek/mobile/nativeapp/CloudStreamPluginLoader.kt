@@ -215,7 +215,7 @@ object CloudStreamPluginLoader {
   }.onFailure {
     Log.w(TAG, "Could not copy ${file.name} into internal storage", it)
     InAppLogger.warn("Plugins/Loader", "Could not copy ${file.name} into internal storage" + " — it?.javaClass?.simpleName")
-  }
+  }.getOrNull()
 
   private fun inMemoryClassLoader(context: Context, file: File): ClassLoader {
     val dexes = ZipFile(file).use { zip ->
@@ -298,14 +298,14 @@ object CloudStreamRuntime {
     if (Looper.myLooper() == main) return runCatching(block).onFailure {
       Log.w(TAG, "Could not create the plugin host", it)
       InAppLogger.warn("Plugins/Loader", "Could not create the plugin host" + " — it?.javaClass?.simpleName")
-    }
+    }.getOrNull()
     var result: T? = null
     val done = CountDownLatch(1)
     Handler(main).post {
       result = runCatching(block).onFailure {
         Log.w(TAG, "Could not create the plugin host", it)
         InAppLogger.warn("Plugins/Loader", "Could not create the plugin host" + " — it?.javaClass?.simpleName")
-      }
+      }.getOrNull()
       done.countDown()
     }
     return if (done.await(5, TimeUnit.SECONDS)) result else null

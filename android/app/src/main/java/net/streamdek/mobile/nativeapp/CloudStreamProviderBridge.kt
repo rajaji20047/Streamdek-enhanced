@@ -292,7 +292,7 @@ object CloudStreamProviderBridge {
   }.onFailure {
     Log.w(TAG, "${provider.name} main page could not be listed", it)
     InAppLogger.warn("Plugins/Bridge", "${provider.name} main page could not be listed" + " — it?.javaClass?.simpleName")
-  }
+  }.getOrDefault(emptyList())
 
   /** The titles one main-page row holds, as StreamDek cards. */
   suspend fun mainPageItems(provider: MainAPI, page: MainPageData, pageNumber: Int = 1): List<MediaItem> {

@@ -463,21 +463,26 @@ class PeerEngine(
         // list that tells it which pieces those are.
         is PieceFinishedAlert, is MetadataReceivedAlert ->
           synchronized(pieceArrival) { pieceArrival.notifyAll() }
-        is ListenSucceededAlert ->
+        is ListenSucceededAlert -> {
           android.util.Log.d(TAG, "bound ${alert.socketType()} on ${alert.address()}:${alert.port()}")
           InAppLogger.debug("Player/P2P", "bound ${alert.socketType()} on ${alert.address()}:${alert.port()}")
-        is ListenFailedAlert ->
+        }
+        is ListenFailedAlert -> {
           android.util.Log.w(
             TAG,
             "could not bind ${alert.socketType()} on ${alert.listenInterface()}: ${alert.error().message}",
           )
           InAppLogger.warn("Player/P2P", "could not bind ${alert.socketType()} on ${alert.listenInterface()}: ${alert.error().message}")
-        is DhtBootstrapAlert -> android.util.Log.d(TAG, "dht bootstrapped")
-        InAppLogger.debug("Player/P2P", "dht bootstrapped")
-        is TrackerReplyAlert ->
+        }
+        is DhtBootstrapAlert -> {
+          android.util.Log.d(TAG, "dht bootstrapped")
+          InAppLogger.debug("Player/P2P", "dht bootstrapped")
+        }
+        is TrackerReplyAlert -> {
           android.util.Log.d(TAG, "tracker ${alert.trackerUrl()} returned ${alert.numPeers()} peer(s)")
           InAppLogger.debug("Player/P2P", "tracker ${alert.trackerUrl()} returned ${alert.numPeers()} peer(s)")
-        is TrackerErrorAlert ->
+        }
+        is TrackerErrorAlert -> {
           android.util.Log.w(
             TAG,
             "tracker ${alert.trackerUrl()} failed (${alert.timesInRow()}x): " +
@@ -485,6 +490,7 @@ class PeerEngine(
           )
           InAppLogger.warn("Player/P2P", "tracker ${alert.trackerUrl()} failed (${alert.timesInRow()}x): " +
               alert.errorMessage().ifBlank { alert.error().message })
+        }
         // Everything else by name only, at verbose, minus the per-peer and per-block chatter.
         //
         // Silence from this listener is ambiguous on its own — it reads the same whether the

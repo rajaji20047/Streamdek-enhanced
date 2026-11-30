@@ -1,5 +1,7 @@
 package net.streamdek.mobile.nativeapp
 
+import net.streamdek.mobile.R
+
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box

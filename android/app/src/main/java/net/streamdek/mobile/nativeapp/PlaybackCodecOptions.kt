@@ -199,6 +199,8 @@ internal object Dv7Hevc {
       " settingOn=${PlaybackCodecOptions.dv7HevcFallback}" +
       " profile7=${isDolbyVisionProfile7(format)}"
 
-  fun log(message: String) = Log.i(TAG, message)
-  InAppLogger.info("Player/Playback", message)
+  fun log(message: String) {
+    Log.i(TAG, message)
+    InAppLogger.info("Player/Playback", message)
+  }
 }

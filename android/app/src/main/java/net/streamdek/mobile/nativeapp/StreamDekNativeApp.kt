@@ -10128,7 +10128,6 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           android.util.Log.w("StreamDekDebrid", "Could not sync premium service keys: ${it.message}")
           InAppLogger.warn("Streams/Debrid", "Could not sync premium service keys: ${it.message}")
         }
-        InAppLogger.warn("Streams/Debrid", "Could not sync premium service keys: ${it.message}")
     }
   }
 

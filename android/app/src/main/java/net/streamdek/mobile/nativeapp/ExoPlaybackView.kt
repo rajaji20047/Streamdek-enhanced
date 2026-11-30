@@ -1269,9 +1269,13 @@ class ExoPlaybackView @JvmOverloads constructor(
     val snapshot = audioSnapshot() ?: return null
     val finding = diagnoseExoAudio(snapshot)
     val line = exoAudioLogLine(finding, snapshot)
-    if (finding == null) Log.i(TAG, line)
-    InAppLogger.info("Player/ExoPlayer", line) else Log.w(TAG, line)
-    InAppLogger.warn("Player/ExoPlayer", line)
+    if (finding == null) {
+      Log.i(TAG, line)
+      InAppLogger.info("Player/ExoPlayer", line)
+    } else {
+      Log.w(TAG, line)
+      InAppLogger.warn("Player/ExoPlayer", line)
+    }
     return finding
   }
 
