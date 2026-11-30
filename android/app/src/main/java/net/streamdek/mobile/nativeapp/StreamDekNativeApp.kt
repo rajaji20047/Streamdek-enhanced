@@ -4568,6 +4568,30 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   // of one failed attempt per item.
   private val heroLogoFailedKeys = mutableSetOf<String>()
   private val addonRatingFailedKeys = mutableSetOf<String>()
+  // Hero title logos, persisted to disk. A plain string map (key -> logo URL), so a
+  // JSONObject round-trips it with no nested objects and no non-null fields for a
+  // deserializer to leave null — unlike the home-rows disk cache, whose Gson
+  // MediaSection round-trip force-stopped the app. The cache fills on the first
+  // successful resolve, so instant hero logos show from the second app start onward.
+  private val heroTitleLogoCache = application.getSharedPreferences("hero_title_logos_cache", Context.MODE_PRIVATE)
+
+  private fun loadCachedHeroTitleLogos(): Map<String, String> = runCatching {
+    val raw = heroTitleLogoCache.getString("logos", null) ?: return emptyMap()
+    val json = JSONObject(raw)
+    val out = mutableMapOf<String, String>()
+    val keys = json.keys()
+    while (keys.hasNext()) {
+      val key = keys.next()
+      json.optString(key).takeIf { it.isNotBlank() }?.let { out[key] = it }
+    }
+    out
+  }.getOrDefault(emptyMap())
+
+  private fun saveCachedHeroTitleLogos(logos: Map<String, String>) {
+    runCatching {
+      heroTitleLogoCache.edit().putString("logos", JSONObject(logos).toString()).apply()
+    }
+  }
   private var detailSourceAddonId: String? = null
   private var detailSourceCatalogType: String? = null
   private var detailDirectStream: AddonStream? = null
@@ -4628,6 +4652,11 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     // attributed once one exists, and signed-out activity is sent anonymously rather than lost.
     Telemetry.configure(apiClient) { uiState.session }
     Telemetry.sessionStarted()
+    // Hero title logos resolved on a previous run: show them at once instead of
+    // re-fetching every logo from TMDB on every cold start.
+    loadCachedHeroTitleLogos().takeIf { it.isNotEmpty() }?.let { cached ->
+      uiState = uiState.copy(homeHeroTitleLogos = cached)
+    }
     // The first value is the policy already in force when this starts; only later changes sweep.
     viewModelScope.launch { AdultContentFilter.changes.drop(1).collect { onContentPolicyChanged() } }
     DisplayNameOverrides.initialize(application.applicationContext)
@@ -5954,7 +5983,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       .filter { homeHeroMediaKey(it) !in uiState.homeHeroTitleLogos }
       .filter { homeHeroMediaKey(it) !in heroLogoFailedKeys }
       .filter { pendingHomeHeroLogoKeys.add(homeHeroMediaKey(it)) }
-      .take(12)
+      .take(24)
       .toList()
     if (requests.isEmpty()) return
     viewModelScope.launch {
@@ -5968,13 +5997,16 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           }.awaitAll().toMap()
         }
         val succeeded = resolved.filterValues { !it.isNullOrBlank() }.mapValues { it.value!! }
-        if (succeeded.isNotEmpty()) uiState = uiState.copy(homeHeroTitleLogos = uiState.homeHeroTitleLogos + succeeded)
+        if (succeeded.isNotEmpty()) {
+          uiState = uiState.copy(homeHeroTitleLogos = uiState.homeHeroTitleLogos + succeeded)
+          saveCachedHeroTitleLogos(uiState.homeHeroTitleLogos)
+        }
         resolved.keys.filter { it !in succeeded }.forEach { heroLogoFailedKeys.add(it) }
       } finally {
         requests.forEach { pendingHomeHeroLogoKeys.remove(homeHeroMediaKey(it)) }
       }
-      // The resolver only takes twelve at a time, and the hero only re-triggers it
-      // when its items change — so without this, titles past the first twelve would
+      // The resolver only takes twenty-four at a time, and the hero only re-triggers it
+      // when its items change — so without this, titles past the first twenty-four would
       // never be attempted. Run the next batch now that this one cleared its keys.
       resolveHomeHeroTitleLogos(items)
     }
@@ -6515,6 +6547,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         val heroLogos = resolvedDetail.titleLogo?.takeIf { it.isNotBlank() }?.let { logo ->
           uiState.homeHeroTitleLogos + (homeHeroMediaKey(item) to logo)
         } ?: uiState.homeHeroTitleLogos
+        saveCachedHeroTitleLogos(heroLogos)
         val unreleasedMovie = resolvedDetail.type == "movie" && isFutureReleaseDate(resolvedDetail.releaseDate)
         uiState = uiState.copy(
           detailLoading = false,
@@ -6903,6 +6936,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           val heroLogos = resolvedDetail.titleLogo?.takeIf { it.isNotBlank() }?.let { logo ->
             uiState.homeHeroTitleLogos + (homeHeroMediaKey(fallbackItem) to logo)
           } ?: uiState.homeHeroTitleLogos
+          saveCachedHeroTitleLogos(heroLogos)
           val unreleasedMovie = resolvedDetail.type == "movie" && isFutureReleaseDate(resolvedDetail.releaseDate)
           uiState = uiState.copy(
             detailLoading = false,
@@ -6958,6 +6992,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         val heroLogos = resolvedDetail.titleLogo?.takeIf { it.isNotBlank() }?.let { logo ->
           fallbackItem?.let { uiState.homeHeroTitleLogos + (homeHeroMediaKey(it) to logo) }
         } ?: uiState.homeHeroTitleLogos
+        saveCachedHeroTitleLogos(heroLogos)
         val unreleasedMovie = resolvedDetail.type == "movie" && isFutureReleaseDate(resolvedDetail.releaseDate)
         uiState = uiState.copy(
           detailLoading = false,
