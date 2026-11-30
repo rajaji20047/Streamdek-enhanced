@@ -6724,7 +6724,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     detailLocalEpisodes = emptyList()
     detailDirectStream = null
     launchWork(
-      onStart = { uiState = uiState.copy(detailLoading = false, detail = item.toFallbackDetail(), detailIsLive = false, detailFallbackItem = item, selectedPerson = null, personLoading = false, selectedSeasonEpisodes = emptyList(), selectedSeasonNumber = null, selectedEpisode = null, detailSelectedTab = null, pendingStreamSources = 0, totalStreamSources = 0, searchingStreamSources = emptyList(), failedStreamSources = emptyList(), streamRefreshing = false, streamSearchStarted = false, availableStreams = emptyList(), errorMessage = null) },
+      onStart = { uiState = uiState.copy(detailLoading = true, detail = null, detailIsLive = false, detailFallbackItem = item, selectedPerson = null, personLoading = false, selectedSeasonEpisodes = emptyList(), selectedSeasonNumber = null, selectedEpisode = null, detailSelectedTab = null, pendingStreamSources = 0, totalStreamSources = 0, searchingStreamSources = emptyList(), failedStreamSources = emptyList(), streamRefreshing = false, streamSearchStarted = false, availableStreams = emptyList(), errorMessage = null) },
       block = {
         val loaded = CloudStreamProviderBridge.loadItem(provider, url)
           ?: return@launchWork Result.failure(IllegalStateException(strings.getString(R.string.error_cloudstream_title_unavailable)))
@@ -7064,7 +7064,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       val isLocalMetaAddon = LocalAddonManager.isLocalAddonId(metaAddon.id)
       val metaRequestType = addonMetaRequestType(type, fallbackItem.sourceCatalogType)
       launchWork(
-        onStart = { uiState = uiState.copy(detailLoading = false, detail = fallbackItem?.toFallbackDetail(), detailIsLive = false, detailFallbackItem = fallbackItem, selectedPerson = null, personLoading = false, selectedSeasonEpisodes = emptyList(), selectedSeasonNumber = null, selectedEpisode = null, detailSelectedTab = null, pendingStreamSources = 0, totalStreamSources = 0, searchingStreamSources = emptyList(), failedStreamSources = emptyList(), streamRefreshing = false, streamSearchStarted = false, availableStreams = emptyList(), errorMessage = null) },
+        onStart = { uiState = uiState.copy(detailLoading = true, detail = null, detailIsLive = false, detailFallbackItem = fallbackItem, selectedPerson = null, personLoading = false, selectedSeasonEpisodes = emptyList(), selectedSeasonNumber = null, selectedEpisode = null, detailSelectedTab = null, pendingStreamSources = 0, totalStreamSources = 0, searchingStreamSources = emptyList(), failedStreamSources = emptyList(), streamRefreshing = false, streamSearchStarted = false, availableStreams = emptyList(), errorMessage = null) },
         block = {
           val addon = uiState.addons.firstOrNull { it.id == metaAddon.id }
             ?: return@launchWork Result.failure(IllegalStateException("That add-on is no longer installed."))
@@ -7088,27 +7088,15 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
             val earlyEnrichment = if (cardLookupId != null && MetadataLookupIdentity.supportsType(cardType)) {
               async { apiClient.fetchDetails(cardType, id, fallbackItem.title, fallbackItem.year, providerOwned = true).getOrNull() }
             } else null
-            // Infuse method: TMDB is a parallel warmup, not a gate. Give the add-on meta a
-            // short window to answer first and publish it the moment it does, so the page
-            // renders; TMDB enriches it afterwards instead of holding the page on its skeleton.
-            var rawMeta = withTimeoutOrNull(DETAIL_ADDON_META_GRACE_MS) { metaRequest.await() }
+            // Official order: TMDB is awaited first; the add-on meta then gets a short
+            // grace once TMDB has answered, or the longer wait when TMDB answered
+            // nothing — the page is never published from the add-on meta alone.
+            val early = earlyEnrichment?.await()
+            val metaWaitMs = if (early != null) DETAIL_ADDON_META_GRACE_MS else DETAIL_ADDON_META_TIMEOUT_MS
+            val rawMeta = withTimeoutOrNull(metaWaitMs) { metaRequest.await() }
             // An add-on that advertises `meta` but cannot describe this item is treated as though it
             // had not answered: the card's own id is what TMDB and the stream add-ons get.
-            var bridgeMeta = rawMeta?.takeIf { isUsableAddonMeta(it, id, isLocalMetaAddon) }
-            if (bridgeMeta != null && detailGeneration == detailRequestGeneration) {
-              uiState = uiState.copy(detail = bridgeMeta.toFallbackDetail(fallbackItem), detailLoading = false)
-            }
-            val early = earlyEnrichment?.await()
-            // The meta did not answer in the short window; give it the same wait the page used
-            // to give it after TMDB, so a slow add-on can still contribute its touches.
-            if (bridgeMeta == null) {
-              // With TMDB's answer in hand the add-on gets a short grace to add its own touches;
-              // without one, its answer is what the page is built from, so it gets longer - but never
-              // the whole request timeout. A local bridge on the same network keeps the longer wait.
-              val metaWaitMs = if (early != null) DETAIL_ADDON_META_GRACE_MS else DETAIL_ADDON_META_TIMEOUT_MS
-              rawMeta = withTimeoutOrNull(metaWaitMs) { metaRequest.await() }
-              bridgeMeta = rawMeta?.takeIf { isUsableAddonMeta(it, id, isLocalMetaAddon) }
-            }
+            val bridgeMeta = rawMeta?.takeIf { isUsableAddonMeta(it, id, isLocalMetaAddon) }
             metaRequest.cancel()
             val enriched = early ?: run {
               val lookupId = bridgeMeta?.let { meta -> meta.tmdbId?.let { "tmdb:$it" } ?: meta.imdbId ?: meta.id } ?: id
@@ -7194,7 +7182,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       return
     }
     launchWork(
-      onStart = { uiState = uiState.copy(detailLoading = false, detail = fallbackItem?.toFallbackDetail(), detailIsLive = detailIsLive, detailFallbackItem = fallbackItem, selectedPerson = null, personLoading = false, selectedSeasonEpisodes = emptyList(), selectedSeasonNumber = null, selectedEpisode = null, detailSelectedTab = null, pendingStreamSources = 0, totalStreamSources = 0, searchingStreamSources = emptyList(), failedStreamSources = emptyList(), streamRefreshing = false, streamSearchStarted = false, availableStreams = emptyList(), errorMessage = null) },
+      onStart = { uiState = uiState.copy(detailLoading = true, detail = null, detailIsLive = detailIsLive, detailFallbackItem = fallbackItem, selectedPerson = null, personLoading = false, selectedSeasonEpisodes = emptyList(), selectedSeasonNumber = null, selectedEpisode = null, detailSelectedTab = null, pendingStreamSources = 0, totalStreamSources = 0, searchingStreamSources = emptyList(), failedStreamSources = emptyList(), streamRefreshing = false, streamSearchStarted = false, availableStreams = emptyList(), errorMessage = null) },
       block = {
         val providerOwned = fallbackItem?.sourceAddonId != null
         val cacheKey = "${uiState.appLanguage}|$providerOwned|$type|$id"
@@ -7390,8 +7378,11 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
    */
   private fun loadStreamsAfterDetailSettles(episode: EpisodeItem? = null) {
     detailSettleJob?.cancel()
+    val generation = detailRequestGeneration
     detailSettleJob = viewModelScope.launch {
       delay(DETAIL_SOURCES_DELAY_MS)
+      if (generation != detailRequestGeneration) return@launch
+      if (uiState.detail == null) return@launch
       loadStreamsForCurrentDetail(episode)
     }
   }
@@ -16194,6 +16185,79 @@ private fun DetailSkeletonScene(style: DetailPageStyle) {
           repeat(3) {
             SkeletonBlock(modifier = Modifier.fillMaxWidth().height(92.dp), radius = 20.dp)
           }
+        }
+      }
+    }
+  }
+}
+
+// Official 2.2.10 arrival scene: while the detail loads, the tapped card's own
+// poster/backdrop and title are shown (from detailFallbackItem), with skeleton
+// blocks for the parts that have not loaded yet. Shown only when the tapped item
+// has a title, poster or backdrop; otherwise the caller shows DetailSkeletonScene.
+@Composable
+private fun DetailArrivalScene(fallback: MediaDetail, style: DetailPageStyle) {
+  val background = MaterialTheme.colorScheme.background
+  Box(modifier = Modifier.fillMaxSize().background(background)) {
+    LazyColumn(
+      modifier = Modifier.fillMaxSize(),
+      contentPadding = PaddingValues(bottom = 132.dp),
+      verticalArrangement = Arrangement.spacedBy(26.dp),
+    ) {
+      item {
+        val heroHeight = if (style == DetailPageStyle.Centered) 720.dp else 660.dp
+        Box(modifier = Modifier.fillMaxWidth().height(heroHeight)) {
+          val artwork = fallback.backdrop?.takeIf { it.isNotBlank() } ?: fallback.poster?.takeIf { it.isNotBlank() }
+          if (artwork != null) {
+            AsyncImage(
+              model = artwork,
+              contentDescription = fallback.title,
+              modifier = Modifier.fillMaxSize(),
+              contentScale = ContentScale.Crop,
+              alignment = Alignment.Center,
+            )
+          } else {
+            SkeletonBlock(modifier = Modifier.fillMaxSize(), radius = 0.dp)
+          }
+          Box(
+            modifier = Modifier
+              .align(Alignment.BottomCenter)
+              .fillMaxWidth()
+              .height(220.dp)
+              .background(Brush.verticalGradient(colors = listOf(Color.Transparent, background.copy(alpha = 0.72f), background))),
+          )
+          Column(
+            modifier = Modifier
+              .align(if (style == DetailPageStyle.Centered) Alignment.BottomCenter else Alignment.BottomStart)
+              .fillMaxWidth()
+              .padding(horizontal = 24.dp, vertical = 24.dp),
+            horizontalAlignment = if (style == DetailPageStyle.Centered) Alignment.CenterHorizontally else Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+          ) {
+            Text(
+              text = fallback.title,
+              color = Color.White,
+              style = MaterialTheme.typography.headlineMedium,
+              fontWeight = FontWeight.Black,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+              textAlign = if (style == DetailPageStyle.Centered) TextAlign.Center else TextAlign.Start,
+            )
+            SkeletonBlock(modifier = Modifier.fillMaxWidth(if (style == DetailPageStyle.Centered) 0.72f else 0.82f).height(14.dp), radius = 999.dp)
+            SkeletonBlock(modifier = Modifier.fillMaxWidth(if (style == DetailPageStyle.Centered) 0.64f else 0.76f).height(14.dp), radius = 999.dp)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+              SkeletonBlock(modifier = Modifier.weight(1f).height(52.dp), radius = 999.dp)
+              SkeletonBlock(modifier = Modifier.weight(1f).height(52.dp), radius = 999.dp)
+              SkeletonBlock(modifier = Modifier.size(52.dp), radius = 999.dp)
+            }
+          }
+        }
+      }
+      item {
+        Row(modifier = Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+          SkeletonBlock(modifier = Modifier.weight(1f).height(48.dp), radius = 999.dp)
+          SkeletonBlock(modifier = Modifier.weight(1f).height(48.dp), radius = 999.dp)
+          SkeletonBlock(modifier = Modifier.weight(1f).height(48.dp), radius = 999.dp)
         }
       }
     }
@@ -30739,7 +30803,12 @@ private fun DetailScreen(
 ) {
   val detail = uiState.detail
   if (uiState.detailLoading || detail == null) {
-    DetailSkeletonScene(style = uiState.detailPageStyle)
+    val fallbackItem = uiState.detailFallbackItem
+    if (fallbackItem != null && (fallbackItem.title.isNotBlank() || !fallbackItem.poster.isNullOrBlank() || !fallbackItem.backdrop.isNullOrBlank())) {
+      DetailArrivalScene(fallback = fallbackItem.toFallbackDetail(), style = uiState.detailPageStyle)
+    } else {
+      DetailSkeletonScene(style = uiState.detailPageStyle)
+    }
     return
   }
   // A live channel opens on About like any title: Play is already at the top of the page, and the
