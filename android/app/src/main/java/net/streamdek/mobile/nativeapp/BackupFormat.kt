@@ -152,7 +152,7 @@ internal object BackupSettingsRegistry {
         "library_navigation_layout", "show_downloads_in_library",
         "navigation_auto_collapse_seconds", ANIMATION_SPEED_PREFERENCE, APP_LANGUAGE_PREFERENCE,
         NavigationBehaviour.TRIGGER_PREFERENCE, NavigationBehaviour.EXPANDED_HEADERS_PREFERENCE,
-        VISUAL_EFFECTS_PREFERENCE, HOME_DENSITY_PREFERENCE, MEDIA_HUB_PREFERENCE, APP_FONT_PREFERENCE,
+        VISUAL_EFFECTS_PREFERENCE, "ambient_glass", HOME_DENSITY_PREFERENCE, MEDIA_HUB_PREFERENCE, APP_FONT_PREFERENCE,
       ),
     )
     addAll(

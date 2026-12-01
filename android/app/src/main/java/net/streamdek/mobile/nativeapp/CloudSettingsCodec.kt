@@ -148,6 +148,7 @@ internal fun cloudPreferencesPayload(preferences: CloudPlaybackPreferences): JSO
         .put("animationSpeed", preferences.animationSpeed)
         .put("appLanguage", preferences.appLanguage)
         .put("visualEffects", preferences.visualEffects)
+        .put("ambientGlass", preferences.ambientGlass)
         .put("navigationBehaviour", preferences.navigationBehaviour)
         .put("homeDensity", preferences.homeDensity)
         .put("mediaHubEnabled", preferences.mediaHubEnabled)
@@ -364,6 +365,7 @@ internal fun parseCloudSettings(accountPreferences: JSONObject, profilePreferenc
     animationSpeed = optionalString(platform, "animationSpeed"),
     appLanguage = optionalString(platform, "appLanguage"),
     visualEffects = optionalString(platform, "visualEffects"),
+    ambientGlass = optionalBoolean(platform, "ambientGlass"),
     navigationBehaviour = optionalString(platform, "navigationBehaviour"),
     homeDensity = optionalString(platform, "homeDensity"),
     mediaHubEnabled = optionalBoolean(platform, "mediaHubEnabled"),

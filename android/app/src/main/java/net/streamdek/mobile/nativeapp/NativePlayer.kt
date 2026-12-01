@@ -36,6 +36,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -353,6 +354,8 @@ fun NativePlayerScreen(
   /** Official 2.2.10 `refreshFailedRetainedUrl`: a retained URL that failed is refreshed
    * (cleared + re-resolved) at the same position instead of being retried dead. */
   onRefreshFailedRetainedUrl: (Double) -> Boolean = { false },
+  /** Official 2.2.10 ambient glass: panels tint toward the poster colour. Default ON. */
+  ambientGlassEnabled: Boolean = true,
   onReloadStreams: () -> Unit,
   onPlaybackEnded: () -> Unit,
   onRecommendedPlaybackEnded: (MediaItem) -> Unit = { onPlaybackEnded() },
@@ -422,6 +425,20 @@ fun NativePlayerScreen(
       delay(700)
     }
   }
+  // Official 2.2.10 tints the player glass toward the title's dominant colour (its TMDB
+  // poster, w185). The player is dark in every appearance, so the sample is taken dark.
+  // Hoisted above the resolving split, like peerSwarm: the artwork — and the glass tint —
+  // must not reset while the session is still resolving.
+  val playerAmbientArtwork = session.poster ?: session.backdrop
+  var playerAmbientSettled by remember(playerAmbientArtwork) { mutableStateOf<Color?>(null) }
+  LaunchedEffect(playerAmbientArtwork) {
+    playerAmbientSettled = DominantColor.forArtwork(LocalContext.current, playerAmbientArtwork, false)
+  }
+  val playerAmbientColor by animateColorAsState(
+    targetValue = playerAmbientSettled ?: Color(0xFF1A2130),
+    animationSpec = tween(400),
+    label = "player_ambient",
+  )
   if (resolving) {
     PlayerResolvingScreen(
       session = session,
@@ -1567,7 +1584,11 @@ fun NativePlayerScreen(
           ),
         ),
     )
-    CompositionLocalProvider(LocalLiquidGlassBackdrop provides null) {
+    CompositionLocalProvider(
+      LocalLiquidGlassBackdrop provides null,
+      LocalPlayerAmbientColor provides playerAmbientColor,
+      LocalPlayerAmbientGlass provides ambientGlassEnabled,
+    ) {
     PlayerSurfaceOverlays(
       session = session,
       source = source,
@@ -2155,15 +2176,14 @@ private fun LiveFavouriteDrawer(
     )
   }
   Box(
-    modifier = Modifier.fillMaxSize().background(
-      Brush.horizontalGradient(
-        colorStops = arrayOf(
-          0f to Color.Transparent,
-          0.18f to Color(0xA6121212),
-          0.48f to Color(0xDD121212),
-          1f to Color(0xF0121212),
-        ),
-      ),
+    // Official's drawer is a 4-corner rounded shape; the radii were not traced from the dex,
+    // so all four use the sheet radius — revisit if official's drawer reads as left-edge-only.
+    modifier = Modifier.fillMaxSize().playerGlass(
+      shape = RoundedCornerShape(32.dp),
+      role = PlayerGlassRole.Drawer,
+      borderAlpha = 0.0f,
+      baseColor = Color(0xF0121212),
+      borderWidth = 1.dp,
     ),
   ) {
     Column(modifier = Modifier.fillMaxSize().padding(start = 20.dp, end = 14.dp, top = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -2807,9 +2827,10 @@ private fun PlayerBottomControls(
             .width(62.dp)
             .playerGlass(
               shape = CircleShape,
-              borderAlpha = 0.18f,
-              baseColor = Color(0x60000000),
-              borderWidth = 0.8.dp
+              role = PlayerGlassRole.Bubble,
+              borderAlpha = 0.0f,
+              baseColor = Color.Black.copy(alpha = 0.44f),
+              borderWidth = 1.dp
             )
             .padding(vertical = 5.dp),
           contentAlignment = Alignment.Center,
@@ -2871,9 +2892,10 @@ private fun PlayerBottomControls(
             .width(76.dp)
             .playerGlass(
               shape = CircleShape,
-              borderAlpha = 0.18f,
-              baseColor = Color(0x60000000),
-              borderWidth = 0.8.dp
+              role = PlayerGlassRole.Bubble,
+              borderAlpha = 0.0f,
+              baseColor = Color.Black.copy(alpha = 0.44f),
+              borderWidth = 1.dp
             )
             .padding(vertical = 5.dp),
           contentAlignment = Alignment.Center,
@@ -2908,9 +2930,10 @@ private fun PlayerBottomControls(
         modifier = Modifier
           .then(if (minimal) Modifier.widthIn(max = 620.dp).horizontalScroll(rememberScrollState()) else Modifier)
           .playerGlass(
-            shape = if (minimal) RoundedCornerShape(12.dp) else StreamDekRadius.sheetShape,
-            borderAlpha = 0.18f,
-            baseColor = Color(0x66000000),
+            shape = when (layout) { "Compact" -> RoundedCornerShape(14.dp); "Minimal" -> RoundedCornerShape(12.dp); else -> StreamDekRadius.sheetShape },
+            role = if (layout == "Compact" || minimal) PlayerGlassRole.DockLow else PlayerGlassRole.Dock,
+            borderAlpha = 0.0f,
+            baseColor = if (layout == "Compact" || minimal) Color.Black.copy(alpha = 0.30f) else Color(0xD9161A23),
             borderWidth = 1.dp
           )
           .padding(
@@ -3241,8 +3264,9 @@ private fun buildPlayerSourceLabel(stream: AddonStream): String? =
 @Composable
 private fun PlayerModalPanel(title: String, onClose: () -> Unit, trailing: @Composable (() -> Unit)? = null, compact: Boolean = false, content: @Composable () -> Unit) {
   val panelSizeModifier = if (compact) Modifier.fillMaxWidth(0.44f) else Modifier.fillMaxWidth(0.62f).fillMaxHeight(0.86f)
-  val accentColor = LocalStreamDekThemeColors.current.accent
-  val panelShape = StreamDekRadius.sheetShape
+  // Official 2.2.10's modal panel is 32.dp, and its compact panels 20.dp; the assignment is
+  // unpinned in the dex, so compact takes the card radius and the full panel the sheet radius.
+  val panelShape = if (compact) StreamDekRadius.cardShape else StreamDekRadius.sheetShape
   Box(
     modifier = Modifier.fillMaxSize().clickable(onClick = onClose),
     contentAlignment = Alignment.Center,
@@ -3251,11 +3275,11 @@ private fun PlayerModalPanel(title: String, onClose: () -> Unit, trailing: @Comp
       modifier = panelSizeModifier
         .playerGlass(
           shape = panelShape,
+          role = PlayerGlassRole.Panel,
           borderAlpha = 0.28f,
           baseColor = Color(0xCC0C0E14),
           borderWidth = 1.dp,
         )
-        .background(accentColor.copy(alpha = 0.035f))
         .clickable(onClick = {}),
     ) {
       Column(
@@ -4928,8 +4952,9 @@ private fun BoxScope.PlayerOverlays(
       shape = StreamDekRadius.pill,
       modifier = Modifier.playerGlass(
         shape = StreamDekRadius.pill,
-        borderAlpha = 0.18f,
-        baseColor = Color(0x66000000),
+        role = PlayerGlassRole.Notice,
+        borderAlpha = 0.14f,
+        baseColor = Color(0xD9161A23),
         borderWidth = 1.dp
       ),
     ) {
@@ -4962,8 +4987,9 @@ private fun BoxScope.PlayerOverlays(
       shape = StreamDekRadius.panelShape,
       modifier = Modifier.playerGlass(
         shape = StreamDekRadius.panelShape,
-        borderAlpha = 0.18f,
-        baseColor = Color(0x66000000),
+        role = PlayerGlassRole.Notice,
+        borderAlpha = 0.12f,
+        baseColor = Color(0xD9161A23),
         borderWidth = 1.dp
       ),
     ) {
@@ -4998,8 +5024,9 @@ private fun BoxScope.PlayerOverlays(
       shape = StreamDekRadius.pill,
       modifier = Modifier.playerGlass(
         shape = StreamDekRadius.pill,
-        borderAlpha = 0.18f,
-        baseColor = Color(0x66000000),
+        role = PlayerGlassRole.Bubble,
+        borderAlpha = 0.14f,
+        baseColor = Color.Black.copy(alpha = 0.46f),
         borderWidth = 1.dp
       ),
     ) {
@@ -5064,8 +5091,9 @@ private fun BoxScope.PlayerOverlays(
       modifier = Modifier
         .playerGlass(
           shape = StreamDekRadius.panelShape,
-          borderAlpha = 0.18f,
-          baseColor = Color(0x66000000),
+          role = PlayerGlassRole.Notice,
+          borderAlpha = 0.12f,
+          baseColor = Color(0xD9161A23),
           borderWidth = 1.dp
         )
         .pointerInput(session.url) {
@@ -5562,11 +5590,15 @@ private fun UpNextPanel(
 ) {
   val primary = primaryRecommendation
   Surface(
-    modifier = Modifier.widthIn(min = 320.dp, max = 400.dp),
-    color = Color(0xF2141414),
+    modifier = Modifier.widthIn(min = 320.dp, max = 400.dp).playerGlass(
+      shape = RoundedCornerShape(18.dp),
+      role = PlayerGlassRole.Notice,
+      borderAlpha = 0.14f,
+      baseColor = Color(0xF214171C),
+      borderWidth = 1.dp,
+    ),
+    color = Color.Transparent,
     shape = RoundedCornerShape(18.dp),
-    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-    tonalElevation = 10.dp,
   ) {
     Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Text(stringResource(R.string.player_up_next_heading), color = Color.White.copy(alpha = 0.62f), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
@@ -5771,8 +5803,9 @@ private fun BoxScope.PlayerSurfaceOverlays(
       shape = CircleShape,
       modifier = Modifier.playerGlass(
         shape = CircleShape,
-        borderAlpha = 0.18f,
-        baseColor = Color(0x60000000),
+        role = PlayerGlassRole.Bubble,
+        borderAlpha = 0.0f,
+        baseColor = Color.Black.copy(alpha = 0.48f),
         borderWidth = 1.dp
       ),
     ) {
@@ -5800,8 +5833,9 @@ private fun BoxScope.PlayerSurfaceOverlays(
       shape = CircleShape,
       modifier = Modifier.playerGlass(
         shape = CircleShape,
-        borderAlpha = 0.18f,
-        baseColor = Color(0x60000000),
+        role = PlayerGlassRole.Bubble,
+        borderAlpha = 0.0f,
+        baseColor = Color.Black.copy(alpha = 0.42f),
         borderWidth = 1.dp
       ),
     ) {
@@ -5819,8 +5853,9 @@ private fun BoxScope.PlayerSurfaceOverlays(
       shape = StreamDekRadius.panelShape,
       modifier = Modifier.playerGlass(
         shape = StreamDekRadius.panelShape,
-        borderAlpha = 0.20f,
-        baseColor = Color(0xD0121212),
+        role = PlayerGlassRole.Notice,
+        borderAlpha = 0.16f,
+        baseColor = Color(0xEA161A23),
         borderWidth = 1.dp
       ),
     ) {
@@ -5922,8 +5957,9 @@ private fun BoxScope.PlayerSurfaceOverlays(
       shape = StreamDekRadius.pill,
       modifier = Modifier.playerGlass(
         shape = StreamDekRadius.pill,
-        borderAlpha = 0.18f,
-        baseColor = Color(0x70121212),
+        role = PlayerGlassRole.Notice,
+        borderAlpha = 0.0f,
+        baseColor = Color(0xD91A1D24),
         borderWidth = 1.dp
       ),
     ) {

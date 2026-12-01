@@ -240,6 +240,7 @@ internal fun PlayerEpisodePanel(
                 .size(36.dp)
                 .playerGlass(
                   shape = CircleShape,
+                  role = PlayerGlassRole.Drawer,
                   borderAlpha = 0.16f,
                   baseColor = Color(0x55000000),
                   borderWidth = 0.8.dp

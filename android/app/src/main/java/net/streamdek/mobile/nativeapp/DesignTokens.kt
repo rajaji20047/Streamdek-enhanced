@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
@@ -39,6 +40,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.Dp
 
 /**
@@ -349,7 +351,45 @@ data class StreamDekElevation(
 )
 
 /**
+ * Official 2.2.10's player-glass roles, with the alpha of each role's two fills.
+ *
+ * `tintAlpha` is the tint over the live blur (Branch B, high-text-contrast only);
+ * `fallbackAlpha` is the opaque tinted fill on a normal phone (Branch C). Both come from the
+ * official `PlayerGlass` class's `<clinit>`; the per-surface border alpha is the glass-OFF
+ * (Branch A) value only — in the glass paths the border is always 1.dp White @ 0.10.
+ */
+enum class PlayerGlassRole(val tintAlpha: Float, val fallbackAlpha: Float) {
+  Dock(0.30f, 0.56f),
+  DockLow(0.24f, 0.40f),
+  Panel(0.44f, 0.74f),
+  Drawer(0.48f, 0.78f),
+  Notice(0.34f, 0.62f),
+  Bubble(0.28f, 0.48f),
+}
+
+/**
+ * The poster colour the player glass is tinted toward: the title's dominant colour, blended
+ * 22% into near-black `0xFF050608`. Default is official's default ambient `0xFF1A2130`, used
+ * until the artwork has been sampled. Provided by [NativePlayerScreen].
+ */
+val LocalPlayerAmbientColor = compositionLocalOf { Color(0xFF1A2130) }
+
+/**
+ * Whether the ambient-glass treatment is on, from the `ambient_glass` setting (default ON;
+ * official's default is unverified, the user sees glass in official, so ON is the assumption).
+ * Provided by [NativePlayerScreen]; defaults to true outside the player.
+ */
+val LocalPlayerAmbientGlass = compositionLocalOf { true }
+
+/**
  * Applies a sleek, translucent dark blur glass effect with real-time Kyant0 liquid refraction when available.
+ *
+ * A [role] switches the surface to official 2.2.10's player glass: with ambient glass on, the
+ * fill is the poster colour blended 22% into near-black at the role's fallback alpha, with a
+ * 1.dp White @ 0.10 rim (Branch C — what a normal phone shows; there is no live blur). With
+ * ambient glass off, the surface keeps the caller's own colour and border alpha (Branch A).
+ * `role == null` keeps the old gradient-border + baseColor treatment exactly, so non-player
+ * call sites do not change.
  */
 @Composable
 fun Modifier.playerGlass(
@@ -359,6 +399,7 @@ fun Modifier.playerGlass(
   baseColor: Color = Color(0x60000000),
   borderWidth: Dp = 1.dp,
   borderColor: Color? = null,
+  role: PlayerGlassRole? = null,
 ): Modifier {
   val backdrop = LocalLiquidGlassBackdrop.current
   val visualEffects = LocalVisualEffects.current
@@ -370,6 +411,32 @@ fun Modifier.playerGlass(
       fallback = baseColor,
       withHighlight = borderAlpha > 0f,
     )
+  }
+  if (role != null) {
+    if (!LocalPlayerAmbientGlass.current) {
+      // Branch A (glass off): the caller's own colour, with a solid rim at the caller's alpha
+      // (0.0 draws nothing visible, which is how the borderless dock and pills are expressed).
+      return this
+        .border(
+          width = borderWidth,
+          brush = borderColor?.let(::SolidColor) ?: SolidColor(Color.White.copy(alpha = borderAlpha)),
+          shape = shape,
+        )
+        .clip(shape)
+        .background(baseColor)
+    }
+    // Branch C (glass on, normal phone): poster colour blended 22% into near-black, at the
+    // role's fallback alpha, with the shared 1.dp White @ 0.10 rim. Dex evidence: the glass
+    // paths always use that rim; the per-surface borderAlpha is the Branch-A value only.
+    val blended = lerp(Color(0xFF050608), LocalPlayerAmbientColor.current, 0.22f)
+    return this
+      .border(
+        width = 1.dp,
+        brush = SolidColor(Color.White.copy(alpha = 0.10f)),
+        shape = shape,
+      )
+      .clip(shape)
+      .background(blended.copy(alpha = role.fallbackAlpha))
   }
   return this
     .border(

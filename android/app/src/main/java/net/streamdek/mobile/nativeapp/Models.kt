@@ -404,6 +404,8 @@ data class CloudPlaybackPreferences(
   val animationSpeed: String? = null,
   val appLanguage: String? = null,
   val visualEffects: String? = null,
+  /** Player ambient glass on/off; mirrors [visualEffects] (device-local, synced like it). */
+  val ambientGlass: Boolean? = null,
   val navigationBehaviour: String? = null,
   val homeDensity: String? = null,
   val mediaHubEnabled: Boolean? = null,

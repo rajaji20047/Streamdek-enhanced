@@ -1182,6 +1182,12 @@ private data class AppearanceUiSettings(
   /** Device-local, like [animationSpeed]: see `VisualEffects.kt`. */
   val visualEffectsMode: VisualEffectsMode = VisualEffectsMode.Default,
   /**
+   * Device-local, like [visualEffectsMode]: whether the player tints its panels toward the
+   * poster's dominant colour (official 2.2.10's ambient glass). Default ON — official's
+   * default is unverified, and the user sees glass in official, so ON is the assumption.
+   */
+  val ambientGlass: Boolean = true,
+  /**
    * Device-local and off by default: whether routine "done" notices (refreshed, saved, connected,
    * marked as watched) appear as banners. Errors, warnings that ask for something, downloads and
    * episode notifications always show. See NativeAppViewModel.routineNotice.
@@ -1629,6 +1635,7 @@ private data class AppUiState(
   val expandedHeadersScrollAware: Boolean get() = appearanceSettings.expandedHeadersScrollAware
   val navigationAutoCollapseSeconds: Int get() = appearanceSettings.navigationAutoCollapseSeconds
   val visualEffectsMode: VisualEffectsMode get() = appearanceSettings.visualEffectsMode
+  val ambientGlass: Boolean get() = appearanceSettings.ambientGlass
   val inAppActionNotifications: Boolean get() = appearanceSettings.inAppActionNotifications
   val showStreamsList: Boolean get() = appearanceSettings.showStreamsList
   val mediaServerProvidersWithOtherSources: Set<String> get() = appearanceSettings.mediaServerProvidersWithOtherSources
@@ -2403,6 +2410,7 @@ private class AppSettingsStore(
     // app does, and only a viewer who has deliberately asked for fixed headers gets them.
     expandedHeadersScrollAware = prefs.getString(NavigationBehaviour.EXPANDED_HEADERS_PREFERENCE, null) != NavigationBehaviour.EXPANDED_HEADERS_FIXED,
       visualEffectsMode = VisualEffectsMode.fromKey(prefs.getString(VISUAL_EFFECTS_PREFERENCE, null)),
+      ambientGlass = prefs.getBoolean("ambient_glass", true),
       // Absent means off: Kyant0 glass segfaults on launch on some Adreno devices, so a fresh
       // install — and every existing install that never touched the toggle — keeps working.
       // Absent means off: routine notices are an opt-in, for new and existing installs alike.
@@ -2521,6 +2529,8 @@ private class AppSettingsStore(
   }
   /** Device prefs: the choice describes this phone's hardware, not the account. */
   fun saveVisualEffectsMode(value: VisualEffectsMode) { prefs.edit().putString(VISUAL_EFFECTS_PREFERENCE, value.key).apply() }
+  /** Device prefs, like [saveVisualEffectsMode]: the player-glass look is this phone's own. */
+  fun saveAmbientGlass(value: Boolean) { prefs.edit().putBoolean("ambient_glass", value).apply() }
   /** Device prefs, not synced: how chatty this phone is is a choice about this phone. */
   fun saveInAppActionNotifications(value: Boolean) { prefs.edit().putBoolean("in_app_action_notifications", value).apply() }
   fun saveDownloadsEnabled(value: Boolean) { prefs.edit().putBoolean("downloads_enabled", value).apply() }
@@ -11537,6 +11547,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     val animationSpeed = preferences.animationSpeed?.let(AnimationSpeed::fromKey)
     val appLanguage = preferences.appLanguage?.let(::normalizeAppLanguageSelection)
     val visualEffects = preferences.visualEffects?.let(VisualEffectsMode::fromKey)
+    val ambientGlass = preferences.ambientGlass
     val navigationBehaviour = preferences.navigationBehaviour?.let { name ->
       NavigationBehaviour.entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
     }
@@ -11552,6 +11563,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     animationSpeed?.let(appSettingsStore::saveAnimationSpeed)
     appLanguage?.let(appSettingsStore::saveAppLanguage)
     visualEffects?.let(appSettingsStore::saveVisualEffectsMode)
+    ambientGlass?.let(appSettingsStore::saveAmbientGlass)
     navigationBehaviour?.let { behaviour ->
       if (behaviour.collapses) {
         appSettingsStore.saveNavigationCollapsesOnScroll(behaviour == NavigationBehaviour.CollapseWhileScrolling)
@@ -11614,6 +11626,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         animationSpeed = animationSpeed ?: uiState.animationSpeed,
         appLanguage = appLanguage ?: uiState.appLanguage,
         visualEffectsMode = visualEffects ?: uiState.visualEffectsMode,
+        ambientGlass = ambientGlass ?: uiState.ambientGlass,
         // The account's Navigation Behaviour wins over the older collapse switch applied above: it is
       // the same choice with the trigger and headers included.
       collapsibleNavigationEnabled = navigationBehaviour?.collapses ?: uiState.collapsibleNavigationEnabled,
@@ -12800,6 +12813,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       animationSpeed = uiState.animationSpeed.key,
       appLanguage = uiState.appLanguage,
       visualEffects = uiState.visualEffectsMode.key,
+      ambientGlass = uiState.ambientGlass,
       navigationBehaviour = uiState.navigationBehaviour.name,
       homeDensity = uiState.homeDensity.key,
       mediaHubEnabled = uiState.mediaHubEnabled,
@@ -12973,6 +12987,12 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
   fun setVisualEffectsMode(value: VisualEffectsMode) {
     appSettingsStore.saveVisualEffectsMode(value)
     uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(visualEffectsMode = value))
+    syncCloudPreferences()
+  }
+  /** Synced under `platforms.mobile`, like [setVisualEffectsMode]. */
+  fun setAmbientGlass(value: Boolean) {
+    appSettingsStore.saveAmbientGlass(value)
+    uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(ambientGlass = value))
     syncCloudPreferences()
   }
   fun setNavigationAutoCollapseSeconds(value: Int) {
@@ -15854,6 +15874,7 @@ private fun StreamDekNativeAppContent(
                 onProgressCheckpoint = viewModel::savePlayerProgressCheckpoint,
                 onSelectStream = { stream, resumePercent -> viewModel.playStream(stream, resumePercentOverride = resumePercent) },
                 onRefreshFailedRetainedUrl = viewModel::refreshFailedRetainedUrl,
+                ambientGlassEnabled = uiState.ambientGlass,
                 onReloadStreams = { viewModel.loadStreamsForCurrentDetail(uiState.selectedEpisode) },
                 onPlaybackEnded = viewModel::onPlayerPlaybackEnded,
                 onRecommendedPlaybackEnded = viewModel::playRecommendedFromEnding,
@@ -24516,6 +24537,17 @@ private fun SettingsTab(
               }
               SettingsDivider()
               VisualEffectsRow(selected = uiState.visualEffectsMode, onSelected = playerSettingsViewModel::setVisualEffectsMode)
+              SettingsDivider()
+              // Player ambient glass (official 2.2.10): panels tint toward the poster's colour.
+              // Reuses the dead Motion Lab string — no new string was created for this row.
+              SettingsSwitchRow(
+                icon = "AG",
+                iconColor = Color(0xFF818CF8),
+                title = stringResource(R.string.motion_lab_ambient_glass),
+                subtitle = stringResource(R.string.settings_visual_effects_description),
+                checked = uiState.ambientGlass,
+                onCheckedChange = playerSettingsViewModel::setAmbientGlass,
+              )
               SettingsDivider()
               // The interface language, which is not the Preferred Audio or Preferred Subtitle
               // language: those describe what comes out of the speakers and appears over the
