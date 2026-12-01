@@ -809,16 +809,22 @@ internal fun LibraryTab(
     }
   }
   Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-    Row(
-      modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+    val tabRowState = rememberLazyListState()
+    LaunchedEffect(pagerState.currentPage) {
+      tabRowState.animateScrollToItem(pagerState.currentPage)
+    }
+    androidx.compose.foundation.lazy.LazyRow(
+      state = tabRowState,
+      modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(top = 8.dp, bottom = 4.dp),
+      contentPadding = PaddingValues(horizontal = 16.dp),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      sections.forEachIndexed { index, section ->
+      itemsIndexed(sections, key = { _, section -> section.name }) { index, section ->
         FilterChip(
           selected = pagerState.currentPage == index,
           onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
-          label = { Text(titleOf(section), maxLines = 1) },
+          label = { Text(titleOf(section), maxLines = 1, softWrap = false) },
         )
       }
     }

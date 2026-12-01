@@ -33461,35 +33461,54 @@ private fun StreamDekDetailActions(
         }
       }
     }
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      DetailPillTab(stringResource(R.string.detail_tab_about), selectedTab == DetailTab.About.name, onAbout, modifier = Modifier.weight(1f))
-      if (showEpisodes) {
-        DetailPillTab(stringResource(R.string.detail_tab_episodes), selectedTab == DetailTab.Episodes.name, onEpisodes, modifier = Modifier.weight(1.18f))
-      } else if (showStreamsList) {
+    val iconButtonCount = (if (showMediaActions) 1 else 0) + (if (showFavouriteAction) 1 else 0) + (if (showWatchedAction) 1 else 0)
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+      val useScrollableRow = maxWidth < (225.dp + (iconButtonCount * 56).dp)
+      Row(
+        modifier = if (useScrollableRow) {
+          Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+        } else {
+          Modifier.fillMaxWidth()
+        },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
         DetailPillTab(
-          stringResource(R.string.detail_tab_streams, streamCount),
-          selectedTab == DetailTab.Streams.name,
-          onStreams,
-          modifier = Modifier.weight(1.18f),
-          loading = streamLoading,
-          compactLabel = "⚡ $streamCount",
+          stringResource(R.string.detail_tab_about),
+          selectedTab == DetailTab.About.name,
+          onAbout,
+          modifier = if (useScrollableRow) Modifier else Modifier.weight(1f),
         )
-      }
-      if (showMediaActions) {
-        DetailIconOnlyPill(if (inWatchlist) stringResource(R.string.detail_saved) else stringResource(R.string.detail_save), inWatchlist, onSave) { Icon(Icons.Rounded.Bookmark, contentDescription = null, modifier = Modifier.size(19.dp)) }
-      }
-      if (showFavouriteAction) {
-        DetailIconOnlyPill(if (isFavourite) stringResource(R.string.detail_favourited) else stringResource(R.string.action_favourite), isFavourite, onToggleFavourite) {
-          Icon(if (isFavourite) Icons.Rounded.Star else Icons.Rounded.StarBorder, contentDescription = null, modifier = Modifier.size(19.dp))
+        if (showEpisodes) {
+          DetailPillTab(
+            stringResource(R.string.detail_tab_episodes),
+            selectedTab == DetailTab.Episodes.name,
+            onEpisodes,
+            modifier = if (useScrollableRow) Modifier else Modifier.weight(1.18f),
+          )
+        } else if (showStreamsList) {
+          val streamsLabel = "⚡ ${stringResource(R.string.detail_tab_streams, streamCount)}"
+          DetailPillTab(
+            streamsLabel,
+            selectedTab == DetailTab.Streams.name,
+            onStreams,
+            modifier = if (useScrollableRow) Modifier else Modifier.weight(1.35f),
+            loading = streamLoading,
+            compactLabel = streamsLabel,
+          )
         }
-      }
-      if (showWatchedAction) {
-        DetailIconOnlyPill(if (watched) "Watched" else "Seen", watched, onToggleWatched) {
-          Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = if (watched) Color(0xFF22C55E) else LocalContentColor.current, modifier = Modifier.size(19.dp))
+        if (showMediaActions) {
+          DetailIconOnlyPill(if (inWatchlist) stringResource(R.string.detail_saved) else stringResource(R.string.detail_save), inWatchlist, onSave) { Icon(Icons.Rounded.Bookmark, contentDescription = null, modifier = Modifier.size(19.dp)) }
+        }
+        if (showFavouriteAction) {
+          DetailIconOnlyPill(if (isFavourite) stringResource(R.string.detail_favourited) else stringResource(R.string.action_favourite), isFavourite, onToggleFavourite) {
+            Icon(if (isFavourite) Icons.Rounded.Star else Icons.Rounded.StarBorder, contentDescription = null, modifier = Modifier.size(19.dp))
+          }
+        }
+        if (showWatchedAction) {
+          DetailIconOnlyPill(if (watched) "Watched" else "Seen", watched, onToggleWatched) {
+            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = if (watched) Color(0xFF22C55E) else LocalContentColor.current, modifier = Modifier.size(19.dp))
+          }
         }
       }
     }
@@ -33565,6 +33584,7 @@ private fun DetailPillTab(
         shown,
         style = textStyle,
         maxLines = 1,
+        softWrap = false,
         overflow = TextOverflow.Ellipsis,
         // The compact form is an icon plus a number, which reads as nothing useful aloud, so the
         // full wording is what assistive tech is given either way.
