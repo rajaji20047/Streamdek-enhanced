@@ -16344,6 +16344,31 @@ private fun DetailArrivalScene(fallback: MediaDetail, style: DetailPageStyle) {
           SkeletonBlock(modifier = Modifier.weight(1f).height(48.dp), radius = 999.dp)
         }
       }
+      // Same lower sections as the skeleton scene: the arrival scene used to end
+      // after the pills row, leaving the bottom of the screen empty black while
+      // the detail loaded.
+      item {
+        Column(modifier = Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+          SkeletonBlock(modifier = Modifier.fillMaxWidth(0.34f).height(28.dp), radius = 12.dp)
+          SkeletonBlock(modifier = Modifier.fillMaxWidth().height(15.dp), radius = 999.dp)
+          SkeletonBlock(modifier = Modifier.fillMaxWidth(0.92f).height(15.dp), radius = 999.dp)
+          SkeletonBlock(modifier = Modifier.fillMaxWidth(0.78f).height(15.dp), radius = 999.dp)
+        }
+      }
+      item {
+        Row(modifier = Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+          SkeletonBlock(modifier = Modifier.weight(1f).height(136.dp), radius = 22.dp)
+          SkeletonBlock(modifier = Modifier.weight(1f).height(136.dp), radius = 22.dp)
+        }
+      }
+      item {
+        Column(modifier = Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+          SkeletonBlock(modifier = Modifier.fillMaxWidth(0.28f).height(24.dp), radius = 12.dp)
+          repeat(3) {
+            SkeletonBlock(modifier = Modifier.fillMaxWidth().height(92.dp), radius = 20.dp)
+          }
+        }
+      }
     }
   }
 }
@@ -16352,12 +16377,31 @@ private fun DetailArrivalScene(fallback: MediaDetail, style: DetailPageStyle) {
 private fun SkeletonBlock(modifier: Modifier = Modifier, radius: androidx.compose.ui.unit.Dp = 18.dp) {
   val lightMode = MaterialTheme.colorScheme.background.luminance() > 0.5f
   val skeletonColor = MaterialTheme.colorScheme.onSurface
+  // Official's skeleton shimmers; the fork's blocks were static flat pills. A slow
+  // light band sweeps across each block while it is on screen.
+  val shimmer = rememberInfiniteTransition(label = "skeleton-shimmer")
+  val sweep by shimmer.animateFloat(
+    initialValue = 0f,
+    targetValue = 1f,
+    animationSpec = infiniteRepeatable<Float>(animation = tween(1400, easing = LinearEasing), repeatMode = RepeatMode.Restart),
+    label = "skeleton-shimmer-sweep",
+  )
   Box(
     modifier = modifier
       .clip(RoundedCornerShape(radius))
       .background(skeletonColor.copy(alpha = if (lightMode) 0.16f else 0.08f))
       .border(1.dp, skeletonColor.copy(alpha = if (lightMode) 0.14f else 0.06f), RoundedCornerShape(radius)),
-  )
+  ) {
+    Box(
+      modifier = Modifier.fillMaxSize().background(
+        Brush.linearGradient(
+          colors = listOf(Color.Transparent, Color.White.copy(alpha = if (lightMode) 0.10f else 0.07f), Color.Transparent),
+          start = Offset(x = -320f + sweep * 1800f, y = 0f),
+          end = Offset(x = sweep * 1800f, y = 0f),
+        ),
+      ),
+    )
+  }
 }
 
 @Composable
