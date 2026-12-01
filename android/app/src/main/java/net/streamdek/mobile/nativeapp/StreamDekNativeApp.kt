@@ -5337,9 +5337,11 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           .getOrElse { return@launchWork Result.failure(it) }
           .minByOrNull { it.episodeNumber }
           ?: return@launchWork Result.failure(IllegalStateException("The next season has no playable episodes."))
-        // The details page plays a bridge episode by its own stream id; the player must do
-        // the same, or an episode whose streams live only under that id finds nothing here.
-        val bridgeEpisodeId = nextEpisode.sourceStreamId?.takeIf { it.isNotBlank() }
+        // The episode lists the player reads (season browser, TMDB season fetch) carry no
+        // bridge stream id; the add-on's own episode list does. Resolve against it first,
+        // or an episode whose streams live only under that id finds nothing here.
+        val lookupEpisode = bridgeEpisodeFor(nextEpisode)
+        val bridgeEpisodeId = lookupEpisode.sourceStreamId?.takeIf { it.isNotBlank() }
         val streamType = if (bridgeEpisodeId != null) detailSourceCatalogType ?: "series" else "series"
         val ids = if (bridgeEpisodeId != null) {
           listOf(bridgeEpisodeId)
@@ -5347,7 +5349,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           streamLookupIds(detail).distinct()
             .map { "$it:${nextEpisode.seasonNumber}:${nextEpisode.episodeNumber}" }
         }
-        fetchStreamsForPlayback(streamType, ids, episode = nextEpisode).map { streams -> nextEpisode to streams }
+        fetchStreamsForPlayback(streamType, ids, episode = lookupEpisode).map { streams -> nextEpisode to streams }
       },
       onSuccess = { (nextEpisode, streams) ->
         val ranked = rankedProfileStreams(mediaStreamsOnly(streams, detail))
@@ -5425,6 +5427,15 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     )
   }
 
+  // The episode lists the player reads (season browser, TMDB season fetch) carry no
+  // bridge stream id; the add-on's own episode list does. Resolve the target against
+  // it by season and episode, so the lookup can use the bridge id. When that list has
+  // no match the target itself is used, exactly as before.
+  private fun bridgeEpisodeFor(target: EpisodeItem): EpisodeItem =
+    detailLocalEpisodes.firstOrNull { it.seasonNumber == target.seasonNumber && it.episodeNumber == target.episodeNumber }
+      ?.takeIf { !it.sourceStreamId.isNullOrBlank() }
+      ?: target
+
   /**
    * Switches the player to an episode chosen in its episode browser.
    *
@@ -5456,9 +5467,11 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
             ?: return@launchWork Result.failure(IllegalStateException(strings.getString(R.string.plex_title_unavailable)))
           return@launchWork Result.success(provider.streams(mediaServerRef, target.asMediaServerEpisode(), mediaServerPlaybackContext()))
         }
-        // The details page plays a bridge episode by its own stream id; the player must do
-        // the same, or an episode whose streams live only under that id finds nothing here.
-        val bridgeEpisodeId = target.sourceStreamId?.takeIf { it.isNotBlank() }
+        // The episode lists the player reads (season browser, TMDB season fetch) carry no
+        // bridge stream id; the add-on's own episode list does. Resolve against it first,
+        // or an episode whose streams live only under that id finds nothing here.
+        val lookupEpisode = bridgeEpisodeFor(target)
+        val bridgeEpisodeId = lookupEpisode.sourceStreamId?.takeIf { it.isNotBlank() }
         val streamType = if (bridgeEpisodeId != null) detailSourceCatalogType ?: "series" else "series"
         val ids = if (bridgeEpisodeId != null) {
           listOf(bridgeEpisodeId)
@@ -5466,7 +5479,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           streamLookupIds(detail).distinct()
             .map { "$it:${target.seasonNumber}:${target.episodeNumber}" }
         }
-        fetchStreamsForPlayback(streamType, ids, episode = target)
+        fetchStreamsForPlayback(streamType, ids, episode = lookupEpisode)
       },
       onSuccess = { streams ->
         val ranked = rankedProfileStreams(mediaStreamsOnly(streams, detail))
@@ -5525,9 +5538,11 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           .getOrElse { return@launchWork Result.failure(it) }
           .let { episodes -> if (direction > 0) episodes.minByOrNull { it.episodeNumber } else episodes.maxByOrNull { it.episodeNumber } }
           ?: return@launchWork Result.failure(IllegalStateException("No adjacent episode was found."))
-        // The details page plays a bridge episode by its own stream id; the player must do
-        // the same, or an episode whose streams live only under that id finds nothing here.
-        val bridgeEpisodeId = target.sourceStreamId?.takeIf { it.isNotBlank() }
+        // The episode lists the player reads (season browser, TMDB season fetch) carry no
+        // bridge stream id; the add-on's own episode list does. Resolve against it first,
+        // or an episode whose streams live only under that id finds nothing here.
+        val lookupEpisode = bridgeEpisodeFor(target)
+        val bridgeEpisodeId = lookupEpisode.sourceStreamId?.takeIf { it.isNotBlank() }
         val streamType = if (bridgeEpisodeId != null) detailSourceCatalogType ?: "series" else "series"
         val ids = if (bridgeEpisodeId != null) {
           listOf(bridgeEpisodeId)
@@ -5535,7 +5550,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           streamLookupIds(detail).distinct()
             .map { "$it:${target.seasonNumber}:${target.episodeNumber}" }
         }
-        fetchStreamsForPlayback(streamType, ids, episode = target).map { streams -> target to streams }
+        fetchStreamsForPlayback(streamType, ids, episode = lookupEpisode).map { streams -> target to streams }
       },
       onSuccess = { (target, streams) ->
         val ranked = rankedProfileStreams(mediaStreamsOnly(streams, detail))
@@ -26622,14 +26637,16 @@ private fun SettingsCommunityFooter() {}
 internal fun SettingsNavRow(icon: String, iconColor: Color, title: String, subtitle: String, value: String? = null, onClick: () -> Unit) {
   Row(modifier = Modifier.fillMaxWidth().clip(StreamDekRadius.cardShape).clickable(onClick = onClick).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
     SettingsIcon(icon, iconColor)
-    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+    Column(modifier = Modifier.weight(2f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
       Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
       SettingsSubtitle(subtitle)
     }
     value?.let {
-      // A long value must not squeeze the title to nothing: cap it and let it ellipsize,
-      // so the title keeps room even at a large font scale.
-      Text(it, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
+      // The title keeps twice the value's share of the row, so a long value can never
+      // squeeze it to nothing — not even on a narrow scaled screen, where a fixed cap
+      // alone still left the title one letter wide. Short values are unaffected: they
+      // take only what they need and the title keeps the rest.
+      Text(it, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).widthIn(max = 180.dp))
     }
     Icon(StreamDekSettingsIcons.Forward, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.34f))
   }
