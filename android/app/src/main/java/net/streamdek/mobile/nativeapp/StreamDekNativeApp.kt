@@ -5337,9 +5337,17 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           .getOrElse { return@launchWork Result.failure(it) }
           .minByOrNull { it.episodeNumber }
           ?: return@launchWork Result.failure(IllegalStateException("The next season has no playable episodes."))
-        val ids = streamLookupIds(detail).distinct()
-          .map { "$it:${nextEpisode.seasonNumber}:${nextEpisode.episodeNumber}" }
-        fetchStreamsForPlayback("series", ids, episode = nextEpisode).map { streams -> nextEpisode to streams }
+        // The details page plays a bridge episode by its own stream id; the player must do
+        // the same, or an episode whose streams live only under that id finds nothing here.
+        val bridgeEpisodeId = nextEpisode.sourceStreamId?.takeIf { it.isNotBlank() }
+        val streamType = if (bridgeEpisodeId != null) detailSourceCatalogType ?: "series" else "series"
+        val ids = if (bridgeEpisodeId != null) {
+          listOf(bridgeEpisodeId)
+        } else {
+          streamLookupIds(detail).distinct()
+            .map { "$it:${nextEpisode.seasonNumber}:${nextEpisode.episodeNumber}" }
+        }
+        fetchStreamsForPlayback(streamType, ids, episode = nextEpisode).map { streams -> nextEpisode to streams }
       },
       onSuccess = { (nextEpisode, streams) ->
         val ranked = rankedProfileStreams(mediaStreamsOnly(streams, detail))
@@ -5448,9 +5456,17 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
             ?: return@launchWork Result.failure(IllegalStateException(strings.getString(R.string.plex_title_unavailable)))
           return@launchWork Result.success(provider.streams(mediaServerRef, target.asMediaServerEpisode(), mediaServerPlaybackContext()))
         }
-        val ids = streamLookupIds(detail).distinct()
-          .map { "$it:${target.seasonNumber}:${target.episodeNumber}" }
-        fetchStreamsForPlayback("series", ids, episode = target)
+        // The details page plays a bridge episode by its own stream id; the player must do
+        // the same, or an episode whose streams live only under that id finds nothing here.
+        val bridgeEpisodeId = target.sourceStreamId?.takeIf { it.isNotBlank() }
+        val streamType = if (bridgeEpisodeId != null) detailSourceCatalogType ?: "series" else "series"
+        val ids = if (bridgeEpisodeId != null) {
+          listOf(bridgeEpisodeId)
+        } else {
+          streamLookupIds(detail).distinct()
+            .map { "$it:${target.seasonNumber}:${target.episodeNumber}" }
+        }
+        fetchStreamsForPlayback(streamType, ids, episode = target)
       },
       onSuccess = { streams ->
         val ranked = rankedProfileStreams(mediaStreamsOnly(streams, detail))
@@ -5509,9 +5525,17 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           .getOrElse { return@launchWork Result.failure(it) }
           .let { episodes -> if (direction > 0) episodes.minByOrNull { it.episodeNumber } else episodes.maxByOrNull { it.episodeNumber } }
           ?: return@launchWork Result.failure(IllegalStateException("No adjacent episode was found."))
-        val ids = streamLookupIds(detail).distinct()
-          .map { "$it:${target.seasonNumber}:${target.episodeNumber}" }
-        fetchStreamsForPlayback("series", ids, episode = target).map { streams -> target to streams }
+        // The details page plays a bridge episode by its own stream id; the player must do
+        // the same, or an episode whose streams live only under that id finds nothing here.
+        val bridgeEpisodeId = target.sourceStreamId?.takeIf { it.isNotBlank() }
+        val streamType = if (bridgeEpisodeId != null) detailSourceCatalogType ?: "series" else "series"
+        val ids = if (bridgeEpisodeId != null) {
+          listOf(bridgeEpisodeId)
+        } else {
+          streamLookupIds(detail).distinct()
+            .map { "$it:${target.seasonNumber}:${target.episodeNumber}" }
+        }
+        fetchStreamsForPlayback(streamType, ids, episode = target).map { streams -> target to streams }
       },
       onSuccess = { (target, streams) ->
         val ranked = rankedProfileStreams(mediaStreamsOnly(streams, detail))
@@ -15999,8 +16023,11 @@ private fun StreamDekNativeAppContent(
           // the player and the home grid — the three places a premium service can refuse a source.
           // One top-of-screen stack for both: the app notices first, the ready-to-watch card
           // right after, so the card never covers a notice.
+          // Upar hi center: top edge, horizontally centred. No fillMaxWidth here — it
+          // forces the column to the full screen width in landscape and defeats the 560dp
+          // cap, so the banner stretched into a wide bar instead of a centred card.
           Column(
-            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().widthIn(max = 560.dp),
+            modifier = Modifier.align(Alignment.TopCenter).widthIn(max = 560.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             AppNoticeStack(
@@ -26600,7 +26627,9 @@ internal fun SettingsNavRow(icon: String, iconColor: Color, title: String, subti
       SettingsSubtitle(subtitle)
     }
     value?.let {
-      Text(it, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+      // A long value must not squeeze the title to nothing: cap it and let it ellipsize,
+      // so the title keeps room even at a large font scale.
+      Text(it, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
     }
     Icon(StreamDekSettingsIcons.Forward, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.34f))
   }
