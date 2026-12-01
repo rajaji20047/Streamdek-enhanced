@@ -319,7 +319,10 @@ class FavouriteChannelStore(context: Context) {
           .put("sourceMediaType", item.sourceMediaType).put("sourceCatalogType", item.sourceCatalogType)
           .put("sourceCatalogId", item.sourceCatalogId)
           .put("sourceCatalogName", item.sourceCatalogName)
-          .put("directStreamUrl", item.directStreamUrl),
+          .put("directStreamUrl", item.directStreamUrl)
+          .put("requestHeaders", JSONObject(item.requestHeaders))
+          .put("drmLicenseType", item.drmLicenseType)
+          .put("drmClearKeys", JSONObject(item.drmClearKeys)),
       )
     }
     prefs.edit().putString(ownerKey, array.toString()).apply()
@@ -369,6 +372,9 @@ private fun parseFavouriteChannel(item: JSONObject): MediaItem = MediaItem(
   sourceCatalogId = item.optString("sourceCatalogId").takeIf { it.isNotBlank() && it != "null" },
   sourceCatalogName = item.optString("sourceCatalogName").takeIf { it.isNotBlank() && it != "null" },
   directStreamUrl = item.optString("directStreamUrl").takeIf { it.isNotBlank() && it != "null" },
+  requestHeaders = parseStringMap(item.optJSONObject("requestHeaders")),
+  drmLicenseType = item.optString("drmLicenseType").takeIf { it.isNotBlank() && it != "null" },
+  drmClearKeys = parseStringMap(item.optJSONObject("drmClearKeys")),
 )
 
 data class FavouriteChannelsEnvelope(val items: List<MediaItem>, val updatedAt: Long)
@@ -1670,7 +1676,10 @@ class StreamDekApiClient(context: Context? = null) {
             .put("sourceAddonId", item.sourceAddonId).put("sourceAddonName", item.sourceAddonName)
             .put("sourceMediaType", item.sourceMediaType).put("sourceCatalogType", item.sourceCatalogType).put("sourceCatalogId", item.sourceCatalogId)
             .put("sourceCatalogName", item.sourceCatalogName).put("directStreamUrl", item.directStreamUrl)
-            .put("requestHeaders", JSONObject(item.requestHeaders)).put("addedAt", item.addedAt).put("updatedAt", item.updatedAt))
+            .put("requestHeaders", JSONObject(item.requestHeaders))
+            .put("drmLicenseType", item.drmLicenseType)
+            .put("drmClearKeys", JSONObject(item.drmClearKeys))
+            .put("addedAt", item.addedAt).put("updatedAt", item.updatedAt))
         }
       }
       val request = Request.Builder()
@@ -2903,9 +2912,8 @@ class StreamDekApiClient(context: Context? = null) {
   ): Result<List<AddonStream>> =
     withContext(Dispatchers.IO) {
       runCatching {
-        val manifestUrl = addon.transportUrl ?: addon.manifestUrl ?: addon.url
+        val baseUrl = addonRequestBaseUrl(addon)
           ?: throw IllegalArgumentException("Addon transport URL is unavailable")
-        val baseUrl = manifestUrl.substringBeforeLast("/manifest.json", missingDelimiterValue = manifestUrl.trimEnd('/'))
         val streamType = type.trim()
         // Path segments need proper percent-encoding (spaces -> %20), not form/query
         // encoding (spaces -> "+"). Add-ons whose native ids contain spaces or other
@@ -5355,6 +5363,17 @@ private fun parseAddonStream(json: JSONObject): AddonStream =
       bingeGroup = optJSONObject("behaviorHints")?.optString("bingeGroup")?.ifBlank { null },
       requestHeaders = parseStreamRequestHeaders(optJSONObject("behaviorHints"), optJSONObject("headers")),
       source = optString("source").ifBlank { optString("provider") }.ifBlank { null },
+      subtitles = optJSONArray("subtitles")?.let { subs ->
+        buildList {
+          for (index in 0 until subs.length()) {
+            val sub = subs.optJSONObject(index) ?: continue
+            val subUrl = sub.optString("url").takeIf { it.isNotBlank() } ?: continue
+            val lang = sub.optString("lang").ifBlank { "und" }
+            val label = sub.optString("label").ifBlank { sub.optString("id") }.ifBlank { null }
+            add(StreamSubtitleTrack(lang = lang, url = subUrl, label = label))
+          }
+        }
+      }.orEmpty(),
       nzbUrl = optString("nzbUrl").ifBlank { null },
       nntpServers = buildList {
         val servers = optJSONArray("servers") ?: JSONArray()

@@ -72,7 +72,10 @@ internal object PluginCatalogSearch {
     index[providerName] = (items + index[providerName].orEmpty()).distinctBy { it.id }.take(INDEX_LIMIT_PER_PROVIDER)
   }
 
-  fun clearCache() = cache.clear()
+  fun clearCache() {
+    cache.clear()
+    capabilities.clear()
+  }
 
   /** One provider's matches for [query]: its own search when it has one, its indexed rows either way. */
   suspend fun searchProvider(provider: MainAPI, query: String, forceRefresh: Boolean = false): ProviderOutcome {
@@ -152,12 +155,12 @@ internal object PluginCatalogSearch {
 
   /** The paged overload first: it works for a provider that implemented either form of search. */
   private suspend fun nativeSearch(provider: MainAPI, query: String): List<MediaItem> = withContext(Dispatchers.IO) {
-    val paged: List<SearchResponse>? = try {
-      provider.search(query, 1)?.items
+    val paged = try {
+      provider.search(query, 1)
     } catch (_: NotImplementedError) {
       null
     }
-    val results = paged?.takeIf { it.isNotEmpty() } ?: provider.search(query).orEmpty()
+    val results = paged?.items ?: provider.search(query).orEmpty()
     val liveSource = CloudStreamProviderBridge.isLiveSource(provider.name)
     results.distinctBy { it.url }.map { result -> asSearchItem(provider.name, CloudStreamProviderBridge.toMediaItem(provider, result), liveSource || result.type == TvType.Live) }
   }

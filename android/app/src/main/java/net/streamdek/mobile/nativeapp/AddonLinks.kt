@@ -10,9 +10,13 @@ import java.net.URI
  * machine) — they need to be fetched directly from the phone instead.
  */
 internal fun isLocalNetworkHost(host: String): Boolean {
-  val value = host.trim().lowercase().removeSuffix(".")
+  val value = host.trim().lowercase().removeSurrounding("[", "]").removeSuffix(".")
   if (value.isEmpty()) return false
-  if (value == "localhost" || value == "10.0.2.2" || value.endsWith(".local")) return true
+  if (value == "localhost" || value == "::1" || value == "0:0:0:0:0:0:0:1" || value == "10.0.2.2" || value.endsWith(".local")) return true
+  if (value.contains(":")) {
+    val firstHextet = value.substringBefore(':').toIntOrNull(16) ?: return false
+    return (firstHextet and 0xfe00) == 0xfc00 || (firstHextet and 0xffc0) == 0xfe80
+  }
   val octets = value.split(".").mapNotNull { it.toIntOrNull() }
   if (octets.size != 4 || octets.any { it !in 0..255 }) return false
   val (a, b, _, _) = octets
@@ -21,6 +25,7 @@ internal fun isLocalNetworkHost(host: String): Boolean {
     a == 10 -> true // 10.0.0.0/8
     a == 192 && b == 168 -> true // 192.168.0.0/16
     a == 172 && b in 16..31 -> true // 172.16.0.0/12
+    a == 100 && b in 64..127 -> true // 100.64.0.0/10 (CGNAT / Tailscale)
     a == 169 && b == 254 -> true // link-local
     else -> false
   }

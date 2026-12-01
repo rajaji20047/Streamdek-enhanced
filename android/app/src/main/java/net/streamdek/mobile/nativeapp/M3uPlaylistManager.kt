@@ -143,11 +143,14 @@ object M3uPlaylistManager {
       )
       val items = streamAndParse(normalized, source.id, source.name, onProgress)
       require(items.isNotEmpty()) { "No playable items were found in that playlist." }
+      val latest = readAll()
+      require(latest.none { it.url.equals(normalized, ignoreCase = true) }) { "This playlist is already added." }
       val summarizedSource = source.copy(
+        position = latest.size,
         liveItemCount = items.count { it.sourceCatalogType != "movie" },
         vodItemCount = items.count { it.sourceCatalogType == "movie" },
       )
-      writeAll(existing + summarizedSource)
+      writeAll(latest + summarizedSource)
       onProgress(M3uLoadProgress("Loaded ${items.size.formattedM3uCount()} items from ${source.name}", 1f, items.size))
       M3uAddResult(summarizedSource, items.toM3uPlaylistItems())
     }

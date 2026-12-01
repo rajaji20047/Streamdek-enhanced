@@ -3,7 +3,12 @@ package net.streamdek.mobile.nativeapp
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -123,8 +128,11 @@ internal fun collectRepoPluginListUrls(
   fun walk(manifest: JSONObject, depth: Int) {
     listUrls += manifestUrlList(manifest.optJSONArray("pluginLists")).filterNot { !allowAdult && AdultContentFilter.isBlocked(it) }
     if (depth >= maxDepth) return
-    for (childUrl in manifestUrlList(manifest.optJSONArray("repos"))) {
-      if (!visited.add(childUrl) || (!allowAdult && AdultContentFilter.isBlocked(childUrl))) continue
+    for (rawChildUrl in manifestUrlList(manifest.optJSONArray("repos"))) {
+      val childUrl = normalizeCloudStreamRepoUrl(rawChildUrl)
+      if ((!childUrl.startsWith("http://") && !childUrl.startsWith("https://")) ||
+        !visited.add(childUrl) ||
+        (!allowAdult && AdultContentFilter.isBlocked(childUrl))) continue
       val childManifest = fetchManifest(childUrl) ?: continue
       walk(childManifest, depth + 1)
     }
@@ -183,7 +191,9 @@ class CloudStreamRepoManager(private val context: Context) {
   var allowAdultCollections: Boolean
     get() = prefs.getBoolean("allow_adult_collections", false)
     set(value) {
+      val changed = prefs.getBoolean("allow_adult_collections", false) != value
       prefs.edit().putBoolean("allow_adult_collections", value).apply()
+      if (changed) notifyProvidersChanged()
     }
 
   // Downloaded .cs3 files MUST live under the app-specific *external* files directory, not
@@ -200,10 +210,13 @@ class CloudStreamRepoManager(private val context: Context) {
     File(base, "cs3_plugins").apply { mkdirs() }
   }
 
+  private val stateLock = Any()
+  private val loadMutex = Mutex()
+
   // Which profile's collections are in play. Kept separate per profile the same way the JS plugin
   // collections, add-ons and M3U playlists are: one household member's sources should not appear
   // (or start scraping) under another's profile.
-  private var storageKey = LEGACY_STORAGE_KEY
+  @Volatile private var storageKey = LEGACY_STORAGE_KEY
 
   @Volatile var state: CsPluginState = load()
     private set
@@ -216,24 +229,45 @@ class CloudStreamRepoManager(private val context: Context) {
    * Callers follow this with [loadEnabledProviders] to bring the new profile's sources up.
    */
   fun selectProfileStorage(ownerKey: String) {
-    val nextKey = "state:$ownerKey"
-    if (nextKey == storageKey) return
-    state.providers.mapNotNull { it.installedFilePath }.distinct().forEach(CloudStreamPluginLoader::unload)
-    storageKey = nextKey
-    // Collections added before this was profile-scoped live under the old unscoped key. Hand them
-    // to the first profile that asks so an upgrade does not look like the collections were lost.
-    if (!prefs.contains(nextKey)) {
-      prefs.getString(LEGACY_STORAGE_KEY, null)?.let { legacy ->
-        prefs.edit().putString(nextKey, legacy).remove(LEGACY_STORAGE_KEY).apply()
+    val nextKey = "state:${ownerKey.ifBlank { "guest" }}"
+    val loadedState = synchronized(stateLock) {
+      if (nextKey == storageKey) return
+      CloudStreamProviderBridge.clearLoadCache()
+      state.providers.mapNotNull { it.installedFilePath }.distinct().forEach(CloudStreamPluginLoader::unload)
+      storageKey = nextKey
+      // Collections added before this was profile-scoped live under the old unscoped key. Hand them
+      // to the first profile that asks so an upgrade does not look like the collections were lost.
+      if (!prefs.contains(nextKey)) {
+        prefs.getString(LEGACY_STORAGE_KEY, null)?.let { legacy ->
+          prefs.edit().putString(nextKey, legacy).remove(LEGACY_STORAGE_KEY).apply()
+        }
       }
+      state = load()
+      state
     }
-    state = load()
     // The stores extensions keep their switches in belong to the device, not to a profile, so the
     // incoming profile's choices are written back into them before any of its extensions load.
-    applySourceSettings(state.sourceSettings)
+    applySourceSettings(loadedState.sourceSettings)
     // Never push this device's copy on switch before the account's plugin document is read;
     // notify loaded-provider listeners only.
     notifyProvidersChanged()
+  }
+
+  private fun isPathUsedInOtherProfile(path: String, currentStorageKey: String): Boolean {
+    for ((key, raw) in prefs.all) {
+      if (!key.startsWith("state:") || key == currentStorageKey) continue
+      val rawStr = raw as? String ?: continue
+      if (rawStr.contains(path)) return true
+    }
+    return false
+  }
+
+  private fun deleteUnusedPluginFile(path: String, currentStorageKey: String) {
+    if (state.providers.any { it.installedFilePath == path }) return
+    if (isPathUsedInOtherProfile(path, currentStorageKey)) return
+    runCatching {
+      File(path).apply { setWritable(true) }.delete()
+    }
   }
 
   /** How many sources one owner's collections hold, without switching to that owner. */
@@ -266,86 +300,129 @@ class CloudStreamRepoManager(private val context: Context) {
       // is an ordinary https URL, so normalise it before anything else rejects the scheme.
       val url = normalizeCloudStreamRepoUrl(rawUrl.trim())
       require(url.startsWith("http://") || url.startsWith("https://")) { "Enter a valid repo URL." }
-      require(state.repos.none { it.url.equals(url, ignoreCase = true) }) { "This collection is already installed." }
+      synchronized(stateLock) {
+        require(state.repos.none { it.url.equals(url, ignoreCase = true) }) { "This collection is already installed." }
+      }
       val (repo, providers) = fetchRepo(url)
-      state = state.copy(repos = state.repos + repo, providers = state.providers + providers)
-      save()
+      synchronized(stateLock) {
+        require(state.repos.none { it.url.equals(url, ignoreCase = true) }) { "This collection is already installed." }
+        state = state.copy(repos = state.repos + repo, providers = state.providers + providers)
+        save()
+      }
     }
   }
 
   suspend fun refreshRepo(url: String): Result<Unit> = withContext(Dispatchers.IO) {
     runCatching {
-      val previous = state.providers.filter { it.repoUrl == url }.associateBy { it.internalName }
       val (repo, freshProviders) = fetchRepo(url)
-      // Preserve which providers were enabled/downloaded — refreshing shouldn't silently
-      // re-disable something the user already turned on.
-      val merged = freshProviders.map { entry ->
-        val existing = previous[entry.internalName] ?: return@map entry
-        // A version bump means the downloaded .cs3 is stale. Unload and forget it so the next
-        // enable/startup pass fetches the new build instead of re-loading the old classes.
-        if (existing.version != entry.version) {
-          existing.installedFilePath?.let { path ->
-            CloudStreamPluginLoader.unload(path)
-            runCatching { File(path).delete() }
+      val pathsToClean = mutableListOf<String>()
+      var currentKey = storageKey
+      synchronized(stateLock) {
+        currentKey = storageKey
+        val previous = state.providers.filter { it.repoUrl == url }.associateBy { it.internalName }
+        // Preserve which providers were enabled/downloaded — refreshing shouldn't silently
+        // re-disable something the user already turned on.
+        val merged = freshProviders.map { entry ->
+          val existing = previous[entry.internalName] ?: return@map entry
+          // A version bump means the downloaded .cs3 is stale. Unload and forget it so the next
+          // enable/startup pass fetches the new build instead of re-loading the old classes.
+          if (existing.version != entry.version) {
+            existing.installedFilePath?.let { path ->
+              CloudStreamPluginLoader.unload(path)
+              pathsToClean += path
+            }
+            entry.copy(enabled = existing.enabled, installedFilePath = null)
+          } else {
+            entry.copy(enabled = existing.enabled, installedFilePath = existing.installedFilePath)
           }
-          entry.copy(enabled = existing.enabled, installedFilePath = null)
-        } else {
-          entry.copy(enabled = existing.enabled, installedFilePath = existing.installedFilePath)
         }
+        val existingRepo = state.repos.firstOrNull { it.url == url }
+        state = state.copy(
+          repos = state.repos.map { if (it.url == url) repo.copy(enabled = existingRepo?.enabled ?: true, favourite = existingRepo?.favourite ?: false) else it },
+          providers = state.providers.filterNot { it.repoUrl == url } + merged,
+        )
+        save()
       }
-      val existingRepo = state.repos.firstOrNull { it.url == url }
-      state = state.copy(
-        repos = state.repos.map { if (it.url == url) repo.copy(enabled = existingRepo?.enabled ?: true, favourite = existingRepo?.favourite ?: false) else it },
-        providers = state.providers.filterNot { it.repoUrl == url } + merged,
-      )
-      save()
+      pathsToClean.distinct().forEach { deleteUnusedPluginFile(it, currentKey) }
     }
   }
 
   fun removeRepo(url: String) {
-    state.providers.filter { it.repoUrl == url }.forEach { it.installedFilePath?.let(CloudStreamPluginLoader::unload) }
-    state = state.copy(repos = state.repos.filterNot { it.url == url }, providers = state.providers.filterNot { it.repoUrl == url })
-    save()
+    val (pathsToDelete, currentKey) = synchronized(stateLock) {
+      val removedPaths = state.providers.filter { it.repoUrl == url }.mapNotNull { it.installedFilePath }.distinct()
+      state = state.copy(repos = state.repos.filterNot { it.url == url }, providers = state.providers.filterNot { it.repoUrl == url })
+      val activePaths = state.providers.mapNotNull { it.installedFilePath }.toSet()
+      removedPaths.filterNot { it in activePaths }.forEach(CloudStreamPluginLoader::unload)
+      save()
+      removedPaths to storageKey
+    }
+    pathsToDelete.forEach { deleteUnusedPluginFile(it, currentKey) }
+    notifyProvidersChanged()
   }
 
   fun enableRepo(url: String, enabled: Boolean) {
-    state = state.copy(repos = state.repos.map { if (it.url == url) it.copy(enabled = enabled) else it })
-    if (!enabled) {
-      state.providers.filter { it.repoUrl == url && it.installedFilePath != null }.forEach { it.installedFilePath?.let(CloudStreamPluginLoader::unload) }
+    synchronized(stateLock) {
+      state = state.copy(repos = state.repos.map { if (it.url == url) it.copy(enabled = enabled) else it })
+      if (!enabled) {
+        val activePaths = state.providers.filter { it.enabled && it.repoUrl != url }.mapNotNull { it.installedFilePath }.toSet()
+        state.providers.filter { it.repoUrl == url && it.installedFilePath != null }
+          .mapNotNull { it.installedFilePath }
+          .distinct()
+          .filterNot { it in activePaths }
+          .forEach(CloudStreamPluginLoader::unload)
+      }
+      save()
     }
-    save()
+    notifyProvidersChanged()
   }
 
   fun toggleRepoFavourite(url: String) {
-    state = state.copy(repos = state.repos.map { if (it.url == url) it.copy(favourite = !it.favourite) else it })
-    save()
+    synchronized(stateLock) {
+      state = state.copy(repos = state.repos.map { if (it.url == url) it.copy(favourite = !it.favourite) else it })
+      save()
+    }
   }
 
   /** Downloads (if needed) and loads a single provider, or unloads it, on-device. */
   suspend fun setProviderEnabled(repoUrl: String, internalName: String, enabled: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
-    runCatching {
-      val entry = state.providers.firstOrNull { it.repoUrl == repoUrl && it.internalName == internalName }
-        ?: throw IllegalStateException("This source is no longer listed in its collection.")
-      if (!enabled) {
-        entry.installedFilePath?.let(CloudStreamPluginLoader::unload)
-        state = state.copy(providers = state.providers.map { if (it === entry) it.copy(enabled = false, loadError = null) else it })
-        save()
-        return@runCatching
-      }
-      val file = entry.installedFilePath?.let(::File)?.takeIf { it.exists() && it.length() > 0L } ?: downloadPlugin(entry)
-      CloudStreamPluginLoader.load(context.applicationContext, file)
-        .onFailure { failure ->
-          // A half-written or stale download is the usual cause; drop it so the next attempt refetches.
-          runCatching { file.delete() }
-          throw IllegalStateException(loadFailureMessage(entry.name, failure), failure)
+    loadMutex.withLock {
+      runCatching {
+        val entry = synchronized(stateLock) {
+          state.providers.firstOrNull { it.repoUrl == repoUrl && it.internalName == internalName }
+        } ?: throw IllegalStateException("This source is no longer listed in its collection.")
+        if (!enabled) {
+          synchronized(stateLock) {
+            val targetPath = entry.installedFilePath
+            state = state.copy(
+              providers = state.providers.map {
+                if (it.repoUrl == repoUrl && it.internalName == internalName) it.copy(enabled = false, loadError = null) else it
+              },
+            )
+            if (targetPath != null && state.providers.none { it.enabled && it.installedFilePath == targetPath }) {
+              CloudStreamPluginLoader.unload(targetPath)
+            }
+            save()
+          }
+          return@runCatching
         }
-      state = state.copy(
-        providers = state.providers.map {
-          if (it.repoUrl == repoUrl && it.internalName == internalName) it.copy(enabled = true, installedFilePath = file.absolutePath, loadError = null) else it
-        },
-      )
-      save()
-    }.also { notifyProvidersChanged() }
+        val file = entry.installedFilePath?.let(::File)?.takeIf { it.exists() && it.length() > 0L } ?: downloadPlugin(entry)
+        CloudStreamPluginLoader.load(context.applicationContext, file)
+          .onFailure { failure ->
+            if (failure is CancellationException) throw failure
+            // A half-written or stale download is the usual cause; drop it so the next attempt refetches.
+            runCatching { file.apply { setWritable(true) }.delete() }
+            throw IllegalStateException(loadFailureMessage(entry.name, failure), failure)
+          }
+        synchronized(stateLock) {
+          state = state.copy(
+            providers = state.providers.map {
+              if (it.repoUrl == repoUrl && it.internalName == internalName) it.copy(enabled = true, installedFilePath = file.absolutePath, loadError = null) else it
+            },
+          )
+          save()
+        }
+      }.also { notifyProvidersChanged() }
+    }
   }
 
   /**
@@ -367,49 +444,58 @@ class CloudStreamRepoManager(private val context: Context) {
    * silently leave every enabled source unable to answer.
    */
   suspend fun loadEnabledProviders(): Unit = withContext(Dispatchers.IO) {
-    val enabledRepos = state.repos.filter { it.enabled }.mapTo(mutableSetOf()) { it.url } - state.adultOnlyRepoUrls(allowAdultCollections)
-    val wanted = state.providers.filter { it.enabled && it.repoUrl in enabledRepos && !it.blockedBySafety(allowAdultCollections) }
-    val installedPaths = mutableMapOf<String, String>()
-    // Startup load failures used to be only a log line, leaving the provider shown as enabled
-    // with no error. They are recorded on the entry so the Extensions UI can show them.
-    val loadFailures = mutableMapOf<String, String>()
-    wanted.forEach { entry ->
-      val key = entry.repoUrl + "|" + entry.internalName
-      val file = entry.installedFilePath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
-        ?: runCatching { downloadPlugin(entry) }
+    loadMutex.withLock {
+      val snapshot = state
+      val enabledRepos = snapshot.repos.filter { it.enabled }.mapTo(mutableSetOf()) { it.url } - snapshot.adultOnlyRepoUrls(allowAdultCollections)
+      val wanted = snapshot.providers.filter { it.enabled && it.repoUrl in enabledRepos && !it.blockedBySafety(allowAdultCollections) }
+      val installedPaths = mutableMapOf<String, String>()
+      // Startup load failures used to be only a log line, leaving the provider shown as enabled
+      // with no error. They are recorded on the entry so the Extensions UI can show them.
+      val loadFailures = mutableMapOf<String, String>()
+      for (entry in wanted) {
+        currentCoroutineContext().ensureActive()
+        val key = entry.repoUrl + "|" + entry.internalName
+        val file = entry.installedFilePath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+          ?: runCatching { downloadPlugin(entry) }
+            .onFailure {
+              if (it is CancellationException) throw it
+              loadFailures[key] = loadFailureMessage(entry.name, it)
+              Log.w(TAG, "Could not fetch ${entry.name}", it)
+              InAppLogger.warn("Plugins/Repo", "Could not fetch ${entry.name}")
+            }
+            .getOrNull()
+          ?: continue
+        currentCoroutineContext().ensureActive()
+        CloudStreamPluginLoader.load(context.applicationContext, file)
+          .onSuccess { installedPaths[key] = file.absolutePath }
           .onFailure {
+            if (it is CancellationException) throw it
             loadFailures[key] = loadFailureMessage(entry.name, it)
-            Log.w(TAG, "Could not fetch ${entry.name}", it)
-            InAppLogger.warn("Plugins/Repo", "Could not fetch ${entry.name}")
+            Log.w(TAG, "Could not load ${entry.name}", it)
+            InAppLogger.warn("Plugins/Repo", "Could not load ${entry.name}")
           }
-          .getOrNull()
-        ?: return@forEach
-      CloudStreamPluginLoader.load(context.applicationContext, file)
-        .onSuccess { installedPaths[key] = file.absolutePath }
-        .onFailure {
-          loadFailures[key] = loadFailureMessage(entry.name, it)
-          Log.w(TAG, "Could not load ${entry.name}", it)
-          InAppLogger.warn("Plugins/Repo", "Could not load ${entry.name}")
+      }
+      // A source whose file had to be re-fetched here has no stored path yet, and activeProviders()
+      // resolves loaded providers *by* that path — without writing it back the plugin would be
+      // loaded in memory but invisible to every stream request.
+      synchronized(stateLock) {
+        val updatedProviders = state.providers.map { entry ->
+          val key = entry.repoUrl + "|" + entry.internalName
+          loadFailures[key]?.let { entry.copy(loadError = it) }
+            ?: installedPaths[key]?.let { entry.copy(installedFilePath = it, loadError = null) }
+            ?: entry.copy(loadError = null).takeIf { entry.loadError != null }
+            ?: entry
         }
+        if (updatedProviders != state.providers) {
+          state = state.copy(providers = updatedProviders)
+          persistLocal()
+        }
+      }
+      Log.i(TAG, "CloudStream sources ready: ${activeProviders().size} provider(s) from ${wanted.size} enabled source(s)")
+      InAppLogger.info("Plugins/Repo", "CloudStream sources ready: ${activeProviders().size} provider(s) from ${wanted.size} enabled source(s)")
+      notifyProvidersChanged()
+      recordObservedSourceSettings()
     }
-    // A source whose file had to be re-fetched here has no stored path yet, and activeProviders()
-    // resolves loaded providers *by* that path — without writing it back the plugin would be
-    // loaded in memory but invisible to every stream request.
-    val updatedProviders = state.providers.map { entry ->
-      val key = entry.repoUrl + "|" + entry.internalName
-      loadFailures[key]?.let { entry.copy(loadError = it) }
-        ?: installedPaths[key]?.let { entry.copy(installedFilePath = it, loadError = null) }
-        ?: entry.copy(loadError = null).takeIf { entry.loadError != null }
-        ?: entry
-    }
-    if (updatedProviders != state.providers) {
-      state = state.copy(providers = updatedProviders)
-      persistLocal()
-    }
-    Log.i(TAG, "CloudStream sources ready: ${activeProviders().size} provider(s) from ${wanted.size} enabled source(s)")
-    InAppLogger.info("Plugins/Repo", "CloudStream sources ready: ${activeProviders().size} provider(s) from ${wanted.size} enabled source(s)")
-    notifyProvidersChanged()
-    recordObservedSourceSettings()
   }
 
   /** The providers usable right now — loaded, and belonging to an enabled source in an enabled repo. */
@@ -478,9 +564,12 @@ class CloudStreamRepoManager(private val context: Context) {
     // Every listed plugin's declared types, blocked or not, so an adult-only collection is recognised
     // as one even though its plugins are all filtered out below.
     val allTvTypes = mutableListOf<List<String>>()
+    var reachedAnyList = false
     val providers = buildList {
       for (listUrl in pluginListUrls) {
-        val entries = runCatching { JSONArray(text(listUrl)) }.getOrDefault(JSONArray())
+        val rawList = runCatching { text(listUrl) }.getOrNull() ?: continue
+        reachedAnyList = true
+        val entries = runCatching { JSONArray(rawList) }.getOrDefault(JSONArray())
         for (j in 0 until entries.length()) {
           val item = entries.optJSONObject(j) ?: continue
           val internalName = item.optString("internalName").ifBlank { item.optString("name") }
@@ -514,6 +603,7 @@ class CloudStreamRepoManager(private val context: Context) {
       }
     }
     if (!allowAdultCollections) check(!isAdultOnlyCsRepo(url, name, manifest.optString("description"), allTvTypes)) { "CONTENT_SAFETY_BLOCKED" }
+    require(reachedAnyList) { "Could not reach any plugin list in this collection." }
     require(providers.isNotEmpty()) { "No providers found in that collection." }
     return CsRepo(url = url, name = name, description = manifest.optString("description").ifBlank { null }, iconUrl = manifest.optString("iconUrl").ifBlank { null }) to providers
   }
@@ -766,25 +856,41 @@ class CloudStreamRepoManager(private val context: Context) {
     val repos = root.optJSONArray("repos") ?: JSONArray()
     val providers = root.optJSONArray("providers") ?: JSONArray()
     return CsPluginState(
-      repos = List(repos.length()) {
-        repos.getJSONObject(it).run { CsRepo(getString("url"), getString("name"), optString("description").ifBlank { null }, optString("iconUrl").ifBlank { null }, optBoolean("enabled", true), optBoolean("favourite", false)) }
-      },
-      providers = List(providers.length()) { index ->
-        providers.getJSONObject(index).run {
-          val tvTypes = optJSONArray("tvTypes") ?: JSONArray()
-          CsProviderEntry(
-            repoUrl = getString("repoUrl"),
-            internalName = getString("internalName"),
-            name = getString("name"),
-            version = optInt("version", 0),
-            downloadUrl = getString("downloadUrl"),
-            tvTypes = List(tvTypes.length()) { i -> tvTypes.getString(i) },
-            language = optString("language").ifBlank { null },
-            description = optString("description").ifBlank { null },
-            enabled = optBoolean("enabled", false),
-            installedFilePath = optString("installedFilePath").ifBlank { null },
+      repos = (0 until repos.length()).mapNotNull { index ->
+        runCatching {
+          val obj = repos.optJSONObject(index) ?: return@mapNotNull null
+          val repoUrl = obj.optString("url").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+          val repoName = obj.optString("name").ifBlank { repoUrl }
+          CsRepo(
+            repoUrl,
+            repoName,
+            obj.optString("description").ifBlank { null },
+            obj.optString("iconUrl").ifBlank { null },
+            obj.optBoolean("enabled", true),
+            obj.optBoolean("favourite", false),
           )
-        }
+        }.getOrNull()
+      },
+      providers = (0 until providers.length()).mapNotNull { index ->
+        runCatching {
+          val obj = providers.optJSONObject(index) ?: return@mapNotNull null
+          val repoUrl = obj.optString("repoUrl").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+          val internalName = obj.optString("internalName").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+          val downloadUrl = obj.optString("downloadUrl").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+          val tvTypes = obj.optJSONArray("tvTypes") ?: JSONArray()
+          CsProviderEntry(
+            repoUrl = repoUrl,
+            internalName = internalName,
+            name = obj.optString("name").ifBlank { internalName },
+            version = obj.optInt("version", 0),
+            downloadUrl = downloadUrl,
+            tvTypes = (0 until tvTypes.length()).mapNotNull { i -> tvTypes.optString(i).takeIf { it.isNotBlank() } },
+            language = obj.optString("language").ifBlank { null },
+            description = obj.optString("description").ifBlank { null },
+            enabled = obj.optBoolean("enabled", false),
+            installedFilePath = obj.optString("installedFilePath").ifBlank { null },
+          )
+        }.getOrNull()
       },
       updatedAt = root.optLong("updatedAt", 0L),
     )
@@ -793,32 +899,7 @@ class CloudStreamRepoManager(private val context: Context) {
   private fun load(): CsPluginState = runCatching {
     val raw = prefs.getString(storageKey, null) ?: return CsPluginState()
     val root = JSONObject(raw)
-    val repos = root.optJSONArray("repos") ?: JSONArray()
-    val providers = root.optJSONArray("providers") ?: JSONArray()
-    CsPluginState(
-      repos = List(repos.length()) {
-        repos.getJSONObject(it).run { CsRepo(getString("url"), getString("name"), optString("description").ifBlank { null }, optString("iconUrl").ifBlank { null }, optBoolean("enabled", true), optBoolean("favourite", false)) }
-      },
-      providers = List(providers.length()) { index ->
-        providers.getJSONObject(index).run {
-          val tvTypes = optJSONArray("tvTypes") ?: JSONArray()
-          CsProviderEntry(
-            repoUrl = getString("repoUrl"),
-            internalName = getString("internalName"),
-            name = getString("name"),
-            version = optInt("version", 0),
-            downloadUrl = getString("downloadUrl"),
-            tvTypes = List(tvTypes.length()) { i -> tvTypes.getString(i) },
-            language = optString("language").ifBlank { null },
-            description = optString("description").ifBlank { null },
-            enabled = optBoolean("enabled", false),
-            installedFilePath = optString("installedFilePath").ifBlank { null },
-          )
-        }
-      },
-      updatedAt = root.optLong("updatedAt", 0L),
-      sourceSettings = parseCsSourceSettings(root.optJSONArray("sourceSettings")),
-    )
+    parseState(root).copy(sourceSettings = parseCsSourceSettings(root.optJSONArray("sourceSettings")))
   }.getOrDefault(CsPluginState())
 }
 

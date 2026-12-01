@@ -142,7 +142,23 @@ class SkyStreamPluginManager(private val context: Context) {
   private val homeCache = ConcurrentHashMap<String, Pair<Long, Map<String, List<JSONObject>>>>()
   private val homeInFlight = ConcurrentHashMap<String, Deferred<Map<String, List<JSONObject>>>>()
   private val probeLock = Mutex()
+  private val stateLock = Any()
+  private val failedHomeProbes = ConcurrentHashMap.newKeySet<String>()
   @Volatile private var adapters: Pair<String, List<MainAPI>>? = null
+
+  private val allowAdultCollections: Boolean
+    get() = CloudStreamPlugins.isInitialized && CloudStreamPlugins.manager.allowAdultCollections
+
+  private fun isBlockedSkyProvider(
+    repoUrl: String,
+    packageName: String,
+    name: String,
+    description: String?,
+    categories: List<String>,
+  ): Boolean {
+    if (allowAdultCollections) return false
+    return AdultContentFilter.isBlocked(repoUrl, packageName, name, description, *categories.toTypedArray())
+  }
 
   /**
    * [activeSources], worked out once per change rather than per call: it is asked for every card and
@@ -154,7 +170,7 @@ class SkyStreamPluginManager(private val context: Context) {
   private val configVersion = java.util.concurrent.atomic.AtomicInteger()
   private fun configChanged() { configVersion.incrementAndGet() }
 
-  private var storageKey = LEGACY_STORAGE_KEY
+  @Volatile private var storageKey = LEGACY_STORAGE_KEY
 
   @Volatile var state: SkyPluginState = load()
     private set
@@ -173,17 +189,39 @@ class SkyStreamPluginManager(private val context: Context) {
     }
   }
 
-  fun selectProfileStorage(ownerKey: String) {
-    val nextKey = "state:$ownerKey"
-    if (nextKey == storageKey) return
-    storageKey = nextKey
-    if (!prefs.contains(nextKey)) {
-      prefs.getString(LEGACY_STORAGE_KEY, null)?.let { legacy ->
-        prefs.edit().putString(nextKey, legacy).remove(LEGACY_STORAGE_KEY).apply()
-      }
+  private fun isPathUsedInOtherProfile(path: String, currentStorageKey: String): Boolean {
+    for ((key, raw) in prefs.all) {
+      if (!key.startsWith("state:") || key == currentStorageKey) continue
+      val rawStr = raw as? String ?: continue
+      if (rawStr.contains(path)) return true
     }
-    state = load()
-    configChanged()
+    return false
+  }
+
+  private fun deleteUnusedBundle(path: String, currentStorageKey: String) {
+    bundles.remove(path)
+    if (state.providers.any { it.installedFilePath == path }) return
+    if (isPathUsedInOtherProfile(path, currentStorageKey)) return
+    runCatching { File(path).delete() }
+  }
+
+  fun selectProfileStorage(ownerKey: String) {
+    val nextKey = "state:${ownerKey.ifBlank { "guest" }}"
+    synchronized(stateLock) {
+      if (nextKey == storageKey) return
+      storageKey = nextKey
+      if (!prefs.contains(nextKey)) {
+        prefs.getString(LEGACY_STORAGE_KEY, null)?.let { legacy ->
+          prefs.edit().putString(nextKey, legacy).remove(LEGACY_STORAGE_KEY).apply()
+        }
+      }
+      homeCache.clear()
+      failedHomeProbes.clear()
+      adapters = null
+      sourcesCache = null
+      state = load()
+      configChanged()
+    }
     // No onStateChanged here: that pushes this device's copy to the account, and on a profile
     // switch the account's copy has not been read yet — pushing first would overwrite changes made
     // on another device with whatever this one last had.
@@ -207,12 +245,28 @@ class SkyStreamPluginManager(private val context: Context) {
     if (fromKey == toKey) return false
     val incoming = prefs.getString(fromKey, null)?.takeIf { it.isNotBlank() && it != "{}" } ?: return false
     val merged = mergePluginStateDocuments(prefs.getString(toKey, null), incoming) ?: return false
-    val committed = prefs.edit().putString(toKey, merged).commit()
+    val editor = prefs.edit().putString(toKey, merged)
+    val fromSettingsPrefix = "settings:$fromKey:"
+    val toSettingsPrefix = "settings:$toKey:"
+    prefs.all.forEach { (key, value) ->
+      if (key.startsWith(fromSettingsPrefix) && value is String) {
+        val pkg = key.removePrefix(fromSettingsPrefix)
+        val destKey = toSettingsPrefix + pkg
+        if (!prefs.contains(destKey)) editor.putString(destKey, value)
+      }
+    }
+    val committed = editor.commit()
     // The running profile is the destination when a migration happens right after signing in, so
     // its sources have to come up now rather than at the next profile switch.
     if (committed && toKey == storageKey) {
-      state = load()
-      configChanged()
+      synchronized(stateLock) {
+        homeCache.clear()
+        failedHomeProbes.clear()
+        adapters = null
+        sourcesCache = null
+        state = load()
+        configChanged()
+      }
       onStateChanged?.invoke(state)
       notifyProvidersChanged()
       restoreEnabledBundles()
@@ -226,90 +280,136 @@ class SkyStreamPluginManager(private val context: Context) {
     runCatching {
       val url = normalizeCloudStreamRepoUrl(rawUrl.trim())
       require(url.startsWith("http://") || url.startsWith("https://")) { "Enter a valid repo URL." }
-      require(state.repos.none { it.url.equals(url, ignoreCase = true) }) { "This collection is already installed." }
+      synchronized(stateLock) {
+        require(state.repos.none { it.url.equals(url, ignoreCase = true) }) { "This collection is already installed." }
+      }
       val (repo, providers) = fetchRepo(url)
-      state = state.copy(repos = state.repos + repo, providers = state.providers + providers)
-      save()
+      synchronized(stateLock) {
+        require(state.repos.none { it.url.equals(url, ignoreCase = true) }) { "This collection is already installed." }
+        state = state.copy(repos = state.repos + repo, providers = state.providers + providers)
+        save()
+      }
     }
   }
 
   suspend fun refreshRepo(url: String): Result<Unit> = withContext(Dispatchers.IO) {
     runCatching {
-      val previous = state.providers.filter { it.repoUrl == url }.associateBy { it.packageName }
       val (repo, fresh) = fetchRepo(url)
-      val merged = fresh.map { entry ->
-        val existing = previous[entry.packageName] ?: return@map entry
-        // A version bump makes the cached bundle stale — drop it so the next enable refetches.
-        if (existing.version != entry.version) {
-          existing.installedFilePath?.let { path -> bundles.remove(path); runCatching { File(path).delete() } }
-          entry.copy(enabled = existing.enabled, installedFilePath = null)
-        } else {
-          entry.copy(enabled = existing.enabled, installedFilePath = existing.installedFilePath)
+      val pathsToClean = mutableListOf<String>()
+      var currentKey = storageKey
+      synchronized(stateLock) {
+        currentKey = storageKey
+        val previous = state.providers.filter { it.repoUrl == url }.associateBy { it.packageName }
+        val merged = fresh.map { entry ->
+          val existing = previous[entry.packageName] ?: return@map entry
+          // A version bump makes the cached bundle stale — drop it so the next enable refetches.
+          if (existing.version != entry.version) {
+            existing.installedFilePath?.let { path -> pathsToClean += path }
+            entry.copy(enabled = existing.enabled, installedFilePath = null)
+          } else {
+            entry.copy(enabled = existing.enabled, installedFilePath = existing.installedFilePath)
+          }
         }
+        val existingRepo = state.repos.firstOrNull { it.url == url }
+        state = state.copy(
+          repos = state.repos.map { if (it.url == url) repo.copy(enabled = existingRepo?.enabled ?: true, favourite = existingRepo?.favourite ?: false) else it },
+          providers = state.providers.filterNot { it.repoUrl == url } + merged,
+        )
+        homeCache.keys.removeIf { it.startsWith("$url|") }
+        failedHomeProbes.removeIf { it.startsWith("$url|") }
+        adapters = null
+        save()
       }
-      val existingRepo = state.repos.firstOrNull { it.url == url }
-      state = state.copy(
-        repos = state.repos.map { if (it.url == url) repo.copy(enabled = existingRepo?.enabled ?: true, favourite = existingRepo?.favourite ?: false) else it },
-        providers = state.providers.filterNot { it.repoUrl == url } + merged,
-      )
-      save()
+      pathsToClean.distinct().forEach { deleteUnusedBundle(it, currentKey) }
       // An updated plugin that stays switched on is fetched again and asked what it offers now.
       restoreEnabledBundles()
     }
   }
 
   fun removeRepo(url: String) {
-    state.providers.filter { it.repoUrl == url }.forEach { entry ->
-      entry.installedFilePath?.let { path -> bundles.remove(path); runCatching { File(path).delete() } }
+    val (pathsToDelete, currentKey) = synchronized(stateLock) {
+      val paths = state.providers.filter { it.repoUrl == url }.mapNotNull { it.installedFilePath }.distinct()
+      state = state.copy(
+        repos = state.repos.filterNot { it.url == url },
+        providers = state.providers.filterNot { it.repoUrl == url },
+      )
+      homeCache.keys.removeIf { it.startsWith("$url|") }
+      failedHomeProbes.removeIf { it.startsWith("$url|") }
+      adapters = null
+      save()
+      paths to storageKey
     }
-    state = state.copy(
-      repos = state.repos.filterNot { it.url == url },
-      providers = state.providers.filterNot { it.repoUrl == url },
-    )
-    save()
+    pathsToDelete.forEach { deleteUnusedBundle(it, currentKey) }
+    notifyProvidersChanged()
   }
 
   fun enableRepo(url: String, enabled: Boolean) {
-    state = state.copy(repos = state.repos.map { if (it.url == url) it.copy(enabled = enabled) else it })
-    save()
+    synchronized(stateLock) {
+      state = state.copy(repos = state.repos.map { if (it.url == url) it.copy(enabled = enabled) else it })
+      if (!enabled) {
+        homeCache.keys.removeIf { it.startsWith("$url|") }
+      }
+      failedHomeProbes.removeIf { it.startsWith("$url|") }
+      adapters = null
+      save()
+    }
+    notifyProvidersChanged()
     if (enabled) probeMissing()
   }
 
   fun toggleRepoFavourite(url: String) {
-    state = state.copy(repos = state.repos.map { if (it.url == url) it.copy(favourite = !it.favourite) else it })
-    save()
+    synchronized(stateLock) {
+      state = state.copy(repos = state.repos.map { if (it.url == url) it.copy(favourite = !it.favourite) else it })
+      save()
+    }
   }
 
   /** Downloads the bundle if needed, then marks the provider on (or off). */
   suspend fun setProviderEnabled(repoUrl: String, packageName: String, enabled: Boolean): Result<Unit> =
     withContext(Dispatchers.IO) {
       runCatching {
-        val entry = state.providers.firstOrNull { it.repoUrl == repoUrl && it.packageName == packageName }
-          ?: throw IllegalStateException("This source is no longer listed in its collection.")
+        val entry = synchronized(stateLock) {
+          state.providers.firstOrNull { it.repoUrl == repoUrl && it.packageName == packageName }
+        } ?: throw IllegalStateException("This source is no longer listed in its collection.")
         if (!enabled) {
-          state = state.copy(
-            providers = state.providers.map {
-              if (it.repoUrl == repoUrl && it.packageName == packageName) it.copy(enabled = false) else it
-            },
-          )
-          save()
+          synchronized(stateLock) {
+            state = state.copy(
+              providers = state.providers.map {
+                if (it.repoUrl == repoUrl && it.packageName == packageName) it.copy(enabled = false) else it
+              },
+            )
+            homeCache.keys.removeIf { it.startsWith("$repoUrl|$packageName") }
+            adapters = null
+            save()
+          }
+          notifyProvidersChanged()
           return@runCatching
         }
         val file = entry.installedFilePath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
           ?: downloadPlugin(entry)
         // Unpack once here so a bundle that is not really a .sky fails at the moment the user
         // turns it on, with a message about this file, rather than silently at stream time.
-        bundles[file.absolutePath] = readBundle(file)
-        state = state.copy(
-          providers = state.providers.map {
-            if (it.repoUrl == repoUrl && it.packageName == packageName) {
-              it.copy(enabled = true, installedFilePath = file.absolutePath)
-            } else {
-              it
-            }
-          },
-        )
-        save()
+        val bundle = runCatching { readBundle(file) }.getOrElse { failure ->
+          bundles.remove(file.absolutePath)
+          runCatching { file.delete() }
+          throw failure
+        }
+        bundles[file.absolutePath] = bundle
+        synchronized(stateLock) {
+          state = state.copy(
+            providers = state.providers.map {
+              if (it.repoUrl == repoUrl && it.packageName == packageName) {
+                it.copy(enabled = true, installedFilePath = file.absolutePath)
+              } else {
+                it
+              }
+            },
+          )
+          failedHomeProbes.removeIf { it.startsWith("$repoUrl|$packageName") }
+          adapters = null
+          save()
+        }
+        notifyProvidersChanged()
         // Its Home rows are named by what getHome() answers, so ask now rather than leave the
         // source with nothing to offer until something else happens to call it.
         probeMissing()
@@ -334,9 +434,12 @@ class SkyStreamPluginManager(private val context: Context) {
             ?.let { file -> (entry.repoUrl to entry.packageName) to file.absolutePath }
         }.toMap()
         if (paths.isNotEmpty()) {
-          state = state.copy(providers = state.providers.map { entry -> paths[entry.repoUrl to entry.packageName]?.let { entry.copy(installedFilePath = it) } ?: entry })
-          // Where this device keeps a file is not something to sync, nor a change to stamp.
-          persistLocal()
+          synchronized(stateLock) {
+            state = state.copy(providers = state.providers.map { entry -> paths[entry.repoUrl to entry.packageName]?.let { entry.copy(installedFilePath = it) } ?: entry })
+            adapters = null
+            // Where this device keeps a file is not something to sync, nor a change to stamp.
+            persistLocal()
+          }
           notifyProvidersChanged()
         }
       }
@@ -347,7 +450,8 @@ class SkyStreamPluginManager(private val context: Context) {
   /** Providers that are switched on, inside collections that are switched on. */
   fun activeProviders(): List<SkyProvider> {
     val enabledRepos = state.repos.filter { it.enabled }.associateBy { it.url }
-    return state.providers.filter { it.enabled && it.repoUrl in enabledRepos && !AdultContentFilter.isBlocked(it.repoUrl, it.packageName, it.name) }
+    return state.providers
+      .filter { it.enabled && it.repoUrl in enabledRepos && !isBlockedSkyProvider(it.repoUrl, it.packageName, it.name, it.description, it.categories) }
       .sortedWith(compareByDescending<SkyProvider> { enabledRepos[it.repoUrl]?.favourite == true }.thenBy { it.name.lowercase() })
   }
 
@@ -500,7 +604,11 @@ class SkyStreamPluginManager(private val context: Context) {
         activeProviders().forEach { provider ->
           if (prefs.contains(subProvidersKey(provider))) return@forEach
           val path = provider.installedFilePath ?: return@forEach
-          val base = SkySource(provider.repoUrl, provider.packageName, provider.name, null, null, "", provider.categories, "en", path, provider.version)
+          val manifestBaseUrl = bundleOrNull(path)?.manifestJson
+            ?.let { runCatching { JSONObject(it).optString("baseUrl") }.getOrNull() }
+            .orEmpty()
+          val savedBaseUrl = providerPreferences(provider.packageName)[ADDRESS_KEY]?.takeIf { it.isNotBlank() } ?: manifestBaseUrl
+          val base = SkySource(provider.repoUrl, provider.packageName, provider.name, null, null, savedBaseUrl, provider.categories, "en", path, provider.version)
           val subs = runCatching { call(base, "getProviders", emptyList(), SMALL_CALL_TIMEOUT_MS) }
             .onFailure {
               Log.d(TAG, "${provider.name} lists no sub-providers: ${it.message?.lineSequence()?.firstOrNull()}")
@@ -521,13 +629,11 @@ class SkyStreamPluginManager(private val context: Context) {
         // Sent without a new stamp: nothing the user chose has changed, so no other device needs
         // to take anything, but the account copy should carry what the portal needs to draw.
         if (learnt) onStateChanged?.invoke(state)
-        activeSources().filter { !prefs.contains("sections:${it.key}") }.forEach { source ->
+        activeSources().filter { !prefs.contains("sections:${it.key}") && it.key !in failedHomeProbes }.forEach { source ->
           runCatching { home(source) }.onFailure {
             Log.w(TAG, "${source.displayName} home could not be read: ${it.message}")
             InAppLogger.warn("Addons/SkyStream", "${source.displayName} home could not be read: ${it.message}")
-            // Remembered as empty so a source whose site is down is not asked again on every
-            // launch; a Home row asking for it later still retries and fills the list in.
-            prefs.edit().putString("sections:${source.key}", "[]").apply()
+            failedHomeProbes.add(source.key)
           }
         }
       }
@@ -736,8 +842,19 @@ class SkyStreamPluginManager(private val context: Context) {
     val root = runCatching { JSONObject(raw.orEmpty().ifBlank { "{}" }) }.getOrNull() ?: return false
     if (!root.has("repos") && !root.has("providers")) return false
     val incoming = runCatching { parseState(root) }.getOrNull() ?: return false
-    val localPaths = state.providers.associate { (it.repoUrl to it.packageName) to it.installedFilePath }
-    val merged = incoming.copy(providers = incoming.providers.map { it.copy(installedFilePath = localPaths[it.repoUrl to it.packageName]) })
+    val existingByKey = state.providers.associateBy { it.repoUrl to it.packageName }
+    val pathsToClean = mutableListOf<String>()
+    val merged = incoming.copy(
+      providers = incoming.providers.map { incomingProvider ->
+        val previous = existingByKey[incomingProvider.repoUrl to incomingProvider.packageName]
+        if (previous != null && previous.version != incomingProvider.version) {
+          previous.installedFilePath?.let { pathsToClean += it }
+          incomingProvider.copy(installedFilePath = null)
+        } else {
+          incomingProvider.copy(installedFilePath = previous?.installedFilePath)
+        }
+      },
+    )
     val editor = prefs.edit()
     var settingsChanged = false
     val providers = root.optJSONArray("providers") ?: JSONArray()
@@ -752,16 +869,19 @@ class SkyStreamPluginManager(private val context: Context) {
     }
     editor.apply()
     if (settingsChanged) configChanged()
-    if (merged.repos == state.repos && merged.providers == state.providers && !settingsChanged) return false
-    val kept = merged.providers.mapNotNull { it.installedFilePath }.toSet()
-    state.providers.mapNotNull { it.installedFilePath }.filterNot { it in kept }.forEach { path ->
-      bundles.remove(path)
-      runCatching { File(path).delete() }
+    val currentKey = synchronized(stateLock) {
+      if (merged.repos == state.repos && merged.providers == state.providers && !settingsChanged) return false
+      val kept = merged.providers.mapNotNull { it.installedFilePath }.toSet()
+      state.providers.mapNotNull { it.installedFilePath }.filterNot { it in kept }.forEach { pathsToClean += it }
+      homeCache.clear()
+      failedHomeProbes.clear()
+      adapters = null
+      sourcesCache = null
+      state = merged
+      persistLocal()
+      storageKey
     }
-    homeCache.clear()
-    adapters = null
-    state = merged
-    persistLocal()
+    pathsToClean.distinct().forEach { deleteUnusedBundle(it, currentKey) }
     notifyProvidersChanged()
     restoreEnabledBundles()
     return true
@@ -770,9 +890,11 @@ class SkyStreamPluginManager(private val context: Context) {
   // ── Fetching ───────────────────────────────────────────────────────────────────────────────
 
   private fun fetchRepo(url: String): Pair<SkyRepo, List<SkyProvider>> {
+    val allowAdult = allowAdultCollections
+    if (!allowAdult) check(!AdultContentFilter.isBlocked(url)) { "CONTENT_SAFETY_BLOCKED" }
     val manifest = JSONObject(text(url))
     val name = manifest.optString("name").ifBlank { "SkyStream collection" }
-    val pluginListUrls = collectRepoPluginListUrls(url, manifest) { childUrl ->
+    val pluginListUrls = collectRepoPluginListUrls(url, manifest, allowAdult = allowAdult) { childUrl ->
       runCatching { JSONObject(text(childUrl)) }
         .onFailure {
           Log.w(TAG, "Skipping unreachable repo $childUrl inside $url", it)
@@ -784,9 +906,12 @@ class SkyStreamPluginManager(private val context: Context) {
 
     val seen = mutableSetOf<String>()
     var sawNonSkyEntry = false
+    var reachedAnyList = false
     val providers = buildList {
       for (listUrl in pluginListUrls) {
-        val entries = runCatching { JSONArray(text(listUrl)) }.getOrDefault(JSONArray())
+        val rawList = runCatching { text(listUrl) }.getOrNull() ?: continue
+        reachedAnyList = true
+        val entries = runCatching { JSONArray(rawList) }.getOrDefault(JSONArray())
         for (index in 0 until entries.length()) {
           val item = entries.optJSONObject(index) ?: continue
           val downloadUrl = item.optString("url").trim()
@@ -797,15 +922,19 @@ class SkyStreamPluginManager(private val context: Context) {
           }
           val packageName = item.optString("packageName").ifBlank { item.optString("name") }.trim()
           if (packageName.isEmpty() || !seen.add(packageName)) continue
+          val providerName = item.optString("name").ifBlank { packageName }
+          val description = item.optString("description").ifBlank { null }
+          val categories = stringArray(item.optJSONArray("categories"))
+          if (isBlockedSkyProvider(url, packageName, providerName, description, categories)) continue
           add(
             SkyProvider(
               repoUrl = url,
               packageName = packageName,
-              name = item.optString("name").ifBlank { packageName },
+              name = providerName,
               version = item.optInt("version", 0),
               downloadUrl = downloadUrl,
-              description = item.optString("description").ifBlank { null },
-              categories = stringArray(item.optJSONArray("categories")),
+              description = description,
+              categories = categories,
               enabled = false,
               domains = skyDomains(item.optJSONArray("domains")),
               authors = stringArray(item.optJSONArray("authors")),
@@ -815,6 +944,7 @@ class SkyStreamPluginManager(private val context: Context) {
         }
       }
     }
+    require(reachedAnyList) { "Could not reach any plugin list in that collection." }
     if (providers.isEmpty()) {
       throw NotASkyStreamRepo(
         if (sawNonSkyEntry) "That collection does not publish SkyStream (.sky) sources."

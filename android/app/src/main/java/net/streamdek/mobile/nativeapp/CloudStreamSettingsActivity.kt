@@ -184,7 +184,7 @@ class CloudStreamSettingsActivity : AppCompatActivity() {
    * the plugin's behalf, so its "restart the app to apply" prompt never appears.
    */
   override fun getSharedPreferences(name: String?, mode: Int): android.content.SharedPreferences {
-    CloudStreamSourcePrefs.noteOpened(this, name)
+    CloudStreamSourcePrefs.noteOpened(this, name, pluginPath)
     return super.getSharedPreferences(name, mode)
   }
 
@@ -416,6 +416,7 @@ class CloudStreamSettingsActivity : AppCompatActivity() {
             changed = true
             refreshMirror()
           },
+          enabled = part.view.isEnabled,
           label = part.label.takeIf { it.isNotBlank() }?.let { label -> { Text(label) } },
           visualTransformation = if (part.password) PasswordVisualTransformation() else VisualTransformation.None,
           singleLine = true,

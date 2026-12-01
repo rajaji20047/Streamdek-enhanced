@@ -663,15 +663,26 @@ internal object UserSubtitleSourceStore {
   private fun sourcesKey(ownerKey: String): String = "$SOURCES_KEY:$ownerKey"
 
   fun load(context: Context, ownerKey: String): List<UserSubtitleSource> = runCatching {
-    val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(sourcesKey(ownerKey), null)
-      ?: context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(SOURCES_KEY, "[]").orEmpty()
+    val durable = context.durableSettingsPreferences(PREFS_NAME)
+    val scopedKey = sourcesKey(ownerKey)
+    if (!durable.contains(scopedKey)) {
+      val legacyPlain = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(scopedKey, null)
+        ?: durable.getString(SOURCES_KEY, null)
+        ?: context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(SOURCES_KEY, null)
+      if (!legacyPlain.isNullOrBlank()) {
+        durable.edit().putString(scopedKey, legacyPlain).remove(SOURCES_KEY).apply()
+      }
+    }
+    val raw = durable.getString(scopedKey, "[]").orEmpty()
     val array = JSONArray(raw)
-    List(array.length()) { index ->
-      val item = array.getJSONObject(index)
+    (0 until array.length()).mapNotNull { index ->
+      val item = array.optJSONObject(index) ?: return@mapNotNull null
+      val id = item.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+      val baseUrl = item.optString("baseUrl").takeIf { it.isNotBlank() } ?: return@mapNotNull null
       UserSubtitleSource(
-        id = item.getString("id"),
-        name = item.getString("name"),
-        baseUrl = item.getString("baseUrl"),
+        id = id,
+        name = item.optString("name").ifBlank { baseUrl },
+        baseUrl = baseUrl,
         enabled = item.optBoolean("enabled", true),
       )
     }
@@ -3299,6 +3310,18 @@ private fun addonStreamToJson(stream: AddonStream): JSONObject = JSONObject()
   .put("size", stream.size)
   .put("cachedBy", JSONArray(stream.cachedBy))
   .put("bingeGroup", stream.bingeGroup)
+  .put("nzbUrl", stream.nzbUrl)
+  .put("nntpServers", JSONArray(stream.nntpServers))
+  .put("sources", JSONArray(stream.sources))
+  .put("drmLicenseType", stream.drmLicenseType)
+  .put("drmLicenseUrl", stream.drmLicenseUrl)
+  .put("drmClearKeys", JSONObject(stream.drmClearKeys))
+  .put("drmKeyRequestProperties", JSONObject(stream.drmKeyRequestProperties))
+  .put("subtitles", JSONArray().apply {
+    stream.subtitles.forEach { sub ->
+      put(JSONObject().put("lang", sub.lang).put("url", sub.url).put("label", sub.label))
+    }
+  })
   // A media server's credentials are sent at request time and never written down with a stream.
   .put("requestHeaders", JSONObject(withoutMediaServerHeaders(stream.requestHeaders)))
 
@@ -3317,6 +3340,28 @@ private fun parseAddonStreamJson(json: JSONObject): AddonStream = AddonStream(
   bingeGroup = json.optString("bingeGroup").ifBlank { null },
   requestHeaders = json.optJSONObject("requestHeaders")?.toStringMap().orEmpty(),
   source = json.optString("source").ifBlank { null },
+  nzbUrl = json.optString("nzbUrl").ifBlank { null },
+  nntpServers = json.optJSONArray("nntpServers")?.let { arr ->
+    List(arr.length()) { arr.optString(it).trim() }.filter { it.isNotBlank() }
+  }.orEmpty(),
+  sources = json.optJSONArray("sources")?.let { arr ->
+    List(arr.length()) { arr.optString(it).trim() }.filter { it.isNotBlank() }
+  }.orEmpty(),
+  drmLicenseType = json.optString("drmLicenseType").ifBlank { null },
+  drmLicenseUrl = json.optString("drmLicenseUrl").ifBlank { null },
+  drmClearKeys = json.optJSONObject("drmClearKeys")?.toStringMap().orEmpty(),
+  drmKeyRequestProperties = json.optJSONObject("drmKeyRequestProperties")?.toStringMap().orEmpty(),
+  subtitles = json.optJSONArray("subtitles")?.let { arr ->
+    (0 until arr.length()).mapNotNull { index ->
+      val item = arr.optJSONObject(index) ?: return@mapNotNull null
+      val url = item.optString("url").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+      StreamSubtitleTrack(
+        lang = item.optString("lang").ifBlank { "und" },
+        url = url,
+        label = item.optString("label").ifBlank { null },
+      )
+    }
+  }.orEmpty(),
   cachedBy = json.optJSONArray("cachedBy")?.let { source ->
     buildList {
       for (index in 0 until source.length()) {
@@ -3628,8 +3673,15 @@ internal fun homeCatalogRowMatchKey(id: String): String {
 }
 
 /** The add-on a saved row came from, or null when the row is a built-in one. */
-internal fun homeCatalogRowAddonId(id: String): String? =
-  if (id.startsWith("addon:")) id.split(":").getOrNull(1)?.takeIf { it.isNotBlank() } else null
+internal fun homeCatalogRowAddonId(id: String): String? {
+  if (!id.startsWith("addon:")) return null
+  val parts = id.split(":")
+  return if (parts.getOrNull(1) == "local") {
+    parts.getOrNull(2)?.takeIf { it.isNotBlank() }?.let { "local:$it" }
+  } else {
+    parts.getOrNull(1)?.takeIf { it.isNotBlank() }
+  }
+}
 
 /**
  * Whether a Home section is a source of *channels* rather than of titles.
@@ -3673,7 +3725,9 @@ internal val liveCatalogTypes = setOf("tv", "channel", "live", "iptv", "sport", 
 
 private fun isLiveHomeCatalogRowId(id: String): Boolean {
   if (!id.startsWith("addon:")) return false
-  val rawType = id.split(":").getOrNull(2)?.lowercase().orEmpty()
+  val parts = id.split(":")
+  val typeIndex = if (parts.getOrNull(1) == "local") 3 else 2
+  val rawType = parts.getOrNull(typeIndex)?.lowercase().orEmpty()
   return rawType in liveCatalogTypes
 }
 
@@ -5571,7 +5625,6 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         Log.w("StreamDekPlayback", "Background next-episode sourcing failed", it)
         InAppLogger.warn("Player/Playback", "Background next-episode sourcing failed" + " — " + it?.javaClass?.simpleName)
       }
-      InAppLogger.warn("Player/Playback", "Background next-episode sourcing failed")
       preparingNextEpisode = false
     }
   }
@@ -7379,13 +7432,12 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   }
 
   private fun streamLookupIds(detail: MediaDetail): List<String> {
-    // Local add-on items keep detail.id as the TMDB id (for season/rating/Trakt calls) once
-    // enrichment succeeds, but the add-on's own /stream endpoint needs its own canonical id --
-    // tracked separately since it can differ completely from whatever TMDB resolved to.
-    detailLocalStreamId?.takeIf { it.isNotBlank() }?.let { return listOf(it) }
     val imdbId = detail.imdbId?.let { Regex("tt\\d+", RegexOption.IGNORE_CASE).find(it)?.value }
-    return listOfNotNull(imdbId ?: detail.id.takeIf(String::isNotBlank)) +
-      listOfNotNull(detailAddonMetaId?.takeIf { it.isNotBlank() })
+    return listOfNotNull(
+      imdbId ?: detail.id.takeIf(String::isNotBlank),
+      detailLocalStreamId?.takeIf { it.isNotBlank() },
+      detailAddonMetaId?.takeIf { it.isNotBlank() },
+    ).distinct()
   }
 
   /**
@@ -7453,7 +7505,6 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           Log.w("StreamDekCloudStream", "$label streams failed for ${detail.title}", it)
           InAppLogger.warn("Plugins/CloudStream", "$label streams failed for ${detail.title}" + " — " + it?.javaClass?.simpleName)
         }
-        InAppLogger.warn("Streams/Resolver", "$label streams failed for ${detail.title}")
         if (generation != streamRequestGeneration) return@launch
         val streams = outcome.getOrDefault(emptyList())
         uiState = uiState.copy(
@@ -7686,7 +7737,6 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     val skyStreamSourceCount = if (skyStreamProviders.isEmpty()) 0 else 1
     // Plex and Jellyfin copies of this same title, asked beside the add-ons; see MediaServerSourceMatch.kt.
     val serverProviders = catalogueMediaServerProviders(detail, episode)
-    val totalSources = addonRequests.size + pluginSourceCount + cloudStreamSourceCount + skyStreamSourceCount + serverProviders.size
     val generation = ++streamRequestGeneration
     val merged = linkedMapOf<String, AddonStream>()
     val requestGate = Semaphore(8)
@@ -7696,21 +7746,29 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     // rather than only how many. Add-ons are named once however many ids they are asked about —
     // "PenguPlay" twice in a status line describes nothing.
     val pendingSourceNames = linkedMapOf<String, Int>()
+    val succeededSourceNames = linkedSetOf<String>()
+    val anyFailureSourceNames = linkedSetOf<String>()
     val failedSourceNames = linkedSetOf<String>()
     fun beginSource(label: String) {
       pendingSourceNames[label] = (pendingSourceNames[label] ?: 0) + 1
     }
     fun endSource(label: String, failed: Boolean) {
+      if (failed) anyFailureSourceNames += label else succeededSourceNames += label
       val outstanding = (pendingSourceNames[label] ?: 0) - 1
-      if (outstanding <= 0) pendingSourceNames.remove(label) else pendingSourceNames[label] = outstanding
-      if (failed) failedSourceNames += label
-      completedSources += 1
+      if (outstanding <= 0) {
+        pendingSourceNames.remove(label)
+        completedSources += 1
+        if (label in anyFailureSourceNames && label !in succeededSourceNames) failedSourceNames += label else failedSourceNames -= label
+      } else {
+        pendingSourceNames[label] = outstanding
+      }
     }
     if (pluginSourceCount > 0) beginSource(PLUGIN_SOURCE_LABEL)
     if (skyStreamSourceCount > 0) beginSource(SKYSTREAM_SOURCE_LABEL)
     if (cloudStreamSourceCount > 0) beginSource(CLOUDSTREAM_SOURCE_LABEL)
     addonRequests.forEach { (addon, _, _) -> beginSource(addon.manifest.name.ifBlank { addon.id }) }
     serverProviders.forEach { beginSource(it.label) }
+    val totalSources = pendingSourceNames.size
 
     // A re-run over results that are already on screen is a refresh, not a fresh search, so the
     // list stays put until the new one has something to put in its place. Blanking it first threw
@@ -7793,7 +7851,6 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
             Log.w("StreamDekPlugins", "Plugin providers failed for ${detail.id}", it)
             InAppLogger.warn("App", "Plugin providers failed for ${detail.id}" + " — " + it?.javaClass?.simpleName)
           }
-          InAppLogger.warn("Plugins/CloudStream", "Plugin providers failed for ${detail.id}")
           endSource(PLUGIN_SOURCE_LABEL, outcome.isFailure)
           publish()
         }
@@ -7844,7 +7901,6 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
             Log.w("StreamDekCloudStream", "$label providers failed for $cloudStreamTitle", it)
             InAppLogger.warn("Plugins/CloudStream", "$label providers failed for $cloudStreamTitle" + " — " + it?.javaClass?.simpleName)
           }
-          InAppLogger.warn("Plugins/CloudStream", "$label providers failed for $cloudStreamTitle")
           endSource(label, outcome.isFailure)
           publish()
         }
@@ -7860,7 +7916,6 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
               Log.w("StreamDekMediaServer", "${provider.label} sources failed for ${detail.id}", it)
               InAppLogger.warn("App", "${provider.label} sources failed for ${detail.id}" + " — " + it?.javaClass?.simpleName)
             }
-            InAppLogger.warn("Network/MediaServers", "${provider.label} sources failed for ${detail.id}")
           outcome.getOrNull()?.forEach { stream -> merged.putIfAbsent(streamKey(stream), stream) }
           endSource(provider.label, outcome.isFailure)
           publish()
@@ -7884,9 +7939,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       viewModelScope.launch {
         // The aggregate endpoint fans out across every installed add-on, so it is
         // skipped for live channels — those are served only by live-capable add-ons.
-        if (merged.isEmpty() && !uiState.detailIsLive) {
+        if (merged.isEmpty() && !uiState.detailIsLive && uiState.serverSideStreamsEnabled) {
           val fallback = mutableListOf<AddonStream>()
-          for (id in candidates) {
+          for (id in candidates.filter { it.length <= 191 }) {
             apiClient.fetchStreams(uiState.session, type, id, uiState.activeProfileId, detailCorrelationId)
               .onSuccess { fallback += it }
               .onFailure { lastError = it }
@@ -8128,7 +8183,15 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           val pluginType = if (type == "series") "tv" else type
           val pluginCandidate = candidates.firstOrNull()?.substringBefore(":").orEmpty()
           val pluginId = apiClient.resolvePluginMediaId(pluginType, pluginCandidate)
-          StreamDekPlugins.manager.streams(pluginId, pluginType, null, null)
+          val epRef = episode?.let { it.seasonNumber to it.episodeNumber }
+            ?: candidates.firstNotNullOfOrNull { candidate ->
+              candidate.split(':').takeIf { it.size >= 3 }?.let { parts ->
+                val seasonNum = parts[parts.size - 2].toIntOrNull()
+                val episodeNum = parts[parts.size - 1].toIntOrNull()
+                if (seasonNum != null && episodeNum != null) seasonNum to episodeNum else null
+              }
+            }
+          StreamDekPlugins.manager.streams(pluginId, pluginType, epRef?.first, epRef?.second)
         }.getOrDefault(emptyList())
       }
     } else null
@@ -8143,8 +8206,8 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     }
 
     // The aggregate endpoint spans every add-on, so live channels never use it.
-    if (merged.isEmpty() && !live) {
-      for (id in candidates) {
+    if (merged.isEmpty() && !live && uiState.serverSideStreamsEnabled) {
+      for (id in candidates.filter { it.length <= 191 }) {
         apiClient.fetchStreams(uiState.session, type, id, uiState.activeProfileId, detailCorrelationId)
           .onSuccess { streams -> merged += streams }
           .onFailure { lastError = it }
@@ -8199,7 +8262,6 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       Log.w("StreamDekCloudStream", "CloudStream providers failed for $title", it)
       InAppLogger.warn("Plugins/CloudStream", "CloudStream providers failed for $title" + " — " + it?.javaClass?.simpleName)
     }.getOrDefault(emptyList())
-    InAppLogger.warn("Plugins/CloudStream", "CloudStream providers failed for $title")
   }
 
   /**
@@ -8441,7 +8503,6 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         Log.w("StreamDekMediaServer", "Could not record played stream for ${ref.serverId}", it)
         InAppLogger.warn("App", "Could not record played stream for ${ref.serverId}" + " — " + it?.javaClass?.simpleName)
       }
-      InAppLogger.warn("Network/MediaServers", "Could not record played stream for ${ref.serverId}")
   }
 
   fun playStream(
@@ -8832,7 +8893,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
             }
           }
           uiState.detailIsLive && detailSourceAddonId != null -> {
-            val addon = uiState.addons.firstOrNull { it.id == detailSourceAddonId }
+            val addon = uiState.addons.firstOrNull { it.id == detailSourceAddonId && it.enabled }
               ?: return@launchWork Result.failure(IllegalStateException("The live addon is no longer enabled."))
             val mediaId = detail.id.takeIf { it.isNotBlank() }
               ?: return@launchWork Result.failure(IllegalStateException("This channel has no stream identifier."))
@@ -9204,7 +9265,15 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         // (5s for an unreachable LAN add-on), and every screen waiting on addonsLoading waited
         // with it. Now the re-fetch runs behind the list: the stored manifests are what the
         // list reads, and the refresh only waits on the backend.
-        viewModelScope.launch { runCatching { LocalAddonManager.refreshAll() } }
+        viewModelScope.launch {
+          runCatching { LocalAddonManager.refreshAll() }
+          withContext(Dispatchers.Main.immediate) {
+            if (generation == addonMutationGeneration && uiState.activeProfileId == profileId && !uiState.addonsLoading) {
+              val currentBackend = uiState.addons.filterNot { LocalAddonManager.isLocalAddonId(it.id) }
+              publishAddonList(currentBackend, homeLoadSilent = true)
+            }
+          }
+        }
         apiClient.fetchAddons(session, profileId)
       },
       onSuccess = { addons ->
@@ -14182,6 +14251,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
     // only on the profile has nothing stored for it yet.
     activeProfile?.audioLanguage?.takeIf { it.isNotBlank() }?.let(appSettingsStore::seedPreferredAudioLanguage)
     uiState = appSettingsStore.applyTo(uiState.copy(
+      addons = emptyList(),
       mergedWatchlist = loadLocalWatchlist(),
       favouriteChannels = loadLocalFavouriteChannels(),
       localContinueWatching = loadLocalContinueWatching(),
@@ -14277,7 +14347,10 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       // Pressing refresh while signed out should say why rather than appear to do nothing.
       if (manual) uiState = uiState.copy(pluginsLoading = false, infoMessage = strings.getString(R.string.notice_sign_in_plugins))
       // Still switched, but not here: see below.
-      viewModelScope.launch(Dispatchers.IO) { StreamDekPlugins.manager.selectProfileStorage(ownerKey) }
+      viewModelScope.launch(Dispatchers.IO) {
+        StreamDekPlugins.manager.selectProfileStorage(ownerKey)
+        if (SkyStreamPlugins.isInitialized) SkyStreamPlugins.manager.selectProfileStorage(ownerKey)
+      }
       return
     }
     pluginRefreshJob?.cancel()
@@ -14287,7 +14360,10 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       // every installed source's script included — and on a phone with a few collections that
       // measured close to 400ms, all of it inside the tap on a profile, which froze the hand-off
       // to Home before it had started.
-      withContext(Dispatchers.IO) { StreamDekPlugins.manager.selectProfileStorage(ownerKey) }
+      withContext(Dispatchers.IO) {
+        StreamDekPlugins.manager.selectProfileStorage(ownerKey)
+        if (SkyStreamPlugins.isInitialized) SkyStreamPlugins.manager.selectProfileStorage(ownerKey)
+      }
       if (activeOwnerKey() != ownerKey) return@launch
       // Local persisted managers remain the source for a previously interrupted upload.
       // Recover before a cloud read can replace their unsent changes.
@@ -14396,7 +14472,6 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
           Log.w("StreamDekCloudStream", "Could not bring up synced CloudStream sources", it)
           InAppLogger.warn("Plugins/CloudStream", "Could not bring up synced CloudStream sources" + " — " + it?.javaClass?.simpleName)
         }
-        InAppLogger.warn("Plugins/CloudStream", "Could not bring up synced CloudStream sources")
     }
   }
 
@@ -14421,7 +14496,6 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
             Log.w("StreamDekSkyStream", "Could not take synced SkyStream collections", it)
             InAppLogger.warn("Addons/SkyStream", "Could not take synced SkyStream collections" + " — " + it?.javaClass?.simpleName)
           }
-          InAppLogger.warn("Addons/SkyStream", "Could not take synced SkyStream collections")
       }
       localAt > incomingAt -> syncActiveProfilePlugins()
     }
@@ -14447,7 +14521,6 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
             Log.w("StreamDekCloudStream", "Could not reload sources after a switch changed elsewhere", it)
             InAppLogger.warn("Plugins/CloudStream", "Could not reload sources after a switch changed elsewhere" + " — " + it?.javaClass?.simpleName)
           }
-          InAppLogger.warn("Plugins/CloudStream", "Could not reload sources after a switch changed elsewhere")
       }
     }
     if (merge.localAhead) syncCloudStreamSourceSettings()
@@ -14486,7 +14559,6 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
           Log.w("StreamDekCloudStream", "Could not sync CloudStream source switches", it)
           InAppLogger.warn("Plugins/CloudStream", "Could not sync CloudStream source switches" + " — " + it?.javaClass?.simpleName)
         }
-        InAppLogger.warn("Plugins/CloudStream", "Could not sync CloudStream source switches")
     }
   }
 

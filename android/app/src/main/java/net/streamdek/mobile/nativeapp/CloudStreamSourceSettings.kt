@@ -362,8 +362,8 @@ internal object CloudStreamSourcePrefs {
   private val owners = ConcurrentHashMap<String, String>()
 
   /** Called by every host context an extension is given, whenever it opens a preference store. */
-  fun noteOpened(context: Context, fileName: String?) {
-    val path = loadingPath ?: return
+  fun noteOpened(context: Context, fileName: String?, ownerPath: String? = null) {
+    val path = ownerPath ?: loadingPath ?: return
     val store = storeOf(context, fileName ?: return)
     if (store in CS_SHARED_PREFS_STORES || isAppStore(store)) return
     owners[store] = path

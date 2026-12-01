@@ -15,12 +15,14 @@ import com.lagradost.cloudstream3.MainPageRequest
 import com.lagradost.cloudstream3.MovieLoadResponse
 import com.lagradost.cloudstream3.MovieSearchResponse
 import com.lagradost.cloudstream3.SearchResponse
+import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.TvSeriesSearchResponse
 import com.lagradost.cloudstream3.TvSeriesLoadResponse
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.utils.DrmExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -59,26 +61,39 @@ object CloudStreamProviderBridge {
     val alternativeTitles: List<String> = emptyList(),
   )
 
-  // load() is the expensive half of the walk and is hit again for every episode of the same show,
-  // so the resolved LoadResponse is cached for the life of the process.
-  private val loadCache = ConcurrentHashMap<String, LoadResponse>()
-  private const val MAX_LOAD_CACHE_SIZE = 64
+  private data class CachedLoadResponse(val response: LoadResponse, val cachedAtMs: Long)
 
-  /**
-   * The one key format for [loadCache]: the stream walk and [loadItem] share it, so a title
-   * loaded one way is found the other way instead of fetched twice.
-   */
+  // load() is the expensive half of the walk and is hit again for every episode of the same show,
+  // so resolved LoadResponses are cached briefly and bounded in size.
+  private val loadCache = ConcurrentHashMap<String, CachedLoadResponse>()
+  private const val MAX_LOAD_CACHE_SIZE = 64
+  private const val LOAD_CACHE_TTL_MS = 5 * 60 * 1000L
+
   private fun loadCacheKey(providerName: String, url: String): String = providerName + "\u0000" + url
 
-  /**
-   * Bounds [loadCache]: drops one arbitrary entry once it is full, before the next insert. The
-   * map has no ordering, so this is a size cap rather than an LRU — enough to stop the cache
-   * growing without bound over a long session.
-   */
-  private fun evictLoadCacheIfFull() {
+  fun invalidateLoadCacheFor(providerName: String) {
+    val prefix = providerName + "\u0000"
+    loadCache.keys.removeIf { it.startsWith(prefix) }
+  }
+
+  fun clearLoadCache() {
+    loadCache.clear()
+  }
+
+  private fun getCachedLoad(key: String): LoadResponse? {
+    val entry = loadCache[key] ?: return null
+    if (System.currentTimeMillis() - entry.cachedAtMs > LOAD_CACHE_TTL_MS) {
+      loadCache.remove(key, entry)
+      return null
+    }
+    return entry.response
+  }
+
+  private fun putCachedLoad(key: String, response: LoadResponse) {
     if (loadCache.size >= MAX_LOAD_CACHE_SIZE) {
       loadCache.keys.firstOrNull()?.let { loadCache.remove(it) }
     }
+    loadCache[key] = CachedLoadResponse(response, System.currentTimeMillis())
   }
 
 
@@ -113,20 +128,28 @@ object CloudStreamProviderBridge {
     }
   }
 
-  private suspend fun streamsFrom(provider: MainAPI, request: StreamRequest): List<AddonStream> {
-    val queries = (listOf(request.title) + request.alternativeTitles).map { it.trim() }.filter { it.isNotBlank() }.distinct()
-    val seen = LinkedHashMap<String, SearchResponse>()
-    for (query in queries) {
-      seen.putAll(search(provider, query).associateBy { it.url })
-      if (seen.isNotEmpty()) break
-    }
-    if (seen.isEmpty()) return emptyList()
+  private data class CollectedMedia(
+    val links: List<ExtractorLink>,
+    val subtitles: List<StreamSubtitleTrack>,
+  )
 
+  private suspend fun streamsFrom(provider: MainAPI, request: StreamRequest): List<AddonStream> {
     val wanted = wantedTypes(request.type)
     val acceptedTitles = (listOf(request.title) + request.alternativeTitles)
       .map(::normalizeTitle)
       .filter { it.isNotBlank() }
       .toSet()
+    val queries = (listOf(request.title) + request.alternativeTitles).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+    val seen = LinkedHashMap<String, SearchResponse>()
+    for (query in queries) {
+      seen.putAll(search(provider, query).associateBy { it.url })
+      val hasExactCandidate = seen.values.any {
+        (it.type == null || it.type in wanted) && normalizeTitle(it.name.orEmpty()) in acceptedTitles
+      }
+      if (hasExactCandidate) break
+    }
+    if (seen.isEmpty()) return emptyList()
+
     val ranked = seen.values
       .filter { it.type == null || it.type in wanted }
       // Provider search rows are untrusted text. Substring matching made "Preacher" eligible for
@@ -136,16 +159,24 @@ object CloudStreamProviderBridge {
       .take(MAX_CANDIDATES_PER_PROVIDER)
 
     for (candidate in ranked) {
-      val detail = runCatching { evictLoadCacheIfFull(); loadCache.getOrPut(loadCacheKey(provider.name, candidate.url)) { provider.load(candidate.url) ?: return@runCatching null } }
-        .getOrNull() ?: continue
+      val cacheKey = loadCacheKey(provider.name, candidate.url)
+      val detail = getCachedLoad(cacheKey) ?: runCatching {
+        provider.load(candidate.url)
+      }.onFailure {
+        if (it is CancellationException) throw it
+      }.getOrNull()?.also {
+        putCachedLoad(cacheKey, it)
+      } ?: continue
       // Revalidate after load because a plausible search row can lead to a different title.
       if (normalizeTitle(detail.name) !in acceptedTitles) continue
       // Missing years remain usable, but two conflicting known years are not the same media.
       val detailYear = detail.year
       if (request.year != null && detailYear != null && detailYear != request.year) continue
       val data = playbackData(detail, request) ?: continue
-      val links = collectLinks(provider, data)
-      if (links.isNotEmpty()) return links.map { toAddonStream(provider, it) }
+      val collected = collectLinks(provider, data)
+      if (collected.links.isNotEmpty()) {
+        return collected.links.map { toAddonStream(provider, it, collected.subtitles) }
+      }
     }
     return emptyList()
   }
@@ -161,11 +192,13 @@ object CloudStreamProviderBridge {
    */
   private suspend fun search(provider: MainAPI, query: String): List<SearchResponse> {
     runCatching { provider.search(query, 1)?.items }
+      .onFailure { if (it is CancellationException) throw it }
       .getOrNull()
       ?.takeIf { it.isNotEmpty() }
       ?.let { return it }
     return runCatching { provider.search(query) }
       .onFailure {
+        if (it is CancellationException) throw it
         Log.w(TAG, "${provider.name} search('$query') failed", it)
         InAppLogger.warn("Plugins/Bridge", "${provider.name} search('$query') failed" + " — " + it?.javaClass?.simpleName)
       }
@@ -188,8 +221,8 @@ object CloudStreamProviderBridge {
   }?.takeIf { it.isNotBlank() }
 
   /**
-   * A series link is accepted only for the requested season and episode. Missing seasons and
-   * positional guesses are ambiguous when specials or split seasons exist, so they fail closed.
+   * A series link is accepted only for the requested season and episode. When every episode omits
+   * a season number and season 1 is requested, single-season matching still resolves by episode.
    */
   private fun matchEpisode(episodes: List<Episode>, request: StreamRequest): Episode? {
     if (episodes.isEmpty()) return null
@@ -197,27 +230,49 @@ object CloudStreamProviderBridge {
     // No episode asked for is no episode matched: falling back to the first episode would
     // silently play S1E1 for a series the viewer never picked an episode of.
     val number = request.episode ?: return null
-    return episodes.firstOrNull { cloudStreamEpisodeMatches(season, number, it.season, it.episode) }
+    episodes.firstOrNull { cloudStreamEpisodeMatches(season, number, it.season, it.episode) }?.let { return it }
+    if ((season == null || season == 1) && episodes.all { it.season == null || it.season == 0 }) {
+      return episodes.firstOrNull { it.episode == number }
+    }
+    return null
   }
 
-  private suspend fun collectLinks(provider: MainAPI, data: String): List<ExtractorLink> {
+  private suspend fun collectLinks(provider: MainAPI, data: String): CollectedMedia {
     val links = java.util.Collections.synchronizedList(mutableListOf<ExtractorLink>())
+    val subtitles = java.util.Collections.synchronizedList(mutableListOf<SubtitleFile>())
     runCatching {
-      provider.loadLinks(data, false, { /* subtitles are not consumed by StreamDek's stream list */ }) { link ->
+      provider.loadLinks(
+        data,
+        false,
+        { sub ->
+          if (sub.url.isNotBlank()) subtitles.add(sub)
+        },
+      ) { link ->
         links.add(link)
       }
     }.onFailure {
+      if (it is CancellationException) throw it
       Log.w(TAG, "${provider.name} loadLinks failed", it)
       InAppLogger.warn("Plugins/Bridge", "${provider.name} loadLinks failed" + " — " + it?.javaClass?.simpleName)
     }
-    return links.toList().distinctBy { it.url }
+    val subTracks = subtitles.toList()
+      .filter { it.url.isNotBlank() }
+      .distinctBy { it.url.trimEnd('/').lowercase() }
+      .map { StreamSubtitleTrack(lang = it.lang.ifBlank { "und" }, url = it.url, label = it.lang.takeIf { l -> l.isNotBlank() }) }
+    return CollectedMedia(links = links.toList().distinctBy { it.url }, subtitles = subTracks)
   }
 
-  private fun toAddonStream(provider: MainAPI, link: ExtractorLink): AddonStream {
+  private fun toAddonStream(
+    provider: MainAPI,
+    link: ExtractorLink,
+    subtitles: List<StreamSubtitleTrack> = emptyList(),
+  ): AddonStream {
     val magnet = link.type == ExtractorLinkType.MAGNET || link.type == ExtractorLinkType.TORRENT ||
       link.url.startsWith("magnet:", ignoreCase = true)
     val infoHash = if (magnet) INFO_HASH.find(link.url)?.groupValues?.getOrNull(1) else null
+    val allHeaders = runCatching { link.getAllHeaders() }.getOrNull().orEmpty()
     val headers = buildMap {
+      putAll(allHeaders)
       putAll(link.headers)
       link.referer.takeIf { it.isNotBlank() && keys.none { key -> key.equals("referer", true) } }?.let { put("Referer", it) }
     }
@@ -241,10 +296,10 @@ object CloudStreamProviderBridge {
       requestHeaders = headers,
       drmLicenseType = clearKeys?.let { "clearkey" },
       drmClearKeys = clearKeys.orEmpty(),
+      subtitles = subtitles,
       source = link.source.takeIf { it.isNotBlank() && !it.equals(provider.name, true) },
     )
   }
-
   /**
    * The key-id -> key pair a [DrmExtractorLink] carries for ClearKey content, as lowercase hex (the
    * form the player takes, shared with M3U `#KODIPROP` keys). CloudStream's own player hands these
@@ -408,8 +463,8 @@ object CloudStreamProviderBridge {
   /** What a provider says about one of its own titles; shared with the stream walk's cache. */
   suspend fun loadItem(provider: MainAPI, url: String): LoadResponse? {
     val key = loadCacheKey(provider.name, url)
-    loadCache[key]?.let { return it }
-    return withTimeout(PROVIDER_TIMEOUT_MS) { provider.load(url) }?.also { evictLoadCacheIfFull(); loadCache[key] = it }
+    getCachedLoad(key)?.let { return it }
+    return withTimeout(PROVIDER_TIMEOUT_MS) { provider.load(url) }?.also { putCachedLoad(key, it) }
   }
 
   /**
@@ -475,7 +530,8 @@ object CloudStreamProviderBridge {
       episode = episode,
     )
     val data = playbackData(detail, request) ?: return emptyList()
-    return collectLinks(provider, data).map { toAddonStream(provider, it) }
+    val collected = collectLinks(provider, data)
+    return collected.links.map { toAddonStream(provider, it, collected.subtitles) }
   }
 
   private const val MAIN_PAGE_TIMEOUT_MS = 20_000L
@@ -517,7 +573,7 @@ object CloudStreamProviderBridge {
   internal fun normalizeTitle(value: String): String = value
     .lowercase()
     .replace(Regex("\\(\\d{4}\\)"), " ")
-    .replace(Regex("[^a-z0-9]+"), " ")
+    .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
     .replace(Regex("\\b(the|a|an)\\b"), " ")
     .trim()
     .replace(Regex("\\s+"), " ")

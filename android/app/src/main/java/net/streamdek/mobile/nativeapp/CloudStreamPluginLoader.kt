@@ -14,6 +14,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import com.lagradost.cloudstream3.plugins.BasePlugin
 import com.lagradost.cloudstream3.plugins.Plugin
+import com.lagradost.cloudstream3.utils.ExtractorApi
+import com.lagradost.cloudstream3.utils.extractorApis
 import dalvik.system.InMemoryDexClassLoader
 import dalvik.system.PathClassLoader
 import org.json.JSONObject
@@ -46,6 +48,8 @@ object CloudStreamPluginLoader {
     val instance: BasePlugin,
     /** The providers this plugin registered while loading. */
     val providers: List<MainAPI>,
+    val extractors: List<ExtractorApi> = emptyList(),
+    val privateCopyFile: File? = null,
   )
 
   private val loaded = LinkedHashMap<String, LoadedCsPlugin>()
@@ -89,7 +93,7 @@ object CloudStreamPluginLoader {
 
     val manifestJson = readManifest(file)
       ?: throw IllegalStateException("No manifest.json inside ${file.name} — is this really a .cs3 plugin?")
-    val (loader, resourceFilePath) = pluginClassLoader(context, file)
+    val (loader, resourceFilePath, privateCopyFile) = pluginClassLoader(context, file)
 
     val name = manifestJson.optString("name").ifBlank { file.nameWithoutExtension }
     val version = manifestJson.optInt("version", Int.MIN_VALUE)
@@ -120,18 +124,27 @@ object CloudStreamPluginLoader {
     // plugin's filename), so diffing that list around load() is how we find out which providers
     // belong to this particular plugin.
     val before = APIHolder.allProviders.toList()
+    val beforeExtractors = synchronized(extractorApis) { extractorApis.toList() }
     // An AppCompatActivity, as CloudStream itself hands over; see CloudStreamRuntime.pluginHost.
     try {
       if (instance is Plugin) instance.load(pluginHost) else instance.load()
     } catch (failure: Throwable) {
       // A plugin may register its default provider before failing to load optional providers.
       // Do not leave those registrations behind and duplicate them on the next attempt.
+      val addedProviders = APIHolder.allProviders.filter { candidate -> before.none { it === candidate } }
+      addedProviders.forEach { provider -> runCatching { APIHolder.removePluginMapping(provider) } }
       APIHolder.allProviders.removeAll { candidate -> before.none { it === candidate } }
+      synchronized(extractorApis) {
+        extractorApis.removeAll { candidate -> beforeExtractors.none { it === candidate } || candidate.sourcePlugin == filePath }
+      }
       throw failure
     }
     val registered = APIHolder.allProviders.toList().filter { candidate -> before.none { it === candidate } }
+    val registeredExtractors = synchronized(extractorApis) {
+      extractorApis.filter { candidate -> beforeExtractors.none { it === candidate } || candidate.sourcePlugin == filePath }
+    }
 
-    val record = LoadedCsPlugin(filePath, name, version, instance, registered)
+    val record = LoadedCsPlugin(filePath, name, version, instance, registered, registeredExtractors, privateCopyFile)
     synchronized(loaded) { loaded[filePath] = record }
     generation += 1
     Log.i(TAG, "Loaded $name (v$version) with ${registered.size} provider(s): ${registered.joinToString { it.name }}")
@@ -156,10 +169,30 @@ object CloudStreamPluginLoader {
       (record.instance as? Plugin)?.resources = null
     }
     runCatching {
+      record.providers.forEach { provider ->
+        runCatching { APIHolder.removePluginMapping(provider) }
+        CloudStreamProviderBridge.invalidateLoadCacheFor(provider.name)
+      }
       APIHolder.allProviders.removeAll { provider -> record.providers.any { it === provider } }
     }.onFailure {
       Log.w(TAG, "Failed to unregister providers for ${record.name}", it)
       InAppLogger.warn("Plugins/Loader", "Failed to unregister providers for ${record.name}" + " — " + it?.javaClass?.simpleName)
+    }
+    runCatching {
+      synchronized(extractorApis) {
+        extractorApis.removeAll { ext ->
+          record.extractors.any { it === ext } || ext.sourcePlugin == filePath
+        }
+      }
+    }.onFailure {
+      Log.w(TAG, "Failed to unregister extractors for ${record.name}", it)
+      InAppLogger.warn("Plugins/Loader", "Failed to unregister extractors for ${record.name}" + " — " + it?.javaClass?.simpleName)
+    }
+    record.privateCopyFile?.let { copy ->
+      runCatching {
+        copy.setWritable(true)
+        copy.delete()
+      }
     }
   }
 
@@ -180,18 +213,18 @@ object CloudStreamPluginLoader {
    * keeps the plugins it downloads, so a private copy is loaded instead. If even that stays
    * writable, the dex is loaded from memory, which the check does not apply to.
    */
-  private fun pluginClassLoader(context: Context, file: File): Pair<ClassLoader, String> {
+  private fun pluginClassLoader(context: Context, file: File): Triple<ClassLoader, String, File?> {
     val readOnly = makeReadOnly(file)
     if (readOnly || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-      return PathClassLoader(file.absolutePath, context.classLoader) to file.absolutePath
+      return Triple(PathClassLoader(file.absolutePath, context.classLoader), file.absolutePath, null)
     }
     Log.w(TAG, "${file.name} is still writable after setReadOnly(); loading a private copy")
     InAppLogger.warn("Plugins/Loader", "${file.name} is still writable after setReadOnly(); loading a private copy")
     val copy = privateCopy(context, file)
-    if (copy != null && makeReadOnly(copy)) return PathClassLoader(copy.absolutePath, context.classLoader) to copy.absolutePath
+    if (copy != null && makeReadOnly(copy)) return Triple(PathClassLoader(copy.absolutePath, context.classLoader), copy.absolutePath, copy)
     Log.w(TAG, "No read-only copy of ${file.name} could be made; loading its dex from memory")
     InAppLogger.warn("Plugins/Loader", "No read-only copy of ${file.name} could be made; loading its dex from memory")
-    return inMemoryClassLoader(context, file) to file.absolutePath
+    return Triple(inMemoryClassLoader(context, file), file.absolutePath, copy)
   }
 
   /** True once [file] can no longer be written, by the same `access(W_OK)` test ART applies. */
@@ -211,7 +244,7 @@ object CloudStreamPluginLoader {
       // A previous copy was made read-only, so it has to be made writable before it is replaced.
       copy.setWritable(true)
       copy.delete()
-      file.copyTo(copy)
+      file.copyTo(copy, overwrite = true)
       copy.setLastModified(file.lastModified())
     }
     copy

@@ -163,6 +163,9 @@ import net.streamdek.mobile.peer.PeerStreamService
 import net.streamdek.mobile.peer.SwarmStats
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -3821,87 +3824,98 @@ private suspend fun downloadSubtitleToCache(context: Context, url: String): Stri
 }
 
 private suspend fun fetchExternalSubtitles(session: PlayerSession, userSources: List<UserSubtitleSource>): List<ExternalSubtitle> = withContext(Dispatchers.IO) {
-  // Every add-on in this fan-out is a Stremio subtitles endpoint, and those are addressed by IMDb
-  // id -- there is no other identifier to ask them with. A session that reaches here without one
-  // therefore has no add-on subtitles available at all, which is worth saying out loud: silence
-  // here is indistinguishable from every source having nothing, and it is not the same problem.
-  val imdbId = session.imdbId?.takeIf { it.startsWith("tt") } ?: run {
-    Log.w(
-      "StreamDekSubtitles",
-      "no IMDb id on this session (title=" + session.title + ", id=" + session.imdbId + "), " +
-        "so no add-on can be asked for subtitles",
-    )
-    InAppLogger.warn("Player/Playback", "no IMDb id on this session (title=" + session.title + ", id=" + session.imdbId + "), " +
-        "so no add-on can be asked for subtitles")
-    return@withContext emptyList()
+  val streamProvided = session.currentStream?.subtitles.orEmpty().mapIndexedNotNull { index, track ->
+    val url = track.url.trim().takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
+    val language = normalizeSubtitleLanguage(track.lang).ifBlank { "en" }
+    val sourceName = session.currentStream?.addonName?.takeIf { it.isNotBlank() } ?: "Plugin"
+    val release = track.label?.trim()?.takeIf { it.isNotBlank() && !it.equals(language, true) }
+    val label = listOf(trackLanguageName(language).orEmpty(), release.orEmpty(), sourceName)
+      .filter { it.isNotBlank() }
+      .joinToString(" - ")
+    ExternalSubtitle("stream:$index:${url.hashCode()}", language, label, url, ExternalSubtitleOrigin.Addon, sourceName, release)
   }
+  val imdbId = session.imdbId?.takeIf { it.startsWith("tt") }
   val series = session.mediaType == "tv" || session.mediaType == "series"
-  val videoId = if (series) {
-    val season = session.seasonNumber ?: return@withContext emptyList()
-    val episode = session.episodeNumber ?: return@withContext emptyList()
-    "$imdbId:$season:$episode"
-  } else imdbId
-  val type = if (series) "series" else "movie"
-  val sourcePreference = normalizeSubtitleDefaultSource(session.subtitleDefaultSource)
-  val sources = buildList {
-    if (sourcePreference != "Addons") {
-      add(UserSubtitleSource("opensubtitles", "OpenSubtitles", "https://opensubtitles-v3.strem.io"))
+  val videoId = when {
+    imdbId == null -> null
+    series -> {
+      val season = session.seasonNumber
+      val episode = session.episodeNumber
+      if (season != null && episode != null) "$imdbId:$season:$episode" else null
     }
-    addAll(userSources.filterNot { source ->
-      val origin = externalSubtitleOrigin(source.id)
-      !subtitleSourceAllowsOrigin(sourcePreference, origin) ||
-        (origin == ExternalSubtitleOrigin.Addon && session.addonSubtitleLoading == "off")
-    })
-  }.distinctBy { it.baseUrl.lowercase() }
-
-  // Every source is reported, answered or not. Failures used to be swallowed whole -- a source
-  // that 404s, times out, is configured wrong or simply has nothing for this title all produced
-  // the same empty list and the same silent absence from the panel, which is not a thing anyone
-  // can debug from the outside. One line per source says which of those happened.
-  Log.i("StreamDekSubtitles", "asking " + sources.size + " source(s) for " + type + "/" + videoId)
-  InAppLogger.info("Metadata/Subtitles", "asking " + sources.size + " source(s) for " + type)
-  sources.flatMap { source ->
-    runCatching {
-      val endpoint = "${source.baseUrl.trimEnd('/')}/subtitles/$type/$videoId.json"
-      val request = Request.Builder().url(endpoint).header("Accept", "application/json").build()
-      playerHttpClient.newCall(request).execute().use { response ->
-        if (!response.isSuccessful) {
-          Log.w("StreamDekSubtitles", source.name + " answered HTTP " + response.code + " for " + endpoint)
-          InAppLogger.warn("Player/Playback", source.name + " answered HTTP " + response.code + " for " + endpoint)
-          return@use emptyList()
-        }
-        val entries = JSONObject(response.body?.string().orEmpty()).optJSONArray("subtitles") ?: JSONArray()
-        buildList {
-          for (index in 0 until entries.length()) {
-            val item = entries.optJSONObject(index) ?: continue
-            val id = item.optString("id").trim()
-            val url = item.optString("url").trim()
-            val language = sequenceOf("lang", "language", "languageCode", "locale")
-              .map { key -> normalizeSubtitleLanguage(item.optString(key)) }
-              .firstOrNull { it.isNotBlank() }
-              .orEmpty()
-            if (id.isBlank() || url.isBlank() || language.isBlank()) continue
-            val release = item.optString("m").trim()
-            // Named, not coded. "FR - <release> - OpenSubtitles" asks a viewer to know that FR is
-            // French before they can pick their own language out of eighty rows; the add-on's
-            // two-letter tag is what this list is sorted by, not what it should be read by.
-            val origin = externalSubtitleOrigin(source.id)
-            val label = listOf(trackLanguageName(language).orEmpty(), release, source.name).filter { it.isNotBlank() }.joinToString(" - ")
-            add(ExternalSubtitle("${source.id}:$id", language, label, url, origin, source.name, release.ifBlank { null }))
-          }
-        }.also { parsed ->
-          Log.i(
-            "StreamDekSubtitles",
-            source.name + " returned " + entries.length() + " entries, " + parsed.size + " usable",
-          )
-          InAppLogger.info("Player/Playback", source.name + " returned " + entries.length() + " entries, " + parsed.size + " usable")
-        }
-      }
-    }.onFailure {
-      Log.w("StreamDekSubtitles", source.name + " could not be reached at " + source.baseUrl, it)
-      InAppLogger.warn("Player/Playback", source.name + " could not be reached at " + source.baseUrl + " — " + it?.javaClass?.simpleName)
-    }.getOrDefault(emptyList())
+    else -> imdbId
   }
+  val remoteResults = if (videoId == null) {
+    if (imdbId == null) {
+      Log.w(
+        "StreamDekSubtitles",
+        "no IMDb id on this session (title=" + session.title + ", id=" + session.imdbId + "), skipping Stremio subtitle add-ons",
+      )
+      InAppLogger.warn("Player/Playback", "no IMDb id on this session (title=" + session.title + ", id=" + session.imdbId + ")")
+    }
+    emptyList()
+  } else {
+    val type = if (series) "series" else "movie"
+    val sourcePreference = normalizeSubtitleDefaultSource(session.subtitleDefaultSource)
+    val sources = buildList {
+      if (sourcePreference != "Addons") {
+        add(UserSubtitleSource("opensubtitles", "OpenSubtitles", "https://opensubtitles-v3.strem.io"))
+      }
+      addAll(userSources.filterNot { source ->
+        val origin = externalSubtitleOrigin(source.id)
+        !subtitleSourceAllowsOrigin(sourcePreference, origin) ||
+          (origin == ExternalSubtitleOrigin.Addon && session.addonSubtitleLoading == "off")
+      })
+    }.distinctBy { it.baseUrl.trimEnd('/').lowercase() }
+
+    Log.i("StreamDekSubtitles", "asking " + sources.size + " source(s) for " + type + "/" + videoId)
+    InAppLogger.info("Metadata/Subtitles", "asking " + sources.size + " source(s) for " + type)
+    coroutineScope {
+      sources.map { source ->
+        async {
+          runCatching {
+            val endpoint = "${source.baseUrl.trimEnd('/')}/subtitles/$type/$videoId.json"
+            val request = Request.Builder()
+              .url(endpoint)
+              .header("Accept", "application/json")
+              .header("User-Agent", SUBTITLE_USER_AGENT)
+              .build()
+            playerHttpClient.newCall(request).execute().use { response ->
+              if (!response.isSuccessful) {
+                Log.w("StreamDekSubtitles", source.name + " answered HTTP " + response.code + " for " + endpoint)
+                InAppLogger.warn("Player/Playback", source.name + " answered HTTP " + response.code + " for " + endpoint)
+                return@use emptyList()
+              }
+              val entries = JSONObject(response.body?.string().orEmpty()).optJSONArray("subtitles") ?: JSONArray()
+              buildList {
+                for (index in 0 until entries.length()) {
+                  val item = entries.optJSONObject(index) ?: continue
+                  val id = item.optString("id").trim()
+                  val url = item.optString("url").trim()
+                  val language = sequenceOf("lang", "language", "languageCode", "locale")
+                    .map { key -> normalizeSubtitleLanguage(item.optString(key)) }
+                    .firstOrNull { it.isNotBlank() }
+                    .orEmpty()
+                  if (id.isBlank() || url.isBlank() || language.isBlank()) continue
+                  val release = item.optString("m").trim()
+                  val origin = externalSubtitleOrigin(source.id)
+                  val label = listOf(trackLanguageName(language).orEmpty(), release, source.name).filter { it.isNotBlank() }.joinToString(" - ")
+                  add(ExternalSubtitle("${source.id}:$id", language, label, url, origin, source.name, release.ifBlank { null }))
+                }
+              }.also { parsed ->
+                Log.i("StreamDekSubtitles", source.name + " returned " + entries.length() + " entries, " + parsed.size + " usable")
+                InAppLogger.info("Player/Playback", source.name + " returned " + entries.length() + " entries, " + parsed.size + " usable")
+              }
+            }
+          }.onFailure {
+            Log.w("StreamDekSubtitles", source.name + " could not be reached at " + source.baseUrl, it)
+            InAppLogger.warn("Player/Playback", source.name + " could not be reached at " + source.baseUrl + " — " + it?.javaClass?.simpleName)
+          }.getOrDefault(emptyList())
+        }
+      }.awaitAll().flatten()
+    }
+  }
+  (streamProvided + remoteResults)
     .distinctBy { it.url }
     .filterPreferredSubtitleLanguages(session)
     .sortedWith(compareBy<ExternalSubtitle> { subtitleLanguageRank(it.language, session) }.thenBy { it.label })

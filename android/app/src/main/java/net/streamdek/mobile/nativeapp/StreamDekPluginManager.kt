@@ -5,11 +5,13 @@ import android.util.Log
 import com.dokar.quickjs.binding.asyncFunction
 import com.dokar.quickjs.binding.function
 import com.dokar.quickjs.quickJs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -19,16 +21,22 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.TimeoutCancellationException
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
+import java.io.IOException
 import java.net.URI
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * How many plugin providers may be scraping at once.
@@ -162,6 +170,7 @@ internal fun pluginDeclaresSettings(code: String): Boolean =
 
 internal fun normalizePluginJavaScript(source: String): String {
   var normalized = source
+  val exportedBindings = LinkedHashSet<String>()
   normalized = normalized.replace(
     Regex("(?m)^\\s*import\\s+([A-Za-z_$][\\w$]*)\\s+from\\s+(['\"][^'\"]+['\"])\\s*;?\\s*$"),
     "const $1 = require($2);",
@@ -179,14 +188,29 @@ internal fun normalizePluginJavaScript(source: String): String {
     }
     "const {$bindings} = require(${match.groupValues[2]});"
   }
+  normalized = normalized.replace(
+    Regex("(?m)^\\s*export\\s+((?:async\\s+)?function\\s+([A-Za-z_$][\\w$]*)\\b)"),
+  ) { match ->
+    exportedBindings += match.groupValues[2]
+    match.groupValues[1]
+  }
+  normalized = normalized.replace(
+    Regex("(?m)^\\s*export\\s+((?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\b)"),
+  ) { match ->
+    exportedBindings += match.groupValues[2]
+    match.groupValues[1]
+  }
   normalized = normalized.replace(Regex("(?m)^\\s*export\\s+\\{([^}]+)\\}\\s*;?\\s*$")) { match ->
     val bindings = match.groupValues[1].split(',').joinToString(",") { binding ->
       val parts = binding.trim().split(Regex("\\s+as\\s+"), limit = 2)
       if (parts.size == 2) "${parts[1]}: ${parts[0]}" else parts[0]
     }
-    "module.exports = {$bindings};"
+    "module.exports = Object.assign(module.exports, {$bindings});"
   }
   normalized = normalized.replace(Regex("(?m)^\\s*export\\s+default\\s+"), "module.exports.default = ")
+  if (exportedBindings.isNotEmpty()) {
+    normalized += "\n" + exportedBindings.joinToString("\n") { "module.exports.$it = $it;" }
+  }
   return normalized
 }
 private val CHEERIO_COMPAT_SHIM = """
@@ -230,6 +254,7 @@ private val CHEERIO_COMPAT_SHIM = """
     var chars='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';var clean=String(value||'').replace(/[^A-Za-z0-9+/]/g,'');var out=[];var buffer=0,bits=0;
     for(var i=0;i<clean.length;i++){var n=chars.indexOf(clean.charAt(i));if(n<0)continue;buffer=(buffer<<6)|n;bits+=6;if(bits>=8){bits-=8;out.push((buffer>>bits)&255)}}return out;
   }
+  function __sdHexBytes(value){var clean=String(value||'').replace(/[^0-9a-fA-F]/g,'');var out=[];for(var i=0;i+1<clean.length;i+=2)out.push(parseInt(clean.substr(i,2),16));return out}
   function __sdBytesToWords(bytes){var words=[];for(var i=0;i<bytes.length;i++)words[i>>>2]=(words[i>>>2]||0)|(bytes[i]<<(24-(i%4)*8));return words}
   function __sdWordsToBytes(words,count){var out=[];for(var i=0;i<count;i++)out.push((words[i>>>2]>>>(24-(i%4)*8))&255);return out}
 """.trimIndent()
@@ -243,12 +268,12 @@ private const val PLUGIN_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 /** The plugin sandbox: DOM and crypto shims, a browser-ish global scope, and the module loader. */
-private val PLUGIN_RUNTIME_SOURCE = CHEERIO_COMPAT_SHIM + "\n" + PLUGIN_POLYFILLS + "\n" + "globalThis.window=globalThis;globalThis.self=globalThis;globalThis.global=globalThis;globalThis.console={log:function(){__sd_log([].slice.call(arguments).map(String).join(' '))},warn:function(){__sd_log([].slice.call(arguments).map(String).join(' '))},info:function(){__sd_log([].slice.call(arguments).map(String).join(' '))},debug:function(){__sd_log([].slice.call(arguments).map(String).join(' '))},error:function(){__sd_log([].slice.call(arguments).map(String).join(' '))}};var __sd_timers={};var __sd_timer_seq=0;globalThis.setTimeout=function(fn){if(typeof fn!=='function')return 0;var id=++__sd_timer_seq;__sd_timers[id]=1;Promise.resolve().then(function(){if(__sd_timers[id]){delete __sd_timers[id];fn()}});return id};globalThis.clearTimeout=function(id){delete __sd_timers[id]};globalThis.setInterval=function(){return 0};globalThis.clearInterval=function(){};globalThis.Buffer={from:function(v,e){e=String(e||'utf8').toLowerCase();var b=e==='base64'?__sdB64Bytes(v):e==='binary'||e==='latin1'?String(v||'').split('').map(function(c){return c.charCodeAt(0)&255}):JSON.parse(__sd_utf8_encode(String(v||'')));return {__bytes:b,toString:function(enc){enc=String(enc||'utf8').toLowerCase();if(enc==='base64')return __sdB64Encode(b);if(enc==='hex')return b.map(function(n){return ('0'+n.toString(16)).slice(-2)}).join('');return __sd_utf8_decode(JSON.stringify(b))}}}};" +
+private val PLUGIN_RUNTIME_SOURCE = CHEERIO_COMPAT_SHIM + "\n" + PLUGIN_POLYFILLS + "\n" + "globalThis.window=globalThis;globalThis.self=globalThis;globalThis.global=globalThis;globalThis.console={log:function(){__sd_log([].slice.call(arguments).map(String).join(' '))},warn:function(){__sd_log([].slice.call(arguments).map(String).join(' '))},info:function(){__sd_log([].slice.call(arguments).map(String).join(' '))},debug:function(){__sd_log([].slice.call(arguments).map(String).join(' '))},error:function(){__sd_log([].slice.call(arguments).map(String).join(' '))}};var __sd_timers={};var __sd_timer_seq=0;globalThis.setTimeout=function(fn){if(typeof fn!=='function')return 0;var id=++__sd_timer_seq;__sd_timers[id]=1;Promise.resolve().then(function(){if(__sd_timers[id]){delete __sd_timers[id];fn()}});return id};globalThis.clearTimeout=function(id){delete __sd_timers[id]};globalThis.setInterval=function(){return 0};globalThis.clearInterval=function(){};globalThis.Buffer={from:function(v,e){e=String(e||'utf8').toLowerCase();var b=e==='base64'?__sdB64Bytes(v):e==='hex'?__sdHexBytes(v):e==='binary'||e==='latin1'?String(v||'').split('').map(function(c){return c.charCodeAt(0)&255}):JSON.parse(__sd_utf8_encode(String(v||'')));return {__bytes:b,toString:function(enc){enc=String(enc||'utf8').toLowerCase();if(enc==='base64')return __sdB64Encode(b);if(enc==='hex')return b.map(function(n){return ('0'+n.toString(16)).slice(-2)}).join('');return __sd_utf8_decode(JSON.stringify(b))}}}};" +
   "var __sd_types=new Proxy({isArrayBuffer:function(v){return v instanceof ArrayBuffer},isTypedArray:function(v){return ArrayBuffer.isView(v)}},{get:function(t,k){return t[k]||function(){return false}}});" +
   "function __sd_emitter(){this._events={}};__sd_emitter.prototype.on=function(n,f){(this._events[n]||(this._events[n]=[])).push(f);return this};__sd_emitter.prototype.once=function(n,f){var s=this;function w(){s.removeListener(n,w);return f.apply(s,arguments)}return this.on(n,w)};__sd_emitter.prototype.emit=function(n){var a=[].slice.call(arguments,1);(this._events[n]||[]).slice().forEach(function(f){f.apply(null,a)});return true};__sd_emitter.prototype.removeListener=function(n,f){this._events[n]=(this._events[n]||[]).filter(function(x){return x!==f});return this};" +
   "function require(n){if(n==='cheerio-without-node-native'||n==='cheerio')return __sd_cheerio;if(n==='crypto-js')return __sdCrypto;if(n==='axios')return __sdAxios;if(n==='util'||n==='util/types')return n==='util/types'?__sd_types:{types:__sd_types,inherits:function(c,p){c.prototype=Object.create(p.prototype);c.prototype.constructor=c},promisify:function(f){return function(){var a=[].slice.call(arguments);return new Promise(function(ok,no){a.push(function(e,v){e?no(e):ok(v)});f.apply(null,a)})}},inspect:function(v){try{return JSON.stringify(v)}catch(e){return String(v)}}};if(n==='events')return {EventEmitter:__sd_emitter};if(n==='querystring')return {escape:encodeURIComponent,unescape:decodeURIComponent,stringify:function(o){return Object.keys(o||{}).map(function(k){return encodeURIComponent(k)+'='+encodeURIComponent(o[k])}).join('&')}};if(n==='url')return {URL:globalThis.URL,URLSearchParams:globalThis.URLSearchParams};throw new Error('Module not available in sandbox: '+n)};" +
-  "globalThis.fetch=async function(u,o){o=o||{};var h=o.headers||{};if(h&&typeof h.forEach==='function'){var m={};h.forEach(function(v,k){m[k]=String(v)});h=m}var r=JSON.parse(await __sd_fetch(String(u),String(o.method||\"GET\"),JSON.stringify(h),String(o.body||\"\"),o.redirect!=='manual'));return {ok:r.ok,status:r.status,statusText:r.statusText||'',url:r.url,headers:{get:function(n){return r.headers[String(n).toLowerCase()]||null}},text:function(){return Promise.resolve(r.body)},json:function(){try{return Promise.resolve(JSON.parse(r.body))}catch(e){return Promise.resolve(null)}}}};" +
-  "async function __sdAxios(o){if(typeof o==='string')o={url:o};o=o||{};var u=String(o.url||'');if(o.params){var q=Object.keys(o.params).map(function(k){return encodeURIComponent(k)+'='+encodeURIComponent(o.params[k])}).join('&');if(q)u+=(u.indexOf('?')>=0?'&':'?')+q}var body=o.data;if(body&&typeof body!=='string')body=JSON.stringify(body);var r=await fetch(u,{method:String(o.method||'GET').toUpperCase(),headers:o.headers||{},body:body});var t=await r.text();var data;try{data=JSON.parse(t)}catch(e){data=t}var response={data:data,status:r.status,statusText:'',headers:r.headers,config:o,request:null};if(!r.ok){var error=new Error('Request failed with status code '+r.status);error.response=response;throw error}return response};__sdAxios.get=function(u,o){return __sdAxios(Object.assign({},o||{},{url:u,method:'GET'}))};__sdAxios.post=function(u,d,o){return __sdAxios(Object.assign({},o||{},{url:u,data:d,method:'POST'}))};__sdAxios.request=__sdAxios;__sdAxios.create=function(defaults){var client=function(o){return __sdAxios(Object.assign({},defaults||{},o||{}))};client.get=__sdAxios.get;client.post=__sdAxios.post;client.request=client;return client};__sdAxios.default=__sdAxios;"
+  "globalThis.fetch=async function(u,o){o=o||{};var h=o.headers||{};if(h&&typeof h.forEach==='function'){var m={};h.forEach(function(v,k){m[k]=String(v)});h=m}var bodyStr=(o.body===undefined||o.body===null)?\"\":String(o.body);var r=JSON.parse(await __sd_fetch(String(u),String(o.method||\"GET\"),JSON.stringify(h),bodyStr,o.redirect!=='manual'));return {ok:r.ok,status:r.status,statusText:r.statusText||'',url:r.url,headers:{get:function(n){return r.headers[String(n).toLowerCase()]||null}},text:function(){return Promise.resolve(r.body)},json:function(){try{return Promise.resolve(JSON.parse(r.body))}catch(e){return Promise.resolve(null)}}}};" +
+  "async function __sdAxios(o){if(typeof o==='string')o={url:o};o=o||{};var u=String(o.url||'');if(o.params){var q=Object.keys(o.params).map(function(k){return encodeURIComponent(k)+'='+encodeURIComponent(o.params[k])}).join('&');if(q)u+=(u.indexOf('?')>=0?'&':'?')+q}var body=o.data;if(body!==undefined&&body!==null&&typeof body==='object')body=JSON.stringify(body);var r=await fetch(u,{method:String(o.method||'GET').toUpperCase(),headers:o.headers||{},body:body});var t=await r.text();var data;try{data=JSON.parse(t)}catch(e){data=t}var response={data:data,status:r.status,statusText:r.statusText||'',headers:r.headers,config:o,request:null};if(!r.ok){var error=new Error('Request failed with status code '+r.status);error.response=response;throw error}return response};__sdAxios.get=function(u,o){return __sdAxios(Object.assign({},o||{},{url:u,method:'GET'}))};__sdAxios.post=function(u,d,o){return __sdAxios(Object.assign({},o||{},{url:u,data:d,method:'POST'}))};__sdAxios.request=__sdAxios;__sdAxios.create=function(defaults){defaults=defaults||{};var client=function(o){if(typeof o==='string')o={url:o};o=o||{};var headers=Object.assign({},defaults.headers&&defaults.headers.common?defaults.headers.common:{},defaults.headers||{},o.headers||{});delete headers.common;var merged=Object.assign({},defaults,o,{headers:headers});if(defaults.baseURL&&merged.url&&!/^https?:\\/\\//i.test(merged.url))merged.url=String(defaults.baseURL).replace(/\\/+$/,'')+'/'+String(merged.url).replace(/^\\/+/, '');return __sdAxios(merged)};client.get=function(u,o){return client(Object.assign({},o||{},{url:u,method:'GET'}))};client.post=function(u,d,o){return client(Object.assign({},o||{},{url:u,data:d,method:'POST'}))};client.request=client;return client};__sdAxios.default=__sdAxios;"
 
 private const val TAG = "StreamDekPlugin"
 
@@ -311,26 +336,29 @@ class StreamDekPluginManager(context: Context) {
   suspend fun refresh(url: String): Result<Unit> = withContext(Dispatchers.IO) { runCatching {
     operationNotice = null
     val old = state.providers.filter { it.repoUrl == url }.associateBy { it.id }
+    synchronized(manifestSourceUrls) { manifestSourceUrls.remove(url) }
+    old.keys.forEach { oldId -> providerBytecodeCache.keys.removeIf { it.startsWith("$oldId:") } }
     val loaded = fetchRepo(url, old)
     val existingRepo = state.repos.firstOrNull { it.url == url }
-    val refreshedProviders = loaded.second.map { provider ->
-      if (existingRepo?.enabled == false) provider.copy(enabled = false) else provider
-    }
     state = state.copy(
       repos = state.repos.map { if (it.url == url) loaded.first.copy(enabled = existingRepo?.enabled ?: true, favourite = existingRepo?.favourite ?: false) else it },
-      providers = state.providers.filterNot { it.repoUrl == url } + refreshedProviders,
+      providers = state.providers.filterNot { it.repoUrl == url } + loaded.second,
     )
     save()
   } }
 
-  fun remove(url: String) { state = state.copy(repos = state.repos.filterNot { it.url == url }, providers = state.providers.filterNot { it.repoUrl == url }); save() }
+  fun remove(url: String) {
+    synchronized(manifestSourceUrls) { manifestSourceUrls.remove(url) }
+    state.providers.filter { it.repoUrl == url }.forEach { removed ->
+      providerBytecodeCache.keys.removeIf { it.startsWith("${removed.id}:") }
+    }
+    state = state.copy(repos = state.repos.filterNot { it.url == url }, providers = state.providers.filterNot { it.repoUrl == url })
+    save()
+  }
   fun enable(value: Boolean) { state = state.copy(enabled = value); save() }
   fun enableRepo(url: String, value: Boolean) {
     state = state.copy(
       repos = state.repos.map { if (it.url == url) it.copy(enabled = value) else it },
-      providers = state.providers.map { provider ->
-        if (!value && provider.repoUrl == url) provider.copy(enabled = false) else provider
-      },
     )
     save()
   }
@@ -551,12 +579,18 @@ class StreamDekPluginManager(context: Context) {
     val code = providerCode(provider)
     val deferred = CompletableDeferred<String>()
     val activeCalls = java.util.Collections.synchronizedSet(mutableSetOf<okhttp3.Call>())
-    val domNodes = mutableMapOf<Int, Element>()
+    val domNodes = LinkedHashMap<Int, Element>()
+    val domNodeIds = java.util.IdentityHashMap<Element, Int>()
     var nextDomNodeId = 1
     fun registerDomNode(element: Element): Int {
-      domNodes.entries.firstOrNull { it.value === element }?.let { return it.key }
+      domNodeIds[element]?.let { return it }
+      if (domNodes.size >= 2048) {
+        val oldest = domNodes.keys.firstOrNull()
+        if (oldest != null) domNodes.remove(oldest)?.let { domNodeIds.remove(it) }
+      }
       val id = nextDomNodeId++
       domNodes[id] = element
+      domNodeIds[element] = id
       return id
     }
     val raw = try {
@@ -626,7 +660,7 @@ class StreamDekPluginManager(context: Context) {
         val headerJson = runCatching { JSONObject(args.getOrNull(2)?.toString() ?: "{}") }.getOrDefault(JSONObject())
         val body = args.getOrNull(3)?.toString().orEmpty()
         val followRedirects = args.getOrNull(4) as? Boolean ?: true
-        require(url.startsWith("http://") || url.startsWith("https://")) { "Only HTTP(S) is allowed." }
+        require(url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) { "Only HTTP(S) is allowed." }
         val request = Request.Builder().url(url)
         // Scrapers copy browser header dumps wholesale, Accept-Encoding included. Setting it by
         // hand switches OkHttp out of transparent gzip, so the body arrives still compressed and
@@ -642,7 +676,19 @@ class StreamDekPluginManager(context: Context) {
           val okCall = client.newCall(request.method(method, requestBody).build())
           activeCalls.add(okCall)
           try {
-            okCall.execute().use {
+            val response = suspendCancellableCoroutine<Response> { continuation ->
+              continuation.invokeOnCancellation { okCall.cancel() }
+              okCall.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                  if (continuation.isActive) continuation.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                  if (continuation.isActive) continuation.resume(response) else response.close()
+                }
+              })
+            }
+            response.use {
               Log.d(TAG, "[" + provider.name + "] " + method + " " + url.substringBefore("?").take(120) +
                 " -> " + it.code + " " + (it.body?.contentLength() ?: -1L) + "b" +
                 (if (headerJson.keys().asSequence().any { name -> name.equals("Cookie", true) }) " +cookie" else ""))
@@ -650,15 +696,29 @@ class StreamDekPluginManager(context: Context) {
                 " -> " + it.code + " " + (it.body?.contentLength() ?: -1L) + "b" +
                 (if (headerJson.keys().asSequence().any { name -> name.equals("Cookie", true) }) " +cookie" else ""))
               val responseHeaders = JSONObject()
-              // names() is a unique set and header(name) answers with the last value only, so a
-              // response carrying several Set-Cookie lines arrived as one. A provider that
-              // authenticates by cookie reads those, and losing all but the last shows up as
-              // "no streams" with nothing to explain it.
               it.headers.names().forEach { name ->
                 val values = it.headers.values(name)
-                responseHeaders.put(name.lowercase(), if (values.size > 1) values.joinToString(", ") else values.firstOrNull().orEmpty())
+                responseHeaders.put(
+                  name.lowercase(),
+                  if (values.size > 1) values.joinToString(if (name.equals("Set-Cookie", true)) "\n" else ", ") else values.firstOrNull().orEmpty(),
+                )
               }
-              JSONObject().put("ok", it.isSuccessful).put("status", it.code).put("statusText", it.message).put("url", it.request.url.toString()).put("headers", responseHeaders).put("body", it.body?.string().orEmpty()).toString()
+              val bodyText = it.body?.let { rb ->
+                val maxBytes = 16 * 1024 * 1024
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                rb.byteStream().use { stream ->
+                  while (total < maxBytes) {
+                    val read = stream.read(buf, 0, minOf(buf.size, maxBytes - total))
+                    if (read <= 0) break
+                    out.write(buf, 0, read)
+                    total += read
+                  }
+                }
+                String(out.toByteArray(), Charsets.UTF_8)
+              }.orEmpty()
+              JSONObject().put("ok", it.isSuccessful).put("status", it.code).put("statusText", it.message).put("url", it.request.url.toString()).put("headers", responseHeaders).put("body", bodyText).toString()
             }
           } finally {
             activeCalls.remove(okCall)
@@ -819,7 +879,9 @@ class StreamDekPluginManager(context: Context) {
   fun snapshotUpdatedAt(raw: String): Long = runCatching { JSONObject(raw).optLong("updatedAt", 0L) }.getOrDefault(0L)
 
   fun selectProfileStorage(ownerKey: String, cloudJson: String? = null) {
-    storageKey = "state:$ownerKey"
+    storageKey = "state:${ownerKey.ifBlank { "guest" }}"
+    synchronized(manifestSourceUrls) { manifestSourceUrls.clear() }
+    providerBytecodeCache.clear()
     val fromCloud = !cloudJson.isNullOrBlank() && cloudJson != "{}"
     state = if (fromCloud) parse(cloudJson!!) else load(storageKey)
     // After storageKey, never before -- the settings keys are scoped by it.

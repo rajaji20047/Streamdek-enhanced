@@ -101,7 +101,7 @@ object LocalAddonManager {
     val scopedKey = addonsKey()
     if (!storage.contains(scopedKey)) {
       storage.getString(KEY_ADDONS, null)?.let { legacy ->
-        storage.edit().putString(scopedKey, legacy).apply()
+        storage.edit().putString(scopedKey, legacy).remove(KEY_ADDONS).apply()
       }
     }
   }
@@ -235,7 +235,8 @@ object LocalAddonManager {
       }.awaitAll().filterNotNull().toMap()
     }
     if (fetched.isNotEmpty()) {
-      writeAll(existing.map { it.copy(manifestJson = fetched[it.id] ?: it.manifestJson) })
+      val latest = readAll()
+      writeAll(latest.map { it.copy(manifestJson = fetched[it.id] ?: it.manifestJson) })
     }
     InAppLogger.info("Addons/Local", "local addons refreshed: ${fetched.size} of ${existing.size} manifests")
   }

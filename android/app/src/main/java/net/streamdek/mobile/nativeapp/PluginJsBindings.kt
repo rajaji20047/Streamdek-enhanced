@@ -66,10 +66,12 @@ internal fun QuickJs.installPluginCryptoBridge() {
     }.getOrDefault("")
   }
   function("__sd_random_hex") { args: Array<Any?> ->
-    val length = (args.getOrNull(0) as? Number)?.toInt() ?: 0
-    ByteArray(length).also { java.security.SecureRandom().nextBytes(it) }.toPluginHex()
+    val length = ((args.getOrNull(0) as? Number)?.toInt() ?: 0).coerceIn(0, 4096)
+    ByteArray(length).also { PLUGIN_SECURE_RANDOM.nextBytes(it) }.toPluginHex()
   }
 }
+
+private val PLUGIN_SECURE_RANDOM = java.security.SecureRandom()
 
 private fun ByteArray.ifEmptyByte(): ByteArray = if (isEmpty()) ByteArray(1) else this
 
@@ -286,7 +288,7 @@ internal val PLUGIN_POLYFILLS = """
       }}
     },
     mode:{CBC:'CBC',ECB:'ECB',CFB:'CFB',OFB:'OFB',CTR:'CTR'},
-    pad:{Pkcs7:'Pkcs7',NoPadding:'NoPadding',ZeroPadding:'NoPadding'},
+    pad:{Pkcs7:'Pkcs7',NoPadding:'NoPadding',ZeroPadding:'ZeroPadding'},
     algo:{MD5:'MD5',SHA1:'SHA1',SHA256:'SHA256',SHA384:'SHA384',SHA512:'SHA512'}
   };
 
@@ -331,26 +333,38 @@ internal val PLUGIN_POLYFILLS = """
   function __sdTransformation(algorithm,options){
     var mode=String((options&&options.mode)||'CBC');
     var padding=String((options&&options.padding)||'Pkcs7');
-    return algorithm+'/'+mode+'/'+(padding==='NoPadding'?'NoPadding':'PKCS5Padding');
+    return algorithm+'/'+mode+'/'+((padding==='NoPadding'||padding==='ZeroPadding')?'NoPadding':'PKCS5Padding');
   }
 
   function __sdCipher(algorithm,keySize,encrypt,input,key,options){
     options=options||{};
+    var blockSize=algorithm==='AES'?16:8;
+    var modeName=String(options.mode||'CBC');
+    var paddingName=String(options.padding||'Pkcs7');
     var keyBytes,ivBytes,saltBytes=null;
     var params=(!encrypt&&typeof input==='string')?__sdCrypto.format.OpenSSL.parse(input):null;
     if(typeof key==='string'){
       saltBytes=options.salt?__sdToBytes(options.salt):(params&&params.salt?__sdToBytes(params.salt):__sdUnhex(__sd_random_hex(8)));
-      var derived=__sdEvpKdf(__sdUtf8Bytes(key),saltBytes,keySize,16);
+      var derived=__sdEvpKdf(__sdUtf8Bytes(key),saltBytes,keySize,blockSize);
       keyBytes=derived.key;ivBytes=options.iv?__sdToBytes(options.iv):derived.iv;
     } else {
-      keyBytes=__sdToBytes(key);ivBytes=options.iv?__sdToBytes(options.iv):[];
+      keyBytes=__sdToBytes(key);
+      ivBytes=options.iv?__sdToBytes(options.iv):(modeName==='ECB'?[]:new Array(blockSize).fill(0));
       saltBytes=null;
     }
     var dataBytes=encrypt?__sdToBytes(input):(params?__sdToBytes(params.ciphertext):(input&&input.ciphertext?__sdToBytes(input.ciphertext):__sdToBytes(input)));
+    if(encrypt&&paddingName==='ZeroPadding'){
+      var pad=(blockSize-(dataBytes.length%blockSize))%blockSize;
+      if(pad>0) dataBytes=dataBytes.concat(new Array(pad).fill(0));
+    }
     var outHex=__sd_cipher_hex(!!encrypt,__sdTransformation(algorithm,options),__sdHex(keyBytes),__sdHex(ivBytes),__sdHex(dataBytes));
-    if(!encrypt)return __sdFromBytes(__sdUnhex(outHex));
+    var outBytes=__sdUnhex(outHex);
+    if(!encrypt&&paddingName==='ZeroPadding'){
+      while(outBytes.length>0&&outBytes[outBytes.length-1]===0) outBytes.pop();
+    }
+    if(!encrypt)return __sdFromBytes(outBytes);
     return __sdCrypto.lib.CipherParams.create({
-      ciphertext:__sdFromBytes(__sdUnhex(outHex)),
+      ciphertext:__sdFromBytes(outBytes),
       key:__sdFromBytes(keyBytes),
       iv:__sdFromBytes(ivBytes),
       salt:saltBytes?__sdFromBytes(saltBytes):undefined

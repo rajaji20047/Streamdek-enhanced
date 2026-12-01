@@ -63,6 +63,11 @@
 -keep class dev.whyoleg.cryptography.** { *; }
 -keep class org.mozilla.javascript.** { *; }
 -keep class androidx.appcompat.app.** { *; }
+-keep class androidx.appcompat.widget.** { *; }
+-keep class androidx.appcompat.content.** { *; }
+-keep class androidx.activity.** { *; }
+-keep class coil3.** { *; }
+-keep class com.dokar.quickjs.** { *; }
 # CNCVerse settings screens (PlayZTV, SKTech, Sportzx, Cricify, LivXow, PlayFy...) load their icons
 # through androidx.core's ResourcesCompat. Renamed by R8, opening those settings threw
 # NoClassDefFoundError in release builds only. Kept whole: ContextCompat, ViewCompat and the rest of

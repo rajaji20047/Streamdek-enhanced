@@ -11,6 +11,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -241,8 +243,13 @@ internal object SkyStreamRuntime {
       "http_request" -> httpRequest(args, http, finished).toString()
       "http_parallel" -> coroutineScope {
         val requests = args.optJSONArray("requests") ?: JSONArray()
+        val semaphore = kotlinx.coroutines.sync.Semaphore(8)
         val results = (0 until requests.length()).map { index ->
-          async { httpRequest(requests.optJSONObject(index) ?: JSONObject(), http, finished) }
+          async {
+            semaphore.withPermit {
+              httpRequest(requests.optJSONObject(index) ?: JSONObject(), http, finished)
+            }
+          }
         }.awaitAll()
         JSONArray(results).toString()
       }
@@ -252,7 +259,7 @@ internal object SkyStreamRuntime {
         null
       }
       "dom_parse" -> JSONObject.quote(dom.parse(args.optString("html")))
-      "parse_html" -> {
+      "parse_html" -> runCatching {
         val document = parseDocument(args.optString("html"))
         val attr = if (args.isNull("attr")) null else args.optString("attr").ifBlank { null }
         JSONArray().apply {
@@ -260,8 +267,8 @@ internal object SkyStreamRuntime {
             put(JSONObject().put("text", element.wholeText()).put("html", element.html()).put("attr", attr?.let { attributeOf(element, it) }.orEmpty()))
           }
         }.toString()
-      }
-      "dom_parse_and_extract" -> {
+      }.getOrDefault("[]")
+      "dom_parse_and_extract" -> runCatching {
         val document = parseDocument(args.optString("html"))
         val extract = args.optJSONObject("extract") ?: JSONObject()
         JSONObject().apply {
@@ -272,7 +279,7 @@ internal object SkyStreamRuntime {
             put(key, if (spec.optBoolean("first")) elements.firstOrNull()?.let { attributeOf(it, attr) } ?: JSONObject.NULL else JSONArray(elements.map { attributeOf(it, attr) }))
           }
         }.toString()
-      }
+      }.getOrDefault("{}")
       "crypto_decrypt_aes" -> JSONObject.quote(decryptAes(args))
       "crypto_pbkdf2" -> JSONObject.quote(pbkdf2(args))
       // SkyStream answers with a placeholder; there is no solver on either side.
@@ -388,11 +395,13 @@ internal object SkyStreamRuntime {
    * reflow the `innerHTML` scripts run their regexes over — so pretty printing is off.
    */
   private class DomRegistry {
-    private val nodes = HashMap<String, Element>()
+    private val nodes = LinkedHashMap<String, Element>()
     private var counter = 0
 
     fun parse(html: String): String {
-      if (nodes.size > MAX_DOM_NODES) nodes.clear()
+      if (nodes.size >= MAX_DOM_NODES) {
+        nodes.keys.firstOrNull()?.let { nodes.remove(it) }
+      }
       val id = "doc_${counter++}"
       nodes[id] = parseDocument(html)
       return id
@@ -403,7 +412,10 @@ internal object SkyStreamRuntime {
     fun dispose(id: String) { nodes.remove(id) }
 
     fun serialize(element: Element): JSONObject {
-      if (nodes.size > MAX_DOM_NODES) nodes.entries.removeIf { !it.key.startsWith("doc_") }
+      if (nodes.size >= MAX_DOM_NODES) {
+        val oldest = nodes.keys.firstOrNull { !it.startsWith("doc_") } ?: nodes.keys.firstOrNull()
+        if (oldest != null) nodes.remove(oldest)
+      }
       val id = "node_${counter++}"
       nodes[id] = element
       return JSONObject()
@@ -549,15 +561,17 @@ internal object SkyStreamRuntime {
     };
 
     function request(method, url, headers, body){
-      if (method === 'POST' && headers && typeof headers === 'object' && !body && (headers.body || headers.headers)) {
+      if (method === 'POST' && headers && typeof headers === 'object' && body === undefined && (headers.body !== undefined || headers.headers !== undefined)) {
         body = headers.body; headers = headers.headers;
       }
       return G._dartAsyncCall('http_request', { method: method, url: String(url), headers: headers || {}, body: body === undefined ? null : body });
     }
     G.http_get = function(url, headers, cb){
+      if (typeof headers === 'function' && cb === undefined) { cb = headers; headers = {}; }
       return request('GET', url, headers, null).then(function(r){ if (typeof cb === 'function') cb(r); return r; });
     };
     G.http_post = function(url, headers, body, cb){
+      if (typeof body === 'function' && cb === undefined) { cb = body; body = undefined; }
       return request('POST', url, headers, body).then(function(r){ if (typeof cb === 'function') cb(r); return r; });
     };
     G.http_parallel = function(requests){ return G._dartAsyncCall('http_parallel', { requests: requests || [] }); };
@@ -576,7 +590,8 @@ internal object SkyStreamRuntime {
       var extra = [].slice.call(arguments, 2), id = 't' + (++timerSeq);
       timers[id] = true;
       __sky_sleep(Number(ms) || 0).then(function(){
-        if (!timers[id]) return; delete timers[id];
+        if (!timers[id] || __sky_finished()) { delete timers[id]; return; }
+        delete timers[id];
         try { if (typeof fn === 'function') fn.apply(null, extra); } catch (e) { G.console.error('Timeout error: ' + e); }
       });
       return id;

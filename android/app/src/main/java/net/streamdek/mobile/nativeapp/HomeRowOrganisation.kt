@@ -77,7 +77,8 @@ internal fun homeRowDisplayTitle(row: HomeCatalogRow): String {
   val title = row.title.trim()
   if (title.isNotEmpty() && title != row.id) return title
   val parts = row.id.split(":")
-  val catalogue = if (row.id.startsWith("addon:") && parts.size >= 4) parts[3] else row.id
+  val catalogIndex = if (parts.getOrNull(1) == "local") 4 else 3
+  val catalogue = if (row.id.startsWith("addon:") && parts.size > catalogIndex) parts[catalogIndex] else row.id
   val words = catalogue.split('.', '_', '-', ' ').filter { it.isNotBlank() }
   if (words.isEmpty()) return title.ifEmpty { row.id }
   return words.joinToString(" ") { word ->

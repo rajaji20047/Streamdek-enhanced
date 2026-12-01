@@ -563,6 +563,13 @@ data class AddonStream(
    * which on a mobile connection usually means no peers and no metadata.
    */
   val sources: List<String> = emptyList(),
+  val subtitles: List<StreamSubtitleTrack> = emptyList(),
+)
+
+data class StreamSubtitleTrack(
+  val lang: String,
+  val url: String,
+  val label: String? = null,
 )
 
 data class DebridAccount(
