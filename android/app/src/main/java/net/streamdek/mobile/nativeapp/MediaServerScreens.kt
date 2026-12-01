@@ -778,6 +778,10 @@ internal fun LibraryTab(
   val listStates = remember { mutableMapOf<LibrarySection, LazyListState>() }
   fun listStateOf(section: LibrarySection) = listStates.getOrPut(section) { LazyListState() }
   val currentSection = sections.getOrElse(pagerState.currentPage) { LibrarySection.Continue }
+  // The pager pre-composes the neighbouring page, so the marker only counts while this
+  // section is the one on screen — otherwise a download finishing while browsing
+  // Continue would hide the card for a Downloads page nobody is looking at.
+  if (currentSection == LibrarySection.Downloads) MarkDownloadsScreenVisible()
   ReportScrollTop { listStateOf(currentSection).firstVisibleItemIndex == 0 && listStateOf(currentSection).firstVisibleItemScrollOffset == 0 }
   val continueTitle = stringResource(R.string.library_section_continue)
   val watchlistTitle = stringResource(R.string.library_section_watchlist)
@@ -857,10 +861,6 @@ internal fun LibraryTab(
             }
           }
           LibrarySection.Downloads -> {
-            // The pager pre-composes the neighbouring page, so the marker only counts while this
-            // section is the one on screen — otherwise a download finishing while browsing
-            // Continue would hide the card for a Downloads page nobody is looking at.
-            if (currentSection == LibrarySection.Downloads) MarkDownloadsScreenVisible()
             if (downloadsFiltered.isEmpty()) {
               item(key = "library-downloads-empty") {
                 LibraryEmptyState(

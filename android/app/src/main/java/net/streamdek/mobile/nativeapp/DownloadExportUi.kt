@@ -41,7 +41,7 @@ import net.streamdek.mobile.R
  * The export runs first into a temp file in the cache dir, then the system save picker
  * ([ActivityResultContracts.CreateDocument]) asks where it goes; on pick, the temp file is
  * copied to that URI, on cancel it is deleted. The working dialog shows while either step
- * runs. The picker's mime type is fixed when the contract is registered, so it is `"*/*"`
+ * runs. The picker's mime type is fixed when the contract is registered, so it is the wildcard mime type
  * and the suggested filename — title plus the sniffed container extension — is what tells
  * the picker and the receiving app the real format.
  */

@@ -163,7 +163,8 @@ object StreamDekDownloads {
     // The fork always writes the media record into request.data at download time, so this
     // never fires for a fork download; kept for parity with official, where a missing data
     // blob means the file cannot be attributed and is treated as protected.
-    if (download.request.data.isNullOrEmpty()) {
+    val requestData = download.request.data
+    if (requestData == null || requestData.isEmpty()) {
       return@withContext DownloadExportCapability(null, R.string.download_export_protected)
     }
     if (!isProgressiveDownload(download)) {
@@ -234,7 +235,7 @@ object StreamDekDownloads {
     val tempFile = File.createTempFile("download-export-", "." + format.extension, appContext.cacheDir)
     val dataSource = cacheOnlyDataSourceFactory().createDataSource()
     try {
-      val length = if (download.contentLength > 0) download.contentLength else C.LENGTH_UNSET
+      val length = if (download.contentLength > 0) download.contentLength else C.LENGTH_UNSET.toLong()
       dataSource.open(DataSpec(download.request.uri, 0, length, download.cacheKey()))
       onProgress(0)
       var written = 0L

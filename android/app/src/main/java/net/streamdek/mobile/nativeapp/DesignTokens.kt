@@ -446,6 +446,9 @@ fun Modifier.playerGlass(
       // Branch B — live Haze blur, only with Android high-text-contrast on: the thin material
       // at 28.dp, tinted with the blended colour at the role's tint alpha, a White @ 0.05
       // veil over the blur, and the shared rim. Never on a normal phone.
+      // HazeMaterials.thin() is @Composable, so it is read here (composable scope) — the
+      // blurEffect {} lambda below is not a @Composable context.
+      val thinMaterial = HazeMaterials.thin()
       return this
         .border(
           width = 1.dp,
@@ -455,7 +458,7 @@ fun Modifier.playerGlass(
         .clip(shape)
         .hazeEffect(state = hazeState) {
           blurEffect {
-            style = HazeMaterials.thin()
+            style = thinMaterial
             this.blurRadius = 28.dp
             colorEffects = listOf(HazeColorEffect.tint(blended.copy(alpha = role.tintAlpha)))
             noiseFactor = 0.035f

@@ -130,7 +130,7 @@ class DownloadDeleteSwipeState internal constructor(
     when {
       crossed && arm != DeleteSwipeArm.Armed -> {
         arm = DeleteSwipeArm.Armed
-        haptics.performHapticFeedback(HapticFeedbackType.GestureThreshold)
+        haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
       }
       !crossed && arm == DeleteSwipeArm.Armed -> arm = DeleteSwipeArm.Disarmed
     }
@@ -304,6 +304,10 @@ fun DownloadDeleteSwipeOverlay(
               .weight(1f)
               .padding(start = 16.dp),
           )
+          // stringResource is @Composable and cannot run inside the semantics {}
+          // block below, so read both strings here and pass the plain values in.
+          val slideDescription = stringResource(R.string.download_slide_to_delete)
+          val deleteConfirmTitle = stringResource(R.string.download_delete_confirm_title)
           Box(
             modifier = Modifier
               .size(HANDLE_SIZE)
@@ -319,10 +323,10 @@ fun DownloadDeleteSwipeOverlay(
               }
               .semantics {
                 role = Role.Button
-                contentDescription = stringResource(R.string.download_slide_to_delete)
+                contentDescription = slideDescription
                 // The accessibility path to the same confirm dialog official wires to the
                 // handle's onClick action: no drag needed to reach the delete.
-                onClick(label = stringResource(R.string.download_delete_confirm_title)) {
+                onClick(label = deleteConfirmTitle) {
                   state.openDialog()
                   true
                 }

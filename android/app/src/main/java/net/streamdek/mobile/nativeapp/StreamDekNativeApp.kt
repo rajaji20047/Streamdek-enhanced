@@ -21286,7 +21286,7 @@ private fun CardActionsAmbientScaffold(
 }
 
 @Composable
-private fun AmbientActionRow(label: String, icon: ImageVector, onClick: () -> Unit, secondaryLabel: String? = null, enabled: Boolean = true) {
+private fun AmbientActionRow(label: String, icon: ImageVector, secondaryLabel: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
   Row(
     modifier = Modifier
       .fillMaxWidth()
@@ -24609,6 +24609,11 @@ private fun SettingsTab(
                 )
               }
               SettingsDivider()
+              // Resolved here because `optionLabel` is an ordinary lambda and cannot read resources.
+              val libraryNavigationLabels = mapOf(
+                LibraryNavigationLayout.Combined.name to stringResource(R.string.library_navigation_combined),
+                LibraryNavigationLayout.Separate.name to stringResource(R.string.library_navigation_separate),
+              )
               SettingsChoiceRow(
                 "LIB", Color(0xFF8B5CF6),
                 stringResource(R.string.settings_library_navigation),
@@ -24616,7 +24621,7 @@ private fun SettingsTab(
                 options = listOf(LibraryNavigationLayout.Separate.name, LibraryNavigationLayout.Combined.name),
                 selected = uiState.libraryNavigationLayout.name,
                 optionDescriptions = mapOf(LibraryNavigationLayout.Combined.name to stringResource(R.string.library_navigation_combined_description)),
-                optionLabel = { name -> if (name == LibraryNavigationLayout.Combined.name) stringResource(R.string.library_navigation_combined) else stringResource(R.string.library_navigation_separate) },
+                optionLabel = { name -> libraryNavigationLabels[name] ?: name },
                 onSelected = { playerSettingsViewModel.setLibraryNavigationLayout(runCatching { LibraryNavigationLayout.valueOf(it) }.getOrDefault(LibraryNavigationLayout.Separate)) },
               )
               SettingsDivider()

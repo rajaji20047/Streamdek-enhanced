@@ -439,8 +439,11 @@ fun NativePlayerScreen(
   // must not reset while the session is still resolving.
   val playerAmbientArtwork = session.poster ?: session.backdrop
   var playerAmbientSettled by remember(playerAmbientArtwork) { mutableStateOf<Color?>(null) }
+  // LocalContext.current is a @Composable read, so it is taken here (composable scope) —
+  // the LaunchedEffect {} body below is not a @Composable context.
+  val playerAmbientContext = LocalContext.current
   LaunchedEffect(playerAmbientArtwork) {
-    playerAmbientSettled = DominantColor.forArtwork(LocalContext.current, playerAmbientArtwork, false)
+    playerAmbientSettled = DominantColor.forArtwork(playerAmbientContext, playerAmbientArtwork, false)
   }
   val playerAmbientColor by animateColorAsState(
     targetValue = playerAmbientSettled ?: Color(0xFF1A2130),
