@@ -58,6 +58,8 @@ class MPVView @JvmOverloads constructor(
         private const val MPV_LOG_LEVEL_WARN = 3
         private const val DEFAULT_SUBTITLE_COLOR = "#FFFFFFFF"
         private const val DEFAULT_SUBTITLE_OUTLINE_COLOR = "#FF000000"
+        private val MPV_NATIVE_LOCK = Any()
+        @Volatile private var activeOwner: MPVView? = null
     }
 
     private val callbackHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -168,83 +170,97 @@ class MPVView @JvmOverloads constructor(
     private var audioEnhancerDynamic: Boolean = true
 
     override fun onSurfaceTextureAvailable(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
-        try {
-            surface = Surface(surfaceTexture)
-            if (initialized && !isDestroyed) {
-                if (BuildConfig.DEBUG) Log.i(TAG, "onSurfaceTextureAvailable: Reattaching surface to existing MPV instance")
-                if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "onSurfaceTextureAvailable: Reattaching surface to existing MPV instance")
-                MPVLib.attachSurface(surface!!)
-                MPVLib.setPropertyString("android-surface-size", "${width}x${height}")
+        synchronized(MPV_NATIVE_LOCK) {
+            try {
+                if (isDestroyed && !initialized) isDestroyed = false
+                val nextSurface = Surface(surfaceTexture)
+                surface = nextSurface
+                if (initialized && !isDestroyed) {
+                    if (BuildConfig.DEBUG) Log.i(TAG, "onSurfaceTextureAvailable: Reattaching surface to existing MPV instance")
+                    if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "onSurfaceTextureAvailable: Reattaching surface to existing MPV instance")
+                    MPVLib.attachSurface(nextSurface)
+                    MPVLib.setPropertyString("android-surface-size", "${width}x${height}")
+                    keepScreenOn = true
+                    return
+                }
+                // Tear down any previous view's global native handle before recreating MPVLib.
+                activeOwner?.takeIf { it !== this }?.destroyInternal()
+                activeOwner = this
+                uiCallbacks.start()
+                isDestroyed = false
+                if (BuildConfig.DEBUG) Log.i(TAG, "onSurfaceTextureAvailable (${width}x${height}) pendingSource=${!pendingSource.isNullOrBlank()}")
+                if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "onSurfaceTextureAvailable (${width}x${height}) pendingSource=${!pendingSource.isNullOrBlank()}")
                 keepScreenOn = true
-                return
-            }
-            uiCallbacks.start()
-            isDestroyed = false
-            if (BuildConfig.DEBUG) Log.i(TAG, "onSurfaceTextureAvailable (${width}x${height}) pendingSource=${!pendingSource.isNullOrBlank()}")
-            if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "onSurfaceTextureAvailable (${width}x${height}) pendingSource=${!pendingSource.isNullOrBlank()}")
-            keepScreenOn = true
-            MPVLib.create(context.applicationContext)
-            initOptions()
-            MPVLib.init()
-            MPVLib.attachSurface(surface!!)
-            MPVLib.addObserver(this)
-            MPVLib.addLogObserver(this)
-            MPVLib.setPropertyString("android-surface-size", "${width}x${height}")
-            // Apply resize mode — default to cover (Fill) so videos always fill the screen
-            when (pendingResizeMode) {
-                "cover" -> {
-                    MPVLib.setPropertyDouble("panscan", 1.0)
-                    MPVLib.setPropertyString("keepaspect", "yes")
+                MPVLib.create(context.applicationContext)
+                initOptions()
+                MPVLib.init()
+                MPVLib.attachSurface(nextSurface)
+                MPVLib.addObserver(this)
+                MPVLib.addLogObserver(this)
+                MPVLib.setPropertyString("android-surface-size", "${width}x${height}")
+                // Apply resize mode — default to cover (Fill) so videos always fill the screen
+                when (pendingResizeMode) {
+                    "cover" -> {
+                        MPVLib.setPropertyDouble("panscan", 1.0)
+                        MPVLib.setPropertyString("keepaspect", "yes")
+                    }
+                    "stretch" -> {
+                        MPVLib.setPropertyDouble("panscan", 0.0)
+                        MPVLib.setPropertyString("keepaspect", "no")
+                    }
+                    else -> {
+                        MPVLib.setPropertyDouble("panscan", 0.0)
+                        MPVLib.setPropertyString("keepaspect", "yes")
+                    }
                 }
-                "stretch" -> {
-                    MPVLib.setPropertyDouble("panscan", 0.0)
-                    MPVLib.setPropertyString("keepaspect", "no")
-                }
-                else -> {
-                    MPVLib.setPropertyDouble("panscan", 0.0)
-                    MPVLib.setPropertyString("keepaspect", "yes")
-                }
-            }
-            MPVLib.setPropertyDouble("video-zoom", log2(pendingVideoZoom.toDouble()))
-            observeProperties()
-            initialized = true
-            // The player sets the subtitle appearance the moment this view is constructed, which is
-            // before the surface exists and therefore before mpv can be told anything. Replay it
-            // here so the viewer's choices are in place for the first subtitle drawn.
-            applySubtitleStyle()
-            // Likewise the two timing offsets, which an engine switch mid-video sets straight away.
-            MPVLib.setPropertyDouble("sub-delay", subtitleDelaySeconds)
-            MPVLib.setPropertyDouble("audio-delay", audioDelaySeconds)
-            applyAudioEnhancer()
+                MPVLib.setPropertyDouble("video-zoom", log2(pendingVideoZoom.toDouble()))
+                observeProperties()
+                initialized = true
+                // The player sets the subtitle appearance the moment this view is constructed, which is
+                // before the surface exists and therefore before mpv can be told anything. Replay it
+                // here so the viewer's choices are in place for the first subtitle drawn.
+                applySubtitleStyle()
+                // Likewise the two timing offsets, which an engine switch mid-video sets straight away.
+                MPVLib.setPropertyDouble("sub-delay", subtitleDelaySeconds)
+                MPVLib.setPropertyDouble("audio-delay", audioDelaySeconds)
+                applyAudioEnhancer()
 
-            pendingSource?.let { source ->
-                if (BuildConfig.DEBUG) Log.i(TAG, "Applying pending source after surface ready")
-                if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "Applying pending source after surface ready")
-                applyHeaders()
-                loadFile(source)
-                pendingSource = null
+                pendingSource?.let { source ->
+                    if (BuildConfig.DEBUG) Log.i(TAG, "Applying pending source after surface ready")
+                    if (BuildConfig.DEBUG) InAppLogger.info("Player/MPV", "Applying pending source after surface ready")
+                    applyHeaders()
+                    loadFile(source)
+                    pendingSource = null
+                }
+                MPVLib.setPropertyBoolean("pause", paused)
+            } catch (error: Exception) {
+                Log.e(TAG, "Failed to initialize MPV", error)
+                InAppLogger.error("Player/MPV", "Failed to initialize MPV")
+                if (!initialized) {
+                    if (activeOwner === this) activeOwner = null
+                    runCatching { surface?.release() }
+                    surface = null
+                }
+                dispatchUi { onErrorCallback?.invoke("Embedded MPV initialization failed: ${error.message}") }
             }
-            MPVLib.setPropertyBoolean("pause", paused)
-        } catch (error: Exception) {
-            Log.e(TAG, "Failed to initialize MPV", error)
-            InAppLogger.error("Player/MPV", "Failed to initialize MPV")
-            if (!initialized) {
-                runCatching { surface?.release() }
-                surface = null
-            }
-            dispatchUi { onErrorCallback?.invoke("Embedded MPV initialization failed: ${error.message}") }
         }
     }
 
     override fun onSurfaceTextureSizeChanged(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
-        if (!initialized) return
-        MPVLib.setPropertyString("android-surface-size", "${width}x${height}")
+        synchronized(MPV_NATIVE_LOCK) {
+            if (!initialized || isDestroyed) return
+            MPVLib.setPropertyString("android-surface-size", "${width}x${height}")
+        }
     }
 
     override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
-        runCatching { MPVLib.detachSurface() }
-        surface?.release()
-        surface = null
+        synchronized(MPV_NATIVE_LOCK) {
+            if (initialized && !isDestroyed) {
+                runCatching { MPVLib.detachSurface() }
+            }
+            surface?.release()
+            surface = null
+        }
         return true
     }
 
@@ -254,38 +270,41 @@ class MPVView @JvmOverloads constructor(
     }
 
     private fun destroyInternal() {
-        if (isDestroyed && !initialized) return
-        isDestroyed = true
-        uiCallbacks.stop()
-        callbackHandler.removeCallbacksAndMessages(null)
-        val wasInitialized = initialized
-        initialized = false
-        renderTimingApplied = false
-        pendingLoadRunnable?.let {
-            removeCallbacks(it)
-            pendingLoadRunnable = null
-        }
-        pendingSource = currentSource
-        isSwitchingSource = false
-        onLoadCallback = null
-        onProgressCallback = null
-        onEndCallback = null
-        onErrorCallback = null
-        onTracksChangedCallback = null
-        onStallChangedCallback = null
-        if (wasInitialized) {
-            runCatching {
-                MPVLib.removeObserver(this)
-                MPVLib.removeLogObserver(this)
-                MPVLib.command(arrayOf("stop"))
-                MPVLib.setPropertyBoolean("pause", true)
-                MPVLib.detachSurface()
-                MPVLib.destroy()
+        synchronized(MPV_NATIVE_LOCK) {
+            if (isDestroyed && !initialized) return
+            isDestroyed = true
+            uiCallbacks.stop()
+            callbackHandler.removeCallbacksAndMessages(null)
+            val wasInitialized = initialized
+            initialized = false
+            renderTimingApplied = false
+            pendingLoadRunnable?.let {
+                removeCallbacks(it)
+                pendingLoadRunnable = null
             }
+            pendingSource = currentSource
+            isSwitchingSource = false
+            onLoadCallback = null
+            onProgressCallback = null
+            onEndCallback = null
+            onErrorCallback = null
+            onTracksChangedCallback = null
+            onStallChangedCallback = null
+            if (wasInitialized) {
+                runCatching {
+                    MPVLib.removeObserver(this)
+                    MPVLib.removeLogObserver(this)
+                    MPVLib.command(arrayOf("stop"))
+                    MPVLib.setPropertyBoolean("pause", true)
+                    MPVLib.detachSurface()
+                    MPVLib.destroy()
+                }
+            }
+            if (activeOwner === this) activeOwner = null
+            surface?.release()
+            surface = null
+            keepScreenOn = false
         }
-        surface?.release()
-        surface = null
-        keepScreenOn = false
     }
 
     fun destroyView() {

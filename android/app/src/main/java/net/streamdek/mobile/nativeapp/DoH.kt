@@ -74,4 +74,13 @@ class StreamDekDns(context: Context) : Dns {
       .post(true)
       .build()
   }
+
+  companion object {
+    @Volatile private var instance: StreamDekDns? = null
+
+    fun shared(context: Context): StreamDekDns =
+      instance ?: synchronized(this) {
+        instance ?: StreamDekDns(context.applicationContext).also { instance = it }
+      }
+  }
 }

@@ -868,7 +868,8 @@ class StreamDekApiClient(context: Context? = null) {
     .addNetworkInterceptor { chain ->
       val request = chain.request()
       val response = chain.proceed(request)
-      if (request.method.equals("GET", ignoreCase = true) && response.isSuccessful) {
+      val isAuthenticated = !request.header("Authorization").isNullOrBlank()
+      if (!isAuthenticated && request.method.equals("GET", ignoreCase = true) && response.isSuccessful) {
         val declared = response.header("Cache-Control").orEmpty()
         val hasPolicy = declared.contains("no-store", ignoreCase = true) ||
           declared.contains("max-age", ignoreCase = true) ||
@@ -882,7 +883,7 @@ class StreamDekApiClient(context: Context? = null) {
       }
       response
     }
-    .apply { appContext?.let { dns(StreamDekDns(it)) } }
+    .apply { appContext?.let { dns(StreamDekDns.shared(it)) } }
     /**
      * Attaches a device-only content-service key to the requests that need one.
      *

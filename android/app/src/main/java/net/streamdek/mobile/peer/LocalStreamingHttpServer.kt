@@ -85,13 +85,14 @@ class LocalStreamingHttpServer(
     return socket.localPort
   }
 
-  fun stop() {
+  fun closeListener() {
     running.set(false)
-    try {
-      serverSocket?.close()
-    } catch (_: Throwable) {
-    }
+    runCatching { serverSocket?.close() }
     serverSocket = null
+  }
+
+  fun stop() {
+    closeListener()
     runCatching { acceptExecutor?.shutdownNow() }
     runCatching { requestExecutor?.shutdownNow() }
     acceptExecutor = null
@@ -100,6 +101,7 @@ class LocalStreamingHttpServer(
 
   private fun handleClient(socket: Socket) {
     socket.use { client ->
+      runCatching { client.soTimeout = 60_000 }
       val output = client.getOutputStream()
       try {
         val reader = BufferedReader(InputStreamReader(client.getInputStream()))
@@ -126,7 +128,7 @@ class LocalStreamingHttpServer(
           else -> writeResponse(output, 404, "text/plain; charset=utf-8", "Not found")
         }
       } catch (error: Throwable) {
-        if (isClientDisconnect(error)) return
+        if (isClientDisconnect(error) || error is InterruptedException) return
         try {
           writeResponse(output, 500, "text/plain; charset=utf-8", "Local server request failed")
         } catch (_: Throwable) {
@@ -189,15 +191,18 @@ class LocalStreamingHttpServer(
       requestHeaders["range"]?.let { setRequestProperty("Range", it) }
     }
 
+    var headersSent = false
     try {
       val statusCode = connection.responseCode
       val contentType = connection.contentType
+      val expectedLength = connection.contentLengthLong
       val bodyStream = try {
         connection.inputStream
       } catch (_: Throwable) {
         connection.errorStream
       }
       val shouldCache = cacheEnabled
+        && method != "HEAD"
         && requestHeaders["range"].isNullOrBlank()
         && statusCode == 200
 
@@ -207,22 +212,29 @@ class LocalStreamingHttpServer(
         null
       }
 
+      headersSent = true
       writeProxyHeaders(output, connection, statusCode)
+      var copiedBytes = 0L
       if (method != "HEAD") {
         bodyStream?.use { stream ->
-          cacheOutput?.use { fileOutput ->
-            copyStream(stream, output, fileOutput)
-          } ?: copyStream(stream, output)
+          copiedBytes = cacheOutput?.use { fileOutput ->
+            copyStreamCounted(stream, output, fileOutput)
+          } ?: copyStreamCounted(stream, output, null)
         }
         output.flush()
       }
       if (shouldCache && cacheKey != null) {
-        cacheStore.commitPart(cacheKey, contentType)
-        cacheStore.enforceLimit(configProvider().cacheSizeGb)
+        val complete = expectedLength < 0L || copiedBytes == expectedLength
+        if (complete) {
+          cacheStore.commitPart(cacheKey, contentType)
+          cacheStore.enforceLimit(configProvider().cacheSizeGb)
+        } else {
+          cacheStore.abortPart(cacheKey)
+        }
       }
     } catch (error: Throwable) {
       if (cacheKey != null) cacheStore.abortPart(cacheKey)
-      if (!isClientDisconnect(error)) {
+      if (!headersSent && !isClientDisconnect(error)) {
         writeResponse(output, 502, "text/plain; charset=utf-8", "Upstream stream failed")
       }
     } finally {
@@ -441,23 +453,17 @@ class LocalStreamingHttpServer(
     output.flush()
   }
 
-  private fun copyStream(input: InputStream, output: OutputStream) {
+  private fun copyStreamCounted(input: InputStream, output: OutputStream, cacheOutput: OutputStream?): Long {
     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    var total = 0L
     while (true) {
       val read = input.read(buffer)
       if (read <= 0) break
       output.write(buffer, 0, read)
+      cacheOutput?.write(buffer, 0, read)
+      total += read
     }
-  }
-
-  private fun copyStream(input: InputStream, output: OutputStream, cacheOutput: OutputStream) {
-    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-    while (true) {
-      val read = input.read(buffer)
-      if (read <= 0) break
-      output.write(buffer, 0, read)
-      cacheOutput.write(buffer, 0, read)
-    }
+    return total
   }
 
   private fun copyFixedLength(input: InputStream, output: OutputStream, length: Long) {

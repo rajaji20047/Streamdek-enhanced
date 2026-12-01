@@ -76,7 +76,7 @@ object M3uPlaylistManager {
   private var prefs: SharedPreferences? = null
   private var cacheRoot: File? = null
   private var ownerKey: String = "guest"
-  private val http = OkHttpClient.Builder()
+  @Volatile private var http = OkHttpClient.Builder()
     .connectTimeout(15, TimeUnit.SECONDS)
     .readTimeout(30, TimeUnit.SECONDS)
     .build()
@@ -85,6 +85,7 @@ object M3uPlaylistManager {
     val app = context.applicationContext
     if (prefs == null) prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     if (cacheRoot == null) cacheRoot = File(app.filesDir, CACHE_DIRECTORY)
+    http = http.newBuilder().dns(StreamDekDns.shared(app)).build()
   }
 
   fun selectProfileStorage(ownerKey: String) {

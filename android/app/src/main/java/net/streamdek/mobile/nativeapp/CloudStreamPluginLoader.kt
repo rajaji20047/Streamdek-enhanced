@@ -89,7 +89,7 @@ object CloudStreamPluginLoader {
 
     val manifestJson = readManifest(file)
       ?: throw IllegalStateException("No manifest.json inside ${file.name} — is this really a .cs3 plugin?")
-    val loader = pluginClassLoader(context, file)
+    val (loader, resourceFilePath) = pluginClassLoader(context, file)
 
     val name = manifestJson.optString("name").ifBlank { file.nameWithoutExtension }
     val version = manifestJson.optInt("version", Int.MIN_VALUE)
@@ -109,7 +109,7 @@ object CloudStreamPluginLoader {
       @Suppress("DEPRECATION")
       runCatching {
         val assets = AssetManager::class.java.getDeclaredConstructor().newInstance()
-        AssetManager::class.java.getMethod("addAssetPath", String::class.java).invoke(assets, filePath)
+        AssetManager::class.java.getMethod("addAssetPath", String::class.java).invoke(assets, resourceFilePath)
         // Deprecated constructor, but it is what CloudStream's own PluginManager uses for this
         // exact purpose (loading a plugin's bundled resources) — there is no replacement that fits.
         instance.resources = Resources(assets, context.resources.displayMetrics, context.resources.configuration)
@@ -153,6 +153,9 @@ object CloudStreamPluginLoader {
         InAppLogger.warn("Plugins/Loader", "beforeUnload failed for ${record.name}" + " — " + it?.javaClass?.simpleName)
       }
     runCatching {
+      (record.instance as? Plugin)?.resources = null
+    }
+    runCatching {
       APIHolder.allProviders.removeAll { provider -> record.providers.any { it === provider } }
     }.onFailure {
       Log.w(TAG, "Failed to unregister providers for ${record.name}", it)
@@ -177,18 +180,18 @@ object CloudStreamPluginLoader {
    * keeps the plugins it downloads, so a private copy is loaded instead. If even that stays
    * writable, the dex is loaded from memory, which the check does not apply to.
    */
-  private fun pluginClassLoader(context: Context, file: File): ClassLoader {
+  private fun pluginClassLoader(context: Context, file: File): Pair<ClassLoader, String> {
     val readOnly = makeReadOnly(file)
     if (readOnly || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-      return PathClassLoader(file.absolutePath, context.classLoader)
+      return PathClassLoader(file.absolutePath, context.classLoader) to file.absolutePath
     }
     Log.w(TAG, "${file.name} is still writable after setReadOnly(); loading a private copy")
     InAppLogger.warn("Plugins/Loader", "${file.name} is still writable after setReadOnly(); loading a private copy")
     val copy = privateCopy(context, file)
-    if (copy != null && makeReadOnly(copy)) return PathClassLoader(copy.absolutePath, context.classLoader)
+    if (copy != null && makeReadOnly(copy)) return PathClassLoader(copy.absolutePath, context.classLoader) to copy.absolutePath
     Log.w(TAG, "No read-only copy of ${file.name} could be made; loading its dex from memory")
     InAppLogger.warn("Plugins/Loader", "No read-only copy of ${file.name} could be made; loading its dex from memory")
-    return inMemoryClassLoader(context, file)
+    return inMemoryClassLoader(context, file) to file.absolutePath
   }
 
   /** True once [file] can no longer be written, by the same `access(W_OK)` test ART applies. */

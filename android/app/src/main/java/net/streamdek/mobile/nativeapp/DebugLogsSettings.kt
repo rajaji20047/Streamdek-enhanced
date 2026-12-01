@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
  */
 @Composable
 internal fun DebugLogsSettings() {
+  androidx.compose.runtime.LaunchedEffect(Unit) { InAppLogger.publishSnapshot() }
   val entries by InAppLogger.entries.collectAsState()
   var selectedCategory by rememberSaveable { mutableStateOf("__all__") }
   var selectedLevel by rememberSaveable { mutableStateOf("__all__") }

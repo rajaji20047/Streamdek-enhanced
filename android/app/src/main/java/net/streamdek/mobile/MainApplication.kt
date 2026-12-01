@@ -43,27 +43,33 @@ class MainApplication : Application(), ImageLoaderFactory {
     }
     .okHttpClient {
       OkHttpClient.Builder()
+        .dns(net.streamdek.mobile.nativeapp.StreamDekDns.shared(this))
         .dispatcher(
           Dispatcher().apply {
             maxRequests = 96
             maxRequestsPerHost = 32
           },
         )
-        .cache(okhttp3.Cache(cacheDir.resolve("image_http_cache"), 256L * 1024 * 1024))
         .connectionPool(okhttp3.ConnectionPool(48, 10, TimeUnit.MINUTES))
         .addNetworkInterceptor { chain ->
-          val response = chain.proceed(chain.request())
-          response.newBuilder()
-            .header("Cache-Control", "public, max-age=2592000, max-stale=2592000")
-            .removeHeader("Pragma")
-            .build()
+          val request = chain.request()
+          val response = chain.proceed(request)
+          val host = request.url.host.lowercase()
+          if (host == "image.tmdb.org" && response.isSuccessful) {
+            response.newBuilder()
+              .header("Cache-Control", "public, max-age=2592000, max-stale=2592000")
+              .removeHeader("Pragma")
+              .build()
+          } else {
+            response
+          }
         }
         .addNetworkInterceptor(net.streamdek.mobile.nativeapp.mediaserver.MediaServerAuth.interceptor)
         .build()
     }
     .memoryCache {
       MemoryCache.Builder(this)
-        .maxSizePercent(0.35)
+        .maxSizePercent(0.20)
         .strongReferencesEnabled(true)
         .build()
     }

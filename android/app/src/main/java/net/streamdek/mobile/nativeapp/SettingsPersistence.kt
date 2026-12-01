@@ -50,37 +50,101 @@ internal class DurableSettingsPreferences(
   internal val storage: SharedPreferences,
   private val syncedKeys: Set<String> = emptySet(),
   private val diagnostic: (String) -> Unit = ::settingsDiagnostic,
-) : SharedPreferences by storage {
+) : SharedPreferences {
   var receiving = false
   var onWriteFailure: (() -> Unit)? = null
   @Volatile var revision = 0L
     private set
 
-  fun pending(): Map<String, Long> {
-    val document = runCatching { JSONObject(storage.getString(PENDING, "{}").orEmpty()) }.getOrElse {
+  private val overlay = linkedMapOf<String, Any?>()
+  private var overlayCleared = false
+  private var overlayPending: MutableMap<String, Long>? = null
+  private var overlaySequence: Long? = null
+
+  private fun overlayEntry(key: String): Pair<Boolean, Any?> = synchronized(storage) {
+    if (overlay.containsKey(key)) return@synchronized true to overlay[key]
+    if (overlayCleared) return@synchronized true to null
+    false to null
+  }
+
+  override fun contains(key: String): Boolean = synchronized(storage) {
+    val (hit, value) = overlayEntry(key)
+    if (hit) value != null else storage.contains(key)
+  }
+
+  override fun getAll(): MutableMap<String, *> = synchronized(storage) {
+    val result = if (overlayCleared) linkedMapOf<String, Any?>() else storage.all.toMutableMap()
+    overlay.forEach { (key, value) -> if (value == null) result.remove(key) else result[key] = value }
+    result
+  }
+
+  override fun getString(key: String, defValue: String?): String? = synchronized(storage) {
+    val (hit, value) = overlayEntry(key)
+    if (hit) value as? String ?: defValue else storage.getString(key, defValue)
+  }
+
+  @Suppress("UNCHECKED_CAST")
+  override fun getStringSet(key: String, defValues: MutableSet<String>?): MutableSet<String>? = synchronized(storage) {
+    val (hit, value) = overlayEntry(key)
+    if (hit) (value as? Set<String>)?.toMutableSet() ?: defValues else storage.getStringSet(key, defValues)
+  }
+
+  override fun getInt(key: String, defValue: Int): Int = synchronized(storage) {
+    val (hit, value) = overlayEntry(key)
+    if (hit) value as? Int ?: defValue else storage.getInt(key, defValue)
+  }
+
+  override fun getLong(key: String, defValue: Long): Long = synchronized(storage) {
+    val (hit, value) = overlayEntry(key)
+    if (hit) value as? Long ?: defValue else storage.getLong(key, defValue)
+  }
+
+  override fun getFloat(key: String, defValue: Float): Float = synchronized(storage) {
+    val (hit, value) = overlayEntry(key)
+    if (hit) value as? Float ?: defValue else storage.getFloat(key, defValue)
+  }
+
+  override fun getBoolean(key: String, defValue: Boolean): Boolean = synchronized(storage) {
+    val (hit, value) = overlayEntry(key)
+    if (hit) value as? Boolean ?: defValue else storage.getBoolean(key, defValue)
+  }
+
+  override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) =
+    storage.registerOnSharedPreferenceChangeListener(listener)
+
+  override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) =
+    storage.unregisterOnSharedPreferenceChangeListener(listener)
+
+  fun pending(): Map<String, Long> = synchronized(storage) {
+    overlayPending?.let { return it.toMap() }
+    val raw = if (overlay.containsKey(PENDING)) overlay[PENDING] as? String else storage.getString(PENDING, "{}")
+    val document = runCatching { JSONObject(raw.orEmpty()) }.getOrElse {
       diagnostic("pending_metadata_invalid")
       // Recover conservatively: keep the stored choices and retry them.
-      return storage.all.keys.intersect(syncedKeys).associateWith { 1L }
+      return getAll().keys.intersect(syncedKeys).associateWith { 1L }
     }
-    return document.keys().asSequence().associateWith { document.optLong(it) }
+    document.keys().asSequence().associateWith { document.optLong(it) }
   }
 
   fun acknowledge(sent: Map<String, Long>) = synchronized(storage) {
     val remaining = pending().toMutableMap()
-    sent.forEach { (key, revision) -> if (remaining[key] == revision) remaining.remove(key) }
-    if (!storage.edit().putString(PENDING, JSONObject(remaining as Map<*, *>).toString()).commit()) failed()
+    sent.forEach { (key, rev) -> if (remaining[key] == rev) remaining.remove(key) }
+    val encoded = JSONObject(remaining as Map<*, *>).toString()
+    overlay[PENDING] = encoded
+    overlayPending = remaining.toMutableMap()
+    if (!storage.edit().putString(PENDING, encoded).commit()) failed()
   }
 
   fun markExistingForUpload() {
     val editor = edit()
-    storage.all.filterKeys { it in syncedKeys }.forEach { (key, value) -> editor.putSetting(key, value) }
+    all.filterKeys { it in syncedKeys }.forEach { (key, value) -> editor.putSetting(key, value) }
     editor.commit()
   }
 
   fun migrateOnce() {
-    if (storage.getBoolean(MIGRATED, false)) return
+    if (getBoolean(MIGRATED, false)) return
     val editor = edit().putBoolean(MIGRATED, true)
-    storage.all.filterKeys { it in syncedKeys }.forEach { (key, value) -> editor.putSetting(key, value) }
+    all.filterKeys { it in syncedKeys }.forEach { (key, value) -> editor.putSetting(key, value) }
     editor.commit()
   }
 
@@ -98,34 +162,79 @@ internal class DurableSettingsPreferences(
       override fun putBoolean(key: String, value: Boolean) = apply { changes[key] = value }
       override fun remove(key: String) = apply { changes[key] = null }
       override fun clear() = apply { clear = true }
-      // apply() used to run commit() on the calling thread: every settings/home-row toggle did
-      // a synchronous disk write (value + pending journal) inside synchronized(storage) on the
-      // main thread, so the switch only moved once the write finished — and a background sync
-      // holding the lock delayed it further. Queue the same transaction on the single writer
-      // instead; the screen updates from uiState at once, and the write still lands in order.
-      // The receiving flag is captured here, not read on the writer: receive{} turns it back
-      // off as soon as the setter returns, and a queued write read then would wrongly mark a
-      // downloaded value pending.
+      // Stage edits synchronously into the in-memory overlay so reads after apply() never return
+      // stale values, while keeping disk commit() queued in order on writeExecutor off the UI thread.
       override fun apply() {
         val wasReceiving = receiving
-        writeExecutor.execute { commit(wasReceiving) }
+        val stagedPending: Map<String, Long>?
+        val nextSeq: Long?
+        synchronized(storage) {
+          if (clear) {
+            overlay.clear()
+            overlayCleared = true
+            overlayPending = null
+            overlaySequence = null
+          }
+          changes.forEach { (key, value) -> overlay[key] = value }
+          val dirty = changes.keys.intersect(syncedKeys)
+          if (!wasReceiving && dirty.isNotEmpty()) {
+            val next = (overlaySequence ?: storage.getLong(SEQUENCE, 0)) + 1
+            val pendingMap = pending().toMutableMap()
+            dirty.forEach { pendingMap[it] = next }
+            overlaySequence = next
+            overlayPending = pendingMap.toMutableMap()
+            overlay[SEQUENCE] = next
+            overlay[PENDING] = JSONObject(pendingMap as Map<*, *>).toString()
+            nextSeq = next
+            stagedPending = pendingMap
+          } else {
+            nextSeq = null
+            stagedPending = null
+          }
+          revision++
+        }
+        writeExecutor.execute { commitStaged(wasReceiving, clear, changes.toMap(), nextSeq, stagedPending) }
       }
-      override fun commit(): Boolean = commit(receiving)
-      private fun commit(wasReceiving: Boolean): Boolean = synchronized(storage) {
-        val editor = storage.edit()
-        if (clear) editor.clear()
-        changes.forEach { (key, value) -> editor.putSetting(key, value) }
+      override fun commit(): Boolean = synchronized(storage) {
+        val wasReceiving = receiving
         val dirty = changes.keys.intersect(syncedKeys)
-        if (!wasReceiving && dirty.isNotEmpty()) {
-          val next = storage.getLong(SEQUENCE, 0) + 1
-          val pending = pending().toMutableMap()
-          dirty.forEach { pending[it] = next }
-          editor.putLong(SEQUENCE, next).putString(PENDING, JSONObject(pending as Map<*, *>).toString())
+        val nextSeq = if (!wasReceiving && dirty.isNotEmpty()) (overlaySequence ?: storage.getLong(SEQUENCE, 0)) + 1 else null
+        val stagedPending = if (nextSeq != null) pending().toMutableMap().apply { dirty.forEach { this[it] = nextSeq } } else null
+        if (clear) {
+          overlay.clear()
+          overlayCleared = true
+          overlayPending = null
+          overlaySequence = null
+        }
+        changes.forEach { (key, value) -> overlay[key] = value }
+        if (nextSeq != null && stagedPending != null) {
+          overlaySequence = nextSeq
+          overlayPending = stagedPending.toMutableMap()
+          overlay[SEQUENCE] = nextSeq
+          overlay[PENDING] = JSONObject(stagedPending as Map<*, *>).toString()
         }
         revision++
+        commitStaged(wasReceiving, clear, changes, nextSeq, stagedPending)
+      }
+      private fun commitStaged(
+        wasReceiving: Boolean,
+        shouldClear: Boolean,
+        stagedChanges: Map<String, Any?>,
+        nextSeq: Long?,
+        stagedPending: Map<String, Long>?,
+      ): Boolean = synchronized(storage) {
+        val editor = storage.edit()
+        if (shouldClear) editor.clear()
+        stagedChanges.forEach { (key, value) -> editor.putSetting(key, value) }
+        if (nextSeq != null && stagedPending != null) {
+          editor.putLong(SEQUENCE, nextSeq).putString(PENDING, JSONObject(stagedPending as Map<*, *>).toString())
+        }
+        val dirtyCount = stagedPending?.size ?: 0
         editor.commit().also { success ->
           if (!success) failed()
-          else if (!wasReceiving && dirty.isNotEmpty()) diagnostic("local_commit keys=${dirty.size}")
+          else if (!wasReceiving && !stagedChanges.keys.intersect(syncedKeys).isEmpty() && dirtyCount > 0) {
+            diagnostic("local_commit keys=${stagedChanges.keys.intersect(syncedKeys).size}")
+          }
         }
       }
     }
@@ -160,6 +269,7 @@ internal class RoutedSettingsPreferences(
   override fun getBoolean(key: String, defValue: Boolean) = source(key).getBoolean(key, defValue)
   override fun edit(): SharedPreferences.Editor {
     val changes = linkedMapOf<String, Any?>()
+    var clear = false
     return object : SharedPreferences.Editor {
       override fun putString(key: String, value: String?) = apply { changes[key] = value }
       override fun putStringSet(key: String, values: MutableSet<String>?) = apply { changes[key] = values?.toSet() }
@@ -168,16 +278,28 @@ internal class RoutedSettingsPreferences(
       override fun putFloat(key: String, value: Float) = apply { changes[key] = value }
       override fun putBoolean(key: String, value: Boolean) = apply { changes[key] = value }
       override fun remove(key: String) = apply { changes[key] = null }
-      override fun clear() = apply { all.keys.forEach { changes[it] = null } }
-      override fun apply() { commit() }
-      override fun commit(): Boolean {
+      override fun clear() = apply { clear = true }
+      private fun buildEditors(): Pair<SharedPreferences.Editor, SharedPreferences.Editor> {
         val scoped = account.edit()
         val local = device.edit()
+        if (clear) {
+          scoped.clear()
+          local.clear()
+        }
         changes.forEach { (key, value) ->
           if (key in accountKeys) scoped.putSetting(key, value)
           // Keep the startup theme/locale and backup projection current, too.
           local.putSetting(key, value)
         }
+        return scoped to local
+      }
+      override fun apply() {
+        val (scoped, local) = buildEditors()
+        scoped.apply()
+        local.apply()
+      }
+      override fun commit(): Boolean {
+        val (scoped, local) = buildEditors()
         val saved = scoped.commit()
         return local.commit() && saved
       }

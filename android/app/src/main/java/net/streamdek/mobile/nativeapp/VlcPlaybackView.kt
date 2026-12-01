@@ -66,6 +66,9 @@ class VlcPlaybackView @JvmOverloads constructor(
     const val APPEARANCE_SETTLE_MS = 1_200L
     /** How long after a reopen the tracks that were selected before it are selected again. */
     const val RESELECT_DELAY_MS = 400L
+    private val releaseExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+      Thread(runnable, "streamdek-vlc-release").apply { isDaemon = true }
+    }
   }
 
   var onLoadCallback: ((duration: Double, width: Int, height: Int) -> Unit)? = null
@@ -86,7 +89,8 @@ class VlcPlaybackView @JvmOverloads constructor(
   private var libVlc: LibVLC? = null
   private var player: MediaPlayer? = null
   private var viewsAttached = false
-  private var released = false
+  @Volatile private var released = false
+  @Volatile private var playerGeneration = 0L
 
   private var currentSource: String? = null
   private var headers: Map<String, String> = emptyMap()
@@ -235,7 +239,8 @@ class VlcPlaybackView @JvmOverloads constructor(
         LibVLC(context.applicationContext, arrayListOf("--no-video-title-show", "--stats", "--http-reconnect"))
       }
       val created = MediaPlayer(vlc)
-      created.setEventListener { event -> handleEvent(event) }
+      val gen = ++playerGeneration
+      created.setEventListener { event -> handleEvent(event, gen) }
       libVlc = vlc
       player = created
       styleKeyInUse = wanted
@@ -318,8 +323,8 @@ class VlcPlaybackView @JvmOverloads constructor(
 
   // ---- events ---------------------------------------------------------------------------------
 
-  private fun handleEvent(event: MediaPlayer.Event) {
-    if (released) return
+  private fun handleEvent(event: MediaPlayer.Event, generation: Long) {
+    if (released || generation != playerGeneration) return
     when (event.type) {
       MediaPlayer.Event.Opening -> setStalled(false)
       MediaPlayer.Event.Buffering -> {
@@ -332,8 +337,8 @@ class VlcPlaybackView @JvmOverloads constructor(
           playingSince = SystemClock.elapsedRealtime()
           applyDelays()
           applyDialogueEnhancer()
-          main.postDelayed({ maybeReportLoaded(force = true) }, LOAD_GRACE_MS)
-          if (reselect != null) main.postDelayed({ reselectTracks() }, RESELECT_DELAY_MS)
+          main.postDelayed({ if (!released && generation == playerGeneration) maybeReportLoaded(force = true) }, LOAD_GRACE_MS)
+          if (reselect != null) main.postDelayed({ if (!released && generation == playerGeneration) reselectTracks() }, RESELECT_DELAY_MS)
         }
         setStalled(false)
         dispatchTracks()
@@ -876,6 +881,7 @@ class VlcPlaybackView @JvmOverloads constructor(
 
   /** Lets go of the surface here, then stops and frees the engine off the main thread. */
   private fun teardown() {
+    playerGeneration++
     val oldPlayer = player
     val oldVlc = libVlc
     player = null
@@ -889,11 +895,11 @@ class VlcPlaybackView @JvmOverloads constructor(
     }
     viewsAttached = false
     if (oldPlayer == null && oldVlc == null) return
-    Thread({
+    releaseExecutor.execute {
       runCatching { oldPlayer?.stop() }
       runCatching { oldPlayer?.release() }
       runCatching { oldVlc?.release() }
-    }, "streamdek-vlc-release").start()
+    }
   }
 
   fun release() {

@@ -6,7 +6,6 @@ import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 
 /**
  * In-app debug log buffer, modelled on the Infuse debug-logs system.
@@ -40,6 +39,8 @@ object InAppLogger {
 
   val maxRetainedEntries: Int = DEFAULT_MAX_LOG_LINES
 
+  private val ringLock = Any()
+  private val ring = ArrayDeque<Entry>(DEFAULT_MAX_LOG_LINES)
   private val _entries = MutableStateFlow<List<Entry>>(emptyList())
   val entries: StateFlow<List<Entry>> = _entries.asStateFlow()
 
@@ -61,18 +62,25 @@ object InAppLogger {
     val category = deriveCategory(tag)
     val line = "$timestamp [${level.label}] [$tag] $trimmed"
     val entry = Entry(timestamp, level, tag, category, trimmed, line)
-    _entries.update { current ->
-      if (current.size < DEFAULT_MAX_LOG_LINES) current + entry
-      else current.drop(current.size - DEFAULT_MAX_LOG_LINES + 1) + entry
+    val snapshot = synchronized(ringLock) {
+      if (ring.size >= DEFAULT_MAX_LOG_LINES) ring.removeFirst()
+      ring.addLast(entry)
+      if (_entries.subscriptionCount.value > 0) ring.toList() else null
     }
+    if (snapshot != null) _entries.value = snapshot
+  }
+
+  fun publishSnapshot() {
+    _entries.value = synchronized(ringLock) { ring.toList() }
   }
 
   fun clear() {
+    synchronized(ringLock) { ring.clear() }
     _entries.value = emptyList()
   }
 
   /** Every retained line, joined — for copy/share flows that build their own text. */
-  fun dump(): String = _entries.value.joinToString("\n") { it.line }
+  fun dump(): String = synchronized(ringLock) { ring.joinToString("\n") { it.line } }
 
   /**
    * The category comes from the tag's root (the part before "/"), so a call site picks its

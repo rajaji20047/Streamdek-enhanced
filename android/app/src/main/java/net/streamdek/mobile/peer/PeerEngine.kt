@@ -334,7 +334,12 @@ class PeerEngine(
       val remaining = deadline - System.currentTimeMillis()
       if (remaining <= 0L) return false
       synchronized(pieceArrival) {
-        pieceArrival.wait(minOf(remaining, SESSION_POLL_INTERVAL_MS * 2))
+        try {
+          pieceArrival.wait(minOf(remaining, SESSION_POLL_INTERVAL_MS * 2))
+        } catch (_: InterruptedException) {
+          Thread.currentThread().interrupt()
+          return false
+        }
       }
     }
   }

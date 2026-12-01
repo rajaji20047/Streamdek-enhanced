@@ -41,9 +41,7 @@ class PeerStreamService : Service() {
    * Where the service's blocking work happens. Single-threaded so repeated start commands queue
    * behind each other rather than racing to start two sessions on the same port.
    */
-  private val startupExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
-    Thread(runnable, "streamdek-peer-stream").apply { isDaemon = true }
-  }
+  private val startupExecutor: java.util.concurrent.ExecutorService get() = sharedLifecycleExecutor
 
   override fun onCreate() {
     super.onCreate()
@@ -84,7 +82,9 @@ class PeerStreamService : Service() {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    val startedInForeground = intent?.getBooleanExtra(EXTRA_STARTED_IN_FOREGROUND, false) == true
     if (intent?.action == ACTION_STOP) {
+      if (startedInForeground) runCatching { startForeground(NOTIFICATION_ID, buildNotification()) }
       lifecycleState = "stopping"
       stopSelf()
       return START_NOT_STICKY
@@ -106,7 +106,6 @@ class PeerStreamService : Service() {
     lifecycleState = "start_command"
     config = newConfig
     config.persist(prefs.edit())
-    val startedInForeground = intent?.getBooleanExtra(EXTRA_STARTED_IN_FOREGROUND, false) == true
     // Promotion has to happen on this thread and quickly — Android gives a service started with
     // startForegroundService a few seconds to call startForeground before it kills it.
     ensureForegroundState(startedInForeground)
@@ -124,23 +123,39 @@ class PeerStreamService : Service() {
     return START_STICKY
   }
 
+  override fun onTimeout(startId: Int) {
+    handleForegroundTimeout()
+  }
+
+  override fun onTimeout(startId: Int, fgsType: Int) {
+    handleForegroundTimeout()
+  }
+
+  private fun handleForegroundTimeout() {
+    lastStartupError = "Foreground dataSync timeout reached."
+    lifecycleState = "timeout"
+    isForegroundMode = false
+    stopSelf()
+  }
+
   override fun onTaskRemoved(rootIntent: Intent?) {
     stopSelf()
     super.onTaskRemoved(rootIntent)
   }
 
   override fun onDestroy() {
-    // Shutting a libtorrent session down blocks too, so it goes to the same thread the start ran
-    // on. The flags are cleared here so nothing treats the server as live in the meantime.
+    // Free the listening port synchronously without blocking on native libtorrent shutdown so an
+    // immediate restart never collides on ServerSocket, then shut down the engine serially on the
+    // shared lifecycle executor so a subsequent start runs strictly after this stop completes.
     val closing = server
     server = null
+    closing?.closeListener()
     startupExecutor.execute {
       runCatching { closing?.stop() }
       runCatching { peerEngine.stop() }
     }
-    startupExecutor.shutdown()
-    peerEngineRef = null
-    cacheStoreRef = null
+    if (peerEngineRef === peerEngine) peerEngineRef = null
+    if (cacheStoreRef === cacheStore) cacheStoreRef = null
     isOnline = false
     recoveryMode = "idle"
     isForegroundMode = false
@@ -223,6 +238,11 @@ class PeerStreamService : Service() {
       } catch (error: Throwable) {
         isForegroundMode = false
         foregroundDowngradeReason = error.message ?: "Foreground mode unavailable"
+        if (startedInForeground) {
+          // If startForeground() failed after startForegroundService(), stopping immediately avoids
+          // ForegroundServiceDidNotStartInTimeException killing the entire process.
+          stopSelf()
+        }
       }
     } else {
       isForegroundMode = false
@@ -301,6 +321,9 @@ class PeerStreamService : Service() {
     private val proxySessions = ConcurrentHashMap<String, ProxySession>()
     @Volatile private var peerEngineRef: PeerEngine? = null
     @Volatile private var cacheStoreRef: StreamCacheStore? = null
+    private val sharedLifecycleExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+      Thread(runnable, "streamdek-peer-stream").apply { isDaemon = true }
+    }
 
     fun createIntent(context: Context, config: PeerStreamConfig): Intent {
       return Intent(context, PeerStreamService::class.java).apply {

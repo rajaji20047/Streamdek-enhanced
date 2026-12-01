@@ -173,7 +173,7 @@ class CloudStreamRepoManager(private val context: Context) {
     const val LEGACY_STORAGE_KEY = "state"
   }
   private val prefs: SharedPreferences = context.durableSettingsPreferences("streamdek_cs_plugins")
-  private val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+  private val http = OkHttpClient.Builder().dns(StreamDekDns.shared(context)).connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
 
   /**
    * Whether adult-only collections (CXXX, +18 repos) may be installed. Off by default; the

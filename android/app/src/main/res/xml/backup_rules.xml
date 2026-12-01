@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+  <exclude domain="sharedpref" path="streamdek_native_session.xml" />
+  <exclude domain="sharedpref" path="streamdek_debrid_keys.xml" />
+  <exclude domain="sharedpref" path="streamdek_service_credentials_v1.xml" />
+  <exclude domain="sharedpref" path="streamdek_media_servers.xml" />
+</full-backup-content>

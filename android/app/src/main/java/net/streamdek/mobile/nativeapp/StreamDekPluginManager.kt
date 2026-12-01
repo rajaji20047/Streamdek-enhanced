@@ -2,6 +2,7 @@ package net.streamdek.mobile.nativeapp
 
 import android.content.Context
 import android.util.Log
+import com.dokar.quickjs.binding.asyncFunction
 import com.dokar.quickjs.binding.function
 import com.dokar.quickjs.quickJs
 import kotlinx.coroutines.CompletableDeferred
@@ -9,7 +10,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.supervisorScope
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -247,7 +247,7 @@ private val PLUGIN_RUNTIME_SOURCE = CHEERIO_COMPAT_SHIM + "\n" + PLUGIN_POLYFILL
   "var __sd_types=new Proxy({isArrayBuffer:function(v){return v instanceof ArrayBuffer},isTypedArray:function(v){return ArrayBuffer.isView(v)}},{get:function(t,k){return t[k]||function(){return false}}});" +
   "function __sd_emitter(){this._events={}};__sd_emitter.prototype.on=function(n,f){(this._events[n]||(this._events[n]=[])).push(f);return this};__sd_emitter.prototype.once=function(n,f){var s=this;function w(){s.removeListener(n,w);return f.apply(s,arguments)}return this.on(n,w)};__sd_emitter.prototype.emit=function(n){var a=[].slice.call(arguments,1);(this._events[n]||[]).slice().forEach(function(f){f.apply(null,a)});return true};__sd_emitter.prototype.removeListener=function(n,f){this._events[n]=(this._events[n]||[]).filter(function(x){return x!==f});return this};" +
   "function require(n){if(n==='cheerio-without-node-native'||n==='cheerio')return __sd_cheerio;if(n==='crypto-js')return __sdCrypto;if(n==='axios')return __sdAxios;if(n==='util'||n==='util/types')return n==='util/types'?__sd_types:{types:__sd_types,inherits:function(c,p){c.prototype=Object.create(p.prototype);c.prototype.constructor=c},promisify:function(f){return function(){var a=[].slice.call(arguments);return new Promise(function(ok,no){a.push(function(e,v){e?no(e):ok(v)});f.apply(null,a)})}},inspect:function(v){try{return JSON.stringify(v)}catch(e){return String(v)}}};if(n==='events')return {EventEmitter:__sd_emitter};if(n==='querystring')return {escape:encodeURIComponent,unescape:decodeURIComponent,stringify:function(o){return Object.keys(o||{}).map(function(k){return encodeURIComponent(k)+'='+encodeURIComponent(o[k])}).join('&')}};if(n==='url')return {URL:globalThis.URL,URLSearchParams:globalThis.URLSearchParams};throw new Error('Module not available in sandbox: '+n)};" +
-  "globalThis.fetch=async function(u,o){o=o||{};var h=o.headers||{};if(h&&typeof h.forEach==='function'){var m={};h.forEach(function(v,k){m[k]=String(v)});h=m}var r=JSON.parse(__sd_fetch(String(u),String(o.method||\"GET\"),JSON.stringify(h),String(o.body||\"\"),o.redirect!=='manual'));return {ok:r.ok,status:r.status,statusText:r.statusText||'',url:r.url,headers:{get:function(n){return r.headers[String(n).toLowerCase()]||null}},text:function(){return Promise.resolve(r.body)},json:function(){try{return Promise.resolve(JSON.parse(r.body))}catch(e){return Promise.resolve(null)}}}};" +
+  "globalThis.fetch=async function(u,o){o=o||{};var h=o.headers||{};if(h&&typeof h.forEach==='function'){var m={};h.forEach(function(v,k){m[k]=String(v)});h=m}var r=JSON.parse(await __sd_fetch(String(u),String(o.method||\"GET\"),JSON.stringify(h),String(o.body||\"\"),o.redirect!=='manual'));return {ok:r.ok,status:r.status,statusText:r.statusText||'',url:r.url,headers:{get:function(n){return r.headers[String(n).toLowerCase()]||null}},text:function(){return Promise.resolve(r.body)},json:function(){try{return Promise.resolve(JSON.parse(r.body))}catch(e){return Promise.resolve(null)}}}};" +
   "async function __sdAxios(o){if(typeof o==='string')o={url:o};o=o||{};var u=String(o.url||'');if(o.params){var q=Object.keys(o.params).map(function(k){return encodeURIComponent(k)+'='+encodeURIComponent(o.params[k])}).join('&');if(q)u+=(u.indexOf('?')>=0?'&':'?')+q}var body=o.data;if(body&&typeof body!=='string')body=JSON.stringify(body);var r=await fetch(u,{method:String(o.method||'GET').toUpperCase(),headers:o.headers||{},body:body});var t=await r.text();var data;try{data=JSON.parse(t)}catch(e){data=t}var response={data:data,status:r.status,statusText:'',headers:r.headers,config:o,request:null};if(!r.ok){var error=new Error('Request failed with status code '+r.status);error.response=response;throw error}return response};__sdAxios.get=function(u,o){return __sdAxios(Object.assign({},o||{},{url:u,method:'GET'}))};__sdAxios.post=function(u,d,o){return __sdAxios(Object.assign({},o||{},{url:u,data:d,method:'POST'}))};__sdAxios.request=__sdAxios;__sdAxios.create=function(defaults){var client=function(o){return __sdAxios(Object.assign({},defaults||{},o||{}))};client.get=__sdAxios.get;client.post=__sdAxios.post;client.request=client;return client};__sdAxios.default=__sdAxios;"
 
 private const val TAG = "StreamDekPlugin"
@@ -270,7 +270,7 @@ private fun domNodeHandle(raw: Any?): Int? = when (raw) {
 
 class StreamDekPluginManager(context: Context) {
   private val prefs = context.durableSettingsPreferences("streamdek_plugins")
-  private val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
+  private val http = OkHttpClient.Builder().dns(StreamDekDns.shared(context)).connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
   // Keyed by "${provider.id}:${provider.code.hashCode()}" so a provider refresh that changes
   // its scraper source naturally invalidates the cached bytecode instead of reusing stale code.
   private val providerBytecodeCache = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
@@ -620,7 +620,7 @@ class StreamDekPluginManager(context: Context) {
         deferred.completeExceptionally(IllegalStateException(args.getOrNull(0)?.toString() ?: "Plugin execution failed"))
         null
       }
-      function("__sd_fetch") { args: Array<Any?> ->
+      asyncFunction("__sd_fetch") { args: Array<Any?> ->
         val url = args.getOrNull(0)?.toString().orEmpty()
         val method = args.getOrNull(1)?.toString()?.uppercase() ?: "GET"
         val headerJson = runCatching { JSONObject(args.getOrNull(2)?.toString() ?: "{}") }.getOrDefault(JSONObject())
@@ -638,7 +638,7 @@ class StreamDekPluginManager(context: Context) {
         // `redirect: "manual"` is how a source reads the Location of a 302 rather than following
         // it, which is the usual way these hosts hand back a signed download URL.
         val client = if (followRedirects) http else http.newBuilder().followRedirects(false).followSslRedirects(false).build()
-        runBlocking(Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
           val okCall = client.newCall(request.method(method, requestBody).build())
           activeCalls.add(okCall)
           try {

@@ -498,15 +498,18 @@ private class ResilientDownloaderFactory(
 ) : DownloaderFactory {
   override fun createDownloader(request: DownloadRequest): Downloader =
     runCatching {
-      val headers = StreamDekDownloads.parseHeadersFromData(request.data)
+      val baseHeaders = StreamDekDownloads.parseHeadersFromData(request.data)
+      val serverHeaders = net.streamdek.mobile.nativeapp.mediaserver.MediaServerAuth.headersFor(request.uri.toString())
+      val headers = if (serverHeaders.isEmpty()) baseHeaders else serverHeaders + baseHeaders
       val userAgent = headers["User-Agent"] ?: headers["user-agent"] ?: StreamDekDownloads.DEFAULT_USER_AGENT
       val httpFactory = DefaultHttpDataSource.Factory()
         .setUserAgent(userAgent)
         .setAllowCrossProtocolRedirects(true)
         .setDefaultRequestProperties(headers)
+      val cookieUpstream = CookieJarDataSourceFactory(httpFactory, headers)
       val cacheDataSourceFactory = CacheDataSource.Factory()
         .setCache(downloadCache)
-        .setUpstreamDataSourceFactory(httpFactory)
+        .setUpstreamDataSourceFactory(cookieUpstream)
         .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
       val inferredMime = request.mimeType?.takeIf { it.isNotBlank() } ?: StreamDekDownloads.inferMimeType(request.uri.toString())
@@ -603,6 +606,16 @@ class StreamDekDownloadService : DownloadService(
   }
 
   override fun getScheduler(): Scheduler? = null
+
+  override fun onTimeout(startId: Int) {
+    runCatching { getDownloadManager().pauseDownloads() }
+    stopSelf()
+  }
+
+  override fun onTimeout(startId: Int, fgsType: Int) {
+    runCatching { getDownloadManager().pauseDownloads() }
+    stopSelf()
+  }
 
   // Rebuilt by DownloadService every second while anything is running, which is also what keeps
   // the speed reading current when the app itself is closed.

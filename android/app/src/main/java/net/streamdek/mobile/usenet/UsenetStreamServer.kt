@@ -30,8 +30,8 @@ private const val CHUNK_BYTES = 256 * 1024
 class UsenetStreamServer {
     private var serverSocket: ServerSocket? = null
     private val running = AtomicBoolean(false)
-    private val acceptExecutor = Executors.newSingleThreadExecutor()
-    private val requestExecutor = Executors.newCachedThreadPool()
+    private var acceptExecutor: java.util.concurrent.ExecutorService? = null
+    private var requestExecutor: java.util.concurrent.ExecutorService? = null
     private val sessions = ConcurrentHashMap<String, UsenetStreamSession>()
 
     @Volatile
@@ -46,14 +46,18 @@ class UsenetStreamServer {
             // device is running, and there is nothing outside this process that needs to guess it.
             val socket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
             socket.reuseAddress = true
+            val acceptPool = Executors.newSingleThreadExecutor()
+            val requestPool = Executors.newCachedThreadPool()
             serverSocket = socket
+            acceptExecutor = acceptPool
+            requestExecutor = requestPool
             port = socket.localPort
             running.set(true)
-            acceptExecutor.execute {
+            acceptPool.execute {
                 while (running.get()) {
                     try {
                         val client = socket.accept()
-                        requestExecutor.execute { handle(client) }
+                        requestPool.execute { handle(client) }
                     } catch (_: SocketException) {
                         running.set(false)
                     } catch (_: Throwable) {
@@ -193,6 +197,10 @@ class UsenetStreamServer {
         releaseAll()
         runCatching { serverSocket?.close() }
         serverSocket = null
+        runCatching { acceptExecutor?.shutdownNow() }
+        runCatching { requestExecutor?.shutdownNow() }
+        acceptExecutor = null
+        requestExecutor = null
         port = 0
     }
 }
@@ -236,10 +244,18 @@ internal fun parseByteRange(header: String?, totalLength: Long): Pair<Long, Long
  */
 object UsenetPlayback {
     private val server = UsenetStreamServer()
-    private val http = okhttp3.OkHttpClient.Builder()
-        .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
-        .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
-        .build()
+    @Volatile
+    private var http: okhttp3.OkHttpClient? = null
+
+    private fun httpClient(context: Context): okhttp3.OkHttpClient =
+        http ?: synchronized(this) {
+            http ?: okhttp3.OkHttpClient.Builder()
+                .dns(net.streamdek.mobile.nativeapp.StreamDekDns.shared(context))
+                .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+                .also { http = it }
+        }
 
     /**
      * Serialises the register step of [open] and [release]. Two overlapping opens used to both
@@ -266,7 +282,7 @@ object UsenetPlayback {
         val mySequence = synchronized(openLock) { ++openSequence }
         val servers = serverUris.mapNotNull(::parseNntpServer)
         require(servers.isNotEmpty()) { "This usenet source did not name a news server to read from." }
-        val nzb = downloadNzb(nzbUrl)
+        val nzb = downloadNzb(context, nzbUrl)
         val document = parseNzb(nzb)
         // Refused up front rather than assembled and handed over. A packed post used to produce
         // one archive part, which the player could make nothing of: it stalled for the length of
@@ -335,13 +351,13 @@ object UsenetPlayback {
         }
     }
 
-    private fun downloadNzb(nzbUrl: String): String {
+    private fun downloadNzb(context: Context, nzbUrl: String): String {
         // Some add-ons pad the URL with a trailing space; OkHttp rejects that outright.
         val request = okhttp3.Request.Builder()
             .url(nzbUrl.trim())
             .header("User-Agent", "StreamDek/1.0")
             .build()
-        http.newCall(request).execute().use { response ->
+        httpClient(context).newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("The NZB could not be downloaded (HTTP ${response.code}).")
             return response.body?.string()?.takeIf { it.isNotBlank() }
                 ?: throw IOException("The NZB was empty.")
