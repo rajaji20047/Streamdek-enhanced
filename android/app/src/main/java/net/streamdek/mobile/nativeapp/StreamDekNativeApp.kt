@@ -21082,7 +21082,7 @@ internal fun MediaCardActionsDialog(
 }
 
 @Composable
-private fun ContinueWatchingActionsDialog(
+internal fun ContinueWatchingActionsDialog(
   item: MediaItem,
   inWatchlist: Boolean,
   onRestartFromBeginning: () -> Unit,
@@ -33750,7 +33750,7 @@ private fun DetailCastSection(cast: List<CastMember>, onOpenPerson: (CastMember)
   Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
     Text(stringResource(R.string.detail_cast), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(horizontal = 24.dp))
     LazyRow(contentPadding = PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(18.dp), modifier = Modifier.fillMaxWidth()) {
-      items(cast, key = { it.id.ifBlank { it.name } }) { member ->
+      itemsIndexed(cast, key = { index, member -> "${member.id.ifBlank { member.name }}-$index" }) { _, member ->
         Column(
           horizontalAlignment = Alignment.CenterHorizontally,
           modifier = Modifier.width(92.dp),
@@ -33783,11 +33783,12 @@ private fun DetailCastSection(cast: List<CastMember>, onOpenPerson: (CastMember)
 
 @Composable
 private fun DetailMoreLikeThisSection(items: List<MediaItem>, onOpen: (MediaItem) -> Unit) {
-  if (items.isEmpty()) return
+  val distinctItems = remember(items) { items.distinctBy(::mediaCollectionKey) }
+  if (distinctItems.isEmpty()) return
   Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
     Text(stringResource(R.string.detail_more_like_this), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(horizontal = 24.dp))
     LazyRow(contentPadding = PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth()) {
-      items(items, key = { "similar-${it.type}-${it.id}" }) { item ->
+      items(distinctItems, key = { "similar-${mediaCollectionKey(it)}" }) { item ->
         PosterCard(item = item, onClick = { onOpen(item) })
       }
     }
@@ -33853,9 +33854,10 @@ private fun PersonDetailDialog(person: PersonDetail, onDismiss: () -> Unit, onOp
           }
         }
         if (person.popularWorks.isNotEmpty()) {
+          val works = remember(person.id, person.popularWorks) { person.popularWorks.distinctBy(::mediaCollectionKey).take(10) }
           Text(stringResource(R.string.cast_known_for), color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
           LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(person.popularWorks.take(10), key = { "person-work-${it.type}-${it.id}" }) { item ->
+            items(works, key = { "person-work-${mediaCollectionKey(it)}" }) { item ->
               Column(
                 modifier = Modifier.width(82.dp).clickable { onOpenWork(item) },
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -33886,12 +33888,13 @@ private fun DetailAvailableOnSection(detail: MediaDetail) {
   }
 }
 
-private data class TraktCommentPreview(val author: String, val rating: String?, val body: String, val likes: Int)
+private data class TraktCommentPreview(val id: String, val author: String, val rating: String?, val body: String, val likes: Int)
 
 @Composable
 private fun DetailTraktCommentSection(detail: MediaDetail, uiState: AppUiState) {
   val comments = detail.traktComments.map {
     TraktCommentPreview(
+      id = it.id,
       author = it.author,
       rating = it.rating?.let { rating -> "Rating $rating/10" },
       body = it.body,
@@ -33912,7 +33915,7 @@ private fun DetailTraktCommentSection(detail: MediaDetail, uiState: AppUiState) 
       }
     } else {
       LazyRow(contentPadding = PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-        items(comments, key = { "${it.author}-${it.body.hashCode()}" }) { comment ->
+        itemsIndexed(comments, key = { index, comment -> "${comment.id}-$index" }) { _, comment ->
           TraktCommentCard(comment = comment)
         }
       }

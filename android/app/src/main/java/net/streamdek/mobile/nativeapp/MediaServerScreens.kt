@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -316,9 +317,9 @@ internal fun PlexTab(
         state = pagerState,
         modifier = Modifier.fillMaxSize(),
         beyondViewportPageCount = 1,
-        key = { providers[it] },
+        key = { providers.getOrElse(it) { "provider-$it" } },
       ) { page ->
-        val provider = providers[page]
+        val provider = providers.getOrNull(page) ?: return@HorizontalPager
         MediaServerProviderPage(
           provider = provider,
           state = stateOf(provider),
@@ -754,6 +755,9 @@ internal fun LibraryTab(
 ) {
   var filter by rememberSaveable { mutableStateOf(MediaFilter.All) }
   var columns by rememberSaveable { mutableStateOf(3) }
+  val gridColumns = adaptiveMediaColumns(columns)
+  var continueActionItem by remember { mutableStateOf<MediaItem?>(null) }
+  var watchlistActionItem by remember { mutableStateOf<MediaItem?>(null) }
   val watchlist = remember(watchlistItems) {
     watchlistItems.sortedWith(compareByDescending<MediaItem> { it.addedAt ?: Long.MIN_VALUE }.thenByDescending { it.updatedAt ?: Long.MIN_VALUE })
   }
@@ -822,9 +826,9 @@ internal fun LibraryTab(
       state = pagerState,
       modifier = Modifier.fillMaxWidth().weight(1f),
       beyondViewportPageCount = 1,
-      key = { sections[it] },
+      key = { sections.getOrElse(it) { "section-$it" } },
     ) { page ->
-      val section = sections[page]
+      val section = sections.getOrNull(page) ?: return@HorizontalPager
       LibraryPage(
         title = titleOf(section),
         count = countOf(section),
@@ -841,23 +845,30 @@ internal fun LibraryTab(
             if (library.continueWatching.isEmpty()) {
               item(key = "library-continue-empty") { LibrarySectionEmptyState(filter, isWatchlist = false) }
             } else {
-              item(key = "library-continue") {
-                MediaGrid(
-                  library.continueWatching, onPlay, columns = columns, onToggleWatchlist = onToggleWatchlist, watchlistItems = watchlistItems,
-                  onMarkWatched = onMarkWatched, onMarkEarlierEpisodesWatched = onMarkEarlierEpisodesWatched, continueWatchingActions = true,
-                  onRestartFromBeginning = onRestartFromBeginning, onRemoveFromContinueWatching = onRemoveFromContinueWatching, onOpenDetails = onOpenDetails,
-                  handoffDevices = handoffDevices, onRefreshHandoffDevices = onRefreshHandoffDevices, onHandoffToTv = onHandoffContinueWatching,
-                )
-              }
+              mediaGridItems(
+                items = library.continueWatching,
+                onOpen = onPlay,
+                columns = gridColumns,
+                showMeta = true,
+                continueWatchingActions = true,
+                keyPrefix = "library-continue",
+                onRefreshHandoffDevices = onRefreshHandoffDevices,
+                onActionItem = { continueActionItem = it },
+              )
             }
           }
           LibrarySection.Watchlist -> {
             if (library.watchlist.isEmpty()) {
               item(key = "library-watchlist-empty") { LibrarySectionEmptyState(filter, isWatchlist = true) }
             } else {
-              item(key = "library-watchlist") {
-                MediaGrid(library.watchlist, onOpen, columns = columns, showMeta = false, onToggleWatchlist = onToggleWatchlist, watchlistItems = watchlistItems, includeRemoveAction = true, onMarkWatched = onMarkWatched)
-              }
+              mediaGridItems(
+                items = library.watchlist,
+                onOpen = onOpen,
+                columns = gridColumns,
+                showMeta = false,
+                keyPrefix = "library-watchlist",
+                onActionItem = { watchlistActionItem = it },
+              )
             }
           }
           LibrarySection.Downloads -> {
@@ -883,6 +894,33 @@ internal fun LibraryTab(
         }
       }
     }
+  }
+  continueActionItem?.let { item ->
+    ContinueWatchingActionsDialog(
+      item = item,
+      inWatchlist = watchlistItems.containsMedia(item),
+      onRestartFromBeginning = { onRestartFromBeginning(item) },
+      onOpenDetails = { onOpenDetails(item) },
+      onAddToWatchlist = { onToggleWatchlist(item) },
+      onMarkWatched = { onMarkWatched(item) },
+      onMarkEarlierEpisodesWatched = { onMarkEarlierEpisodesWatched(item) },
+      onRemoveFromContinueWatching = { onRemoveFromContinueWatching(item) },
+      onDismiss = { continueActionItem = null },
+      handoffDevices = handoffDevices,
+      onRefreshHandoffDevices = onRefreshHandoffDevices,
+      onHandoffToTv = { device -> onHandoffContinueWatching(item, device) },
+    )
+  }
+  watchlistActionItem?.let { item ->
+    MediaCardActionsDialog(
+      item = item,
+      inWatchlist = watchlistItems.containsMedia(item),
+      includeRemoveAction = true,
+      onAddToWatchlist = { onToggleWatchlist(item) },
+      onRemoveFromWatchlist = { onToggleWatchlist(item) },
+      onMarkWatched = { onMarkWatched(item) },
+      onDismiss = { watchlistActionItem = null },
+    )
   }
 }
 
@@ -1043,8 +1081,7 @@ internal fun PlexReviewsSection(reviews: List<net.streamdek.mobile.nativeapp.med
       horizontalArrangement = Arrangement.spacedBy(12.dp),
       modifier = Modifier.fillMaxWidth(),
     ) {
-      items(reviews.size) { index ->
-        val review = reviews[index]
+      itemsIndexed(reviews, key = { index, review -> "${review.author}-${review.publication.orEmpty()}-$index" }) { _, review ->
         PlexReviewCard(review = review, onOpen = review.link?.let { link ->
           {
             runCatching {

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LiveTv
@@ -130,7 +131,7 @@ fun FuseRecentChannels(
       contentPadding = PaddingValues(horizontal = 20.dp),
       horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      items(channels, key = { it.id }) { channel ->
+      itemsIndexed(channels, key = { index, channel -> "${channel.sourceAddonId.orEmpty()}-${channel.sourceCatalogId.orEmpty()}-${channel.type}-${channel.id}-$index" }) { _, channel ->
         Row(
           modifier = Modifier
             .height(44.dp)

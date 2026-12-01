@@ -62,6 +62,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -1076,8 +1077,8 @@ fun NativePlayerScreen(
         showLiveChannels -> showLiveChannels = false
         channelSwitchLoading -> onCancelChannelSwitch()
         session.isLive && channelSwitchFallbackAvailable && !error.isNullOrBlank() -> onCancelChannelSwitch()
-        // Back out of the episode browser to the picture, not out of the player.
-        activePanel == PlayerPanel.Episodes -> activePanel = PlayerPanel.None
+        // Back out of any open panel (episodes, audio, subtitles, sources, etc.) to the picture, not out of the player.
+        activePanel != PlayerPanel.None -> activePanel = PlayerPanel.None
         !controlsLocked -> closePlayer()
       }
     } catch (_: CancellationException) {
@@ -2254,7 +2255,7 @@ private fun LiveFavouriteDrawer(
         }
       } else {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(if (cardView) 10.dp else 2.dp)) {
-          items(favourites, key = { "${it.type}-${it.id}" }) { channel ->
+          itemsIndexed(favourites, key = { index, channel -> "${channel.sourceAddonId.orEmpty()}-${channel.sourceCatalogId.orEmpty()}-${channel.type}-${channel.id}-$index" }) { _, channel ->
             val selected = channel.id == currentChannelId
             if (cardView) {
               Column(

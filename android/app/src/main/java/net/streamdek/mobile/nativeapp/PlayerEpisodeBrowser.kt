@@ -269,7 +269,7 @@ internal fun PlayerEpisodePanel(
               contentPadding = PaddingValues(horizontal = 20.dp),
               horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              itemsIndexed(browser.seasons) { _, summary ->
+              itemsIndexed(browser.seasons, key = { index, summary -> "season-${summary.seasonNumber}-$index" }) { _, summary ->
                 val selected = summary.seasonNumber == season
                 val label = summary.name.ifBlank { stringResource(R.string.detail_season_number, summary.seasonNumber) }
                 Box(
@@ -334,7 +334,7 @@ internal fun PlayerEpisodePanel(
                   contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 18.dp),
                   verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                  itemsIndexed(episodes) { _, episode ->
+                  itemsIndexed(episodes, key = { index, episode -> "ep-${episode.id.ifBlank { "${episode.seasonNumber}-${episode.episodeNumber}" }}-$index" }) { _, episode ->
                     val slot = playerEpisodeSlot(episode.seasonNumber, episode.episodeNumber)
                     val playing = episode.seasonNumber == browser.currentSeason && episode.episodeNumber == browser.currentEpisode
                     val watched = slot in browser.watched

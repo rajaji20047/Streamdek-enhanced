@@ -204,18 +204,15 @@ internal fun BrowseSectionScreen(row: HomeRow, loadedItems: List<MediaItem>, ret
   // same add-on catalog as the user scrolls — most add-on catalogs only return a handful of
   // items per request so large add-on catalogs are fetched incrementally.
   var isLoadingMore by remember(row.id) { mutableStateOf(false) }
-  var canLoadMore by remember(row.id) {
-    mutableStateOf(
-      onLoadMore != null && !isM3uRow && row.items.isNotEmpty() &&
-        (
-          // A CloudStream main-page row pages through its provider: the row id alone names
-          // it, so the anchor item's source fields are not needed to re-query it.
-          isCloudStreamHomeRowId(row.id) ||
-            row.items.last().let { it.sourceAddonId != null && it.sourceCatalogType != null && it.sourceCatalogId != null } ||
-            row.id in pageableRowIds
-        ),
+  var pagingExhausted by remember(row.id, onLoadMore != null) { mutableStateOf(false) }
+  val canLoadMore = onLoadMore != null && !isM3uRow && !pagingExhausted && row.items.isNotEmpty() &&
+    (
+      // A CloudStream main-page row pages through its provider: the row id alone names
+      // it, so the anchor item's source fields are not needed to re-query it.
+      isCloudStreamHomeRowId(row.id) ||
+        row.items.last().let { it.sourceAddonId != null && it.sourceCatalogType != null && it.sourceCatalogId != null } ||
+        row.id in pageableRowIds
     )
-  }
   // M3U parser IDs are already unique; do not allocate another full list just to deduplicate a
   // potentially huge playlist. Other rows keep their existing defensive de-duplication.
   val uniqueItems = remember(row.id, loadedItems) { if (isM3uRow) loadedItems else loadedItems.distinctBy(::mediaCollectionKey) }
@@ -392,7 +389,7 @@ internal fun BrowseSectionScreen(row: HomeRow, loadedItems: List<MediaItem>, ret
     val newOnes = fetched.filter { "${it.type}-${it.id}" !in existingKeys }
     android.util.Log.d("StreamDekPaging", "result row=${row.id} fetched=${fetched.size} new=${newOnes.size}")
     InAppLogger.debug("App/Browse", "result row=${row.id} fetched=${fetched.size} new=${newOnes.size}")
-    if (newOnes.isEmpty()) canLoadMore = false
+    if (newOnes.isEmpty()) pagingExhausted = true
     isLoadingMore = false
   }
   // isLoadingMore is intentionally NOT a key here: it's mutated inside fetchNextPage, and a
@@ -465,7 +462,7 @@ internal fun BrowseSectionScreen(row: HomeRow, loadedItems: List<MediaItem>, ret
         if (sideHeader) {
           PaddingValues(start = BrowseSideHeaderWidth + sideMargin, end = sideMargin, top = 20.dp, bottom = 126.dp)
         } else {
-          PaddingValues(start = sideMargin, end = sideMargin, top = if (modernHeader && !modernHeaderHeldFixed(modernHeader)) modernContentTop else classicContentTop, bottom = 126.dp)
+          PaddingValues(start = sideMargin, end = sideMargin, top = if (modernHeader) modernContentTop else classicContentTop, bottom = 126.dp)
         }
       },
       horizontalArrangement = Arrangement.spacedBy(LocalStreamDekSpacing.current.gridGap),
