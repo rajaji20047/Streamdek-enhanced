@@ -3802,6 +3802,11 @@ internal fun mergeHomeCatalogRows(
   definitions: List<CatalogDefinition> = fallbackCatalogDefinitions,
   /** Rows from sources other than add-ons — CloudStream providers' main pages; see [cloudStreamHomeCatalogCandidates]. */
   extraCandidates: List<HomeCatalogRow> = emptyList(),
+  /**
+   * Whether an empty layout means "never saved, seed the defaults". False once a layout
+   * has ever been saved — even an empty one, which is the viewer having removed every row.
+   */
+  seedFreshLayout: Boolean = true,
 ): List<HomeCatalogRow> {
   val builtins = builtinHomeCatalogCandidates(definitions)
   val candidates = (builtins + addonHomeCatalogCandidates(addons) + extraCandidates).associateBy { it.id }
@@ -3909,7 +3914,10 @@ internal fun mergeHomeCatalogRows(
   }
   // A fresh layout starts from the feature rows only, not the whole server catalog: the
   // built-in catalog is gone, so its rows must not come back just because nothing is saved yet.
-  return if (merged.isEmpty()) candidates.values.filter { !it.builtin || it.id in streamDekFeatureRowIds } else merged
+  // But that seed runs only while nothing was ever saved. Once the viewer saves a layout —
+  // even an empty one, by removing every row — an empty layout is their choice, and the next
+  // home load must not undo it by re-seeding every live row.
+  return if (merged.isEmpty() && seedFreshLayout) candidates.values.filter { !it.builtin || it.id in streamDekFeatureRowIds } else merged
 }
 
 /**
@@ -5907,6 +5915,12 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     return mediaServerHomeSections(MediaServerHomeRows.rows)
   }
 
+  // Whether a home layout has ever been saved for this profile. The fresh-install seed
+  // runs only while the key is absent; once the viewer saves a layout — even an empty
+  // one, by removing every row — an empty layout is deliberate and stays empty.
+  private fun hasSavedHomeLayout(): Boolean =
+    profilePrefs.getString("home_catalog_rows", null) != null
+
   private fun publishHomeSections(
     sections: List<MediaSection>,
     definitions: List<CatalogDefinition>,
@@ -5916,9 +5930,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       rows
     } else if (definitions.isEmpty()) {
       // Media server rows are new candidates even when the registry did not answer.
-      mergeHomeCatalogRows(uiState.homeCatalogRows, uiState.addons, uiState.catalogDefinitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()))
+      mergeHomeCatalogRows(uiState.homeCatalogRows, uiState.addons, uiState.catalogDefinitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()), seedFreshLayout = !hasSavedHomeLayout())
     } else {
-      mergeHomeCatalogRows(uiState.homeCatalogRows, uiState.addons, definitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()))
+      mergeHomeCatalogRows(uiState.homeCatalogRows, uiState.addons, definitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()), seedFreshLayout = !hasSavedHomeLayout())
     }
     homeLoadGeneration += 1
     // A Home load that succeeded is a new chance for the hero logos and add-on ratings: a
@@ -6086,6 +6100,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           uiState.addons,
           definitions.ifEmpty { uiState.catalogDefinitions },
           cloudStreamHomeCatalogCandidates(cloudStreamProviders),
+          seedFreshLayout = !hasSavedHomeLayout(),
         )
         // CloudStream rows come from the providers on this device, not the backend, so they are
         // fetched beside the home request rather than after it.
@@ -6924,7 +6939,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   /** CloudStream providers came or went: offer their rows, and fetch any the viewer has switched on. */
   private fun onCloudStreamProvidersChanged() {
     val candidates = cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders())
-    val merged = mergeHomeCatalogRows(uiState.homeCatalogRows, uiState.addons, uiState.catalogDefinitions, candidates)
+    val merged = mergeHomeCatalogRows(uiState.homeCatalogRows, uiState.addons, uiState.catalogDefinitions, candidates, seedFreshLayout = !hasSavedHomeLayout())
     if (merged != uiState.homeCatalogRows) {
       uiState = uiState.copy(
         homeCatalogRows = merged,
@@ -9354,7 +9369,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     val preserved = uiState.addons.filter { LocalAddonManager.isLocalAddonId(it.id) && it.id !in mergedIds }
     val published = if (preserved.isEmpty()) merged else (merged + preserved).mapIndexed { index, addon -> addon.copy(position = index) }
     val homeAddonsChanged = addonHomeSignature(published) != addonHomeSignature(uiState.addons)
-    val mergedRows = mergeHomeCatalogRows(uiState.homeCatalogRows, published, uiState.catalogDefinitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()))
+    val mergedRows = mergeHomeCatalogRows(uiState.homeCatalogRows, published, uiState.catalogDefinitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()), seedFreshLayout = !hasSavedHomeLayout())
     uiState = uiState.copy(
       addonsLoading = false,
       addons = published,
@@ -9508,7 +9523,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     ++addonMutationGeneration
     val remaining = withAddonChanged(addonId) { null }
     // Its rows leave Home with it, now rather than after the request.
-    val rows = mergeHomeCatalogRows(uiState.homeCatalogRows, remaining, uiState.catalogDefinitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()))
+    val rows = mergeHomeCatalogRows(uiState.homeCatalogRows, remaining, uiState.catalogDefinitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()), seedFreshLayout = !hasSavedHomeLayout())
     uiState = uiState.copy(addons = remaining, homeCatalogRows = rows, homeSections = homeLayoutSections(rows = rows))
     if (LocalAddonManager.isLocalAddonId(addonId)) {
       LocalAddonManager.remove(addonId)
@@ -9529,7 +9544,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         if (uiState.activeProfileId != profileId) return@launchWork
         // Put it back where it was, unless the list has since been replaced from the server.
         if (uiState.addons.none { it.id == removed.id }) {
-          val restoredRows = mergeHomeCatalogRows(uiState.homeCatalogRows, before, uiState.catalogDefinitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()))
+          val restoredRows = mergeHomeCatalogRows(uiState.homeCatalogRows, before, uiState.catalogDefinitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()), seedFreshLayout = !hasSavedHomeLayout())
           uiState = uiState.copy(addons = before, homeCatalogRows = restoredRows, homeSections = homeLayoutSections(rows = restoredRows))
         }
         uiState = uiState.copy(errorMessage = message)
