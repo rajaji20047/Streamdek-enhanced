@@ -2651,6 +2651,12 @@ private class AppSettingsStore(
   fun saveDetailAmbientTintPercent(value: Int) { profilePrefs.edit().putInt("detail_ambient_tint_percent", value.coerceIn(20, 100)).apply() }
   fun saveDefaultAppCatalogsEnabled(value: Boolean) { profilePrefs.edit().putBoolean("default_app_catalogs_enabled", value).apply() }
   fun saveTrailerCacheClearHours(value: Int) { profilePrefs.edit().putInt("trailer_cache_clear_hours", value).apply() }
+  // Whether a home layout has ever been saved for this profile. The fresh-install seed
+  // runs only while the key is absent; once the viewer saves a layout — even an empty
+  // one, by removing every row — an empty layout is deliberate and stays empty.
+  fun hasSavedHomeLayout(): Boolean =
+    profilePrefs.getString("home_catalog_rows", null) != null
+
   fun saveHomeCatalogRows(rows: List<HomeCatalogRow>) {
     // A row saved without a name - its plugin not loaded yet - keeps the one stored for it last time.
     val named = withKnownHomeRowNames(rows, parseHomeCatalogRows(profilePrefs.getString("home_catalog_rows", null)))
@@ -5915,11 +5921,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     return mediaServerHomeSections(MediaServerHomeRows.rows)
   }
 
-  // Whether a home layout has ever been saved for this profile. The fresh-install seed
-  // runs only while the key is absent; once the viewer saves a layout — even an empty
-  // one, by removing every row — an empty layout is deliberate and stays empty.
-  private fun hasSavedHomeLayout(): Boolean =
-    profilePrefs.getString("home_catalog_rows", null) != null
+  // Whether a home layout has ever been saved for this profile (delegates to the
+  // settings store, which owns the profile prefs — the ViewModel has no direct access).
+  private fun hasSavedHomeLayout(): Boolean = appSettingsStore.hasSavedHomeLayout()
 
   private fun publishHomeSections(
     sections: List<MediaSection>,
