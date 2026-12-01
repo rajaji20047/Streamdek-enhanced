@@ -18344,6 +18344,21 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
   }
 
   val continueWatching = remember(uiState.traktContinueWatching, uiState.localContinueWatching, uiState.nextUpItems, uiState.playbackProgressRecords, uiState.favouriteChannels, uiState.m3uChannels, uiState.mediaServerContinueInStreamDek) { combinedContinueWatching(uiState) }
+  // The saved layout, in the order Home draws it. There is deliberately no
+  // fallback to the fetched sections: an empty layout means the viewer has no
+  // rows, and rebuilding them from the sections is what used to bring every row
+  // back the moment the last one was switched off. The merge seeds the layout
+  // on the first home load and re-merges when providers arrive, so an empty
+  // layout is a real answer, not a load that has not happened yet; the splash
+  // above covers the window before the first merge.
+  val layout = remember(uiState.homeCatalogRows, uiState.homeRows.mode, uiState.homeRows.sourceOrder) {
+    orderedHomeCatalogRows(
+      uiState.homeCatalogRows,
+      uiState.homeRows.mode,
+      uiState.homeRows.sourceOrder,
+      currentCloudStreamRowGroups(),
+    )
+  }
   val rawHeroItems = remember(uiState.allHomeSections, uiState.homeSections, continueWatching, uiState.mergedWatchlist) {
     mixedHeroItems(uiState.allHomeSections.ifEmpty { uiState.homeSections }, continueWatching, uiState.mergedWatchlist)
   }
@@ -18485,20 +18500,11 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
         "trending" to { HomeRow("trending", "Trending On Trakt", trending) },
         "watchlist" to { HomeRow("watchlist", "Watchlist", uiState.mergedWatchlist) },
       )
-      // Before the first merge the layout is empty, and falling through to it would leave Home
-      // blank; the fetched order is the right answer until the viewer has arranged one.
-      //
-      // Read through the row mode, so this walk is over the order the settings screen was showing:
-      // grouped under each source, or exactly as the viewer arranged it row by row.
-      val layout = orderedHomeCatalogRows(
-        uiState.homeCatalogRows.ifEmpty {
-          uiState.homeSections.map { HomeCatalogRow(it.id, it.title, subtitleRes = null, builtin = true) }
-        },
-        uiState.homeRows.mode,
-        uiState.homeRows.sourceOrder,
-        currentCloudStreamRowGroups(),
-      )
-      layout.forEach { row ->
+      // The layout is computed above, in the order the settings screen was
+      // showing: grouped under each source, or exactly as the viewer arranged
+      // it row by row. No fallback to the fetched sections here either — an
+      // empty layout draws no catalogue rows at all.
+      layout.forEach { row =>
         if (!row.enabled) return@forEach
         val built = assembled[row.id]?.invoke()
           ?: sectionsById[row.id]?.let { section ->
