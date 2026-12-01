@@ -16205,11 +16205,14 @@ private fun HomeSkeletonPosterCard(metrics: HomeLayoutMetrics, width: Dp) {
 /**
  * What sits below the hero on the loaded detail page, as placeholders: the
  * Play row, the About/Streams tabs row, the overview and the Movie details
- * fact cards. Shared by both loading scenes so the screen that replaces them
- * does not jump.
+ * fact cards. A series shows the Episodes layout instead: About + Episodes +
+ * bookmark (no watched icon — showWatchedAction is movies only), then the
+ * Episodes heading with the Mark-season-watched pill, the Seasons row, season
+ * tabs and the episode rows. Shared by both loading scenes so the screen that
+ * replaces them does not jump.
  */
 @Composable
-private fun DetailLoadingBelowHero() {
+private fun DetailLoadingBelowHero(isSeries: Boolean = false) {
   Column(
     modifier = Modifier
       .fillMaxWidth()
@@ -16222,12 +16225,15 @@ private fun DetailLoadingBelowHero() {
       SkeletonBlock(modifier = Modifier.weight(1f).height(50.dp), radius = 999.dp)
       SkeletonBlock(modifier = Modifier.size(50.dp), radius = 999.dp)
     }
-    // Tabs row: About + Streams + bookmark + watched, like the loaded page.
+    // Tabs row: a series shows About + Episodes + bookmark; a movie shows
+    // About + Streams + bookmark + watched.
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
       SkeletonBlock(modifier = Modifier.weight(1f).height(48.dp), radius = 999.dp)
       SkeletonBlock(modifier = Modifier.weight(1.18f).height(48.dp), radius = 999.dp)
       SkeletonBlock(modifier = Modifier.size(48.dp), radius = 999.dp)
-      SkeletonBlock(modifier = Modifier.size(48.dp), radius = 999.dp)
+      if (!isSeries) {
+        SkeletonBlock(modifier = Modifier.size(48.dp), radius = 999.dp)
+      }
     }
     // Overview: paragraph lines + a short Show more/less line.
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -16236,16 +16242,39 @@ private fun DetailLoadingBelowHero() {
       SkeletonBlock(modifier = Modifier.fillMaxWidth(0.78f).height(15.dp), radius = 999.dp)
       SkeletonBlock(modifier = Modifier.fillMaxWidth(0.30f).height(14.dp), radius = 999.dp)
     }
-    // Movie details: heading + the four fact cards, two across on a phone.
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-      SkeletonBlock(modifier = Modifier.fillMaxWidth(0.42f).height(28.dp), radius = 12.dp)
-      Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-        SkeletonBlock(modifier = Modifier.weight(1f).height(64.dp), radius = 20.dp)
-        SkeletonBlock(modifier = Modifier.weight(1f).height(64.dp), radius = 20.dp)
+    if (isSeries) {
+      // Episodes: heading + "Mark S<n> as Watched" pill, Seasons row, season
+      // tabs, then the episode rows — the Episodes tab is a series' default.
+      Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+          SkeletonBlock(modifier = Modifier.weight(1f).height(28.dp), radius = 12.dp)
+          SkeletonBlock(modifier = Modifier.width(150.dp).height(36.dp), radius = 999.dp)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+          SkeletonBlock(modifier = Modifier.weight(1f).height(22.dp), radius = 12.dp)
+          SkeletonBlock(modifier = Modifier.width(110.dp).height(36.dp), radius = 999.dp)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+          SkeletonBlock(modifier = Modifier.width(56.dp).height(36.dp), radius = 999.dp)
+          SkeletonBlock(modifier = Modifier.width(56.dp).height(36.dp), radius = 999.dp)
+          SkeletonBlock(modifier = Modifier.width(56.dp).height(36.dp), radius = 999.dp)
+        }
+        repeat(3) {
+          SkeletonBlock(modifier = Modifier.fillMaxWidth().height(92.dp), radius = 20.dp)
+        }
       }
-      Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-        SkeletonBlock(modifier = Modifier.weight(1f).height(64.dp), radius = 20.dp)
-        SkeletonBlock(modifier = Modifier.weight(1f).height(64.dp), radius = 20.dp)
+    } else {
+      // Movie details: heading + the four fact cards, two across on a phone.
+      Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        SkeletonBlock(modifier = Modifier.fillMaxWidth(0.42f).height(28.dp), radius = 12.dp)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+          SkeletonBlock(modifier = Modifier.weight(1f).height(64.dp), radius = 20.dp)
+          SkeletonBlock(modifier = Modifier.weight(1f).height(64.dp), radius = 20.dp)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+          SkeletonBlock(modifier = Modifier.weight(1f).height(64.dp), radius = 20.dp)
+          SkeletonBlock(modifier = Modifier.weight(1f).height(64.dp), radius = 20.dp)
+        }
       }
     }
   }
@@ -16376,25 +16405,6 @@ private fun DetailArrivalScene(fallback: MediaDetail, style: DetailPageStyle) {
               horizontalAlignment = if (style == DetailPageStyle.Centered) Alignment.CenterHorizontally else Alignment.Start,
               verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              // The real title, like the loaded page's title text (maxLines 3).
-              Text(
-                text = fallback.title,
-                color = Color.White,
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Black,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = if (style == DetailPageStyle.Centered) TextAlign.Center else TextAlign.Start,
-              )
-              // Ratings row: three chips like DetailRatingBadges.
-              Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp, if (style == DetailPageStyle.Centered) Alignment.CenterHorizontally else Alignment.Start),
-                modifier = Modifier.fillMaxWidth(),
-              ) {
-                SkeletonBlock(modifier = Modifier.width(72.dp).height(24.dp), radius = 999.dp)
-                SkeletonBlock(modifier = Modifier.width(64.dp).height(24.dp), radius = 999.dp)
-                SkeletonBlock(modifier = Modifier.width(56.dp).height(24.dp), radius = 999.dp)
-              }
               // Genre line.
               SkeletonBlock(modifier = Modifier.fillMaxWidth(if (style == DetailPageStyle.Centered) 0.34f else 0.40f).height(16.dp), radius = 999.dp)
             }
@@ -16402,7 +16412,7 @@ private fun DetailArrivalScene(fallback: MediaDetail, style: DetailPageStyle) {
         }
       }
       item {
-        DetailLoadingBelowHero()
+        DetailLoadingBelowHero(isSeries = fallback.type == "tv")
       }
     }
   }
