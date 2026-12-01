@@ -21286,7 +21286,7 @@ private fun CardActionsAmbientScaffold(
 }
 
 @Composable
-private fun AmbientActionRow(label: String, icon: ImageVector, secondaryLabel: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun AmbientActionRow(label: String, icon: ImageVector, secondaryLabel: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
   Row(
     modifier = Modifier
       .fillMaxWidth()
