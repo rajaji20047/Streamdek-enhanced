@@ -16203,73 +16203,119 @@ private fun HomeSkeletonPosterCard(metrics: HomeLayoutMetrics, width: Dp) {
 }
 
 @Composable
+/**
+ * What sits below the hero on the loaded detail page, as placeholders: the
+ * Play row, the About/Streams tabs row, the overview and the Movie details
+ * fact cards. Shared by both loading scenes so the screen that replaces them
+ * does not jump.
+ */
+@Composable
+private fun DetailLoadingBelowHero() {
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = 24.dp)
+      .padding(top = 2.dp, bottom = 2.dp),
+    verticalArrangement = Arrangement.spacedBy(18.dp),
+  ) {
+    // Play row: one wide Play pill + the trailer circle, like StreamDekDetailActions.
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+      SkeletonBlock(modifier = Modifier.weight(1f).height(50.dp), radius = 999.dp)
+      SkeletonBlock(modifier = Modifier.size(50.dp), radius = 999.dp)
+    }
+    // Tabs row: About + Streams + bookmark + watched, like the loaded page.
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+      SkeletonBlock(modifier = Modifier.weight(1f).height(48.dp), radius = 999.dp)
+      SkeletonBlock(modifier = Modifier.weight(1.18f).height(48.dp), radius = 999.dp)
+      SkeletonBlock(modifier = Modifier.size(48.dp), radius = 999.dp)
+      SkeletonBlock(modifier = Modifier.size(48.dp), radius = 999.dp)
+    }
+    // Overview: paragraph lines + a short Show more/less line.
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      SkeletonBlock(modifier = Modifier.fillMaxWidth().height(15.dp), radius = 999.dp)
+      SkeletonBlock(modifier = Modifier.fillMaxWidth(0.92f).height(15.dp), radius = 999.dp)
+      SkeletonBlock(modifier = Modifier.fillMaxWidth(0.78f).height(15.dp), radius = 999.dp)
+      SkeletonBlock(modifier = Modifier.fillMaxWidth(0.30f).height(14.dp), radius = 999.dp)
+    }
+    // Movie details: heading + the four fact cards, two across on a phone.
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+      SkeletonBlock(modifier = Modifier.fillMaxWidth(0.42f).height(28.dp), radius = 12.dp)
+      Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+        SkeletonBlock(modifier = Modifier.weight(1f).height(64.dp), radius = 20.dp)
+        SkeletonBlock(modifier = Modifier.weight(1f).height(64.dp), radius = 20.dp)
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+        SkeletonBlock(modifier = Modifier.weight(1f).height(64.dp), radius = 20.dp)
+        SkeletonBlock(modifier = Modifier.weight(1f).height(64.dp), radius = 20.dp)
+      }
+    }
+  }
+}
+
 private fun DetailSkeletonScene(style: DetailPageStyle) {
   val skeletonBackground = MaterialTheme.colorScheme.background
   Box(modifier = Modifier.fillMaxSize().background(skeletonBackground)) {
     LazyColumn(
       modifier = Modifier.fillMaxSize(),
       contentPadding = PaddingValues(bottom = 132.dp),
-      verticalArrangement = Arrangement.spacedBy(26.dp),
     ) {
       item {
-        val heroHeight = if (style == DetailPageStyle.Centered) 720.dp else 660.dp
-        Box(modifier = Modifier.fillMaxWidth().height(heroHeight)) {
-          SkeletonBlock(modifier = Modifier.fillMaxSize(), radius = 0.dp)
-          Box(
-            modifier = Modifier
-              .align(Alignment.BottomCenter)
-              .fillMaxWidth()
-              .height(220.dp)
-              .background(Brush.verticalGradient(colors = listOf(Color.Transparent, skeletonBackground.copy(alpha = 0.72f), skeletonBackground))),
-          )
-          Column(
-            modifier = Modifier
-              .align(if (style == DetailPageStyle.Centered) Alignment.BottomCenter else Alignment.BottomStart)
-              .fillMaxWidth()
-              .padding(horizontal = 24.dp, vertical = 24.dp),
-            horizontalAlignment = if (style == DetailPageStyle.Centered) Alignment.CenterHorizontally else Alignment.Start,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-          ) {
-            SkeletonBlock(modifier = Modifier.fillMaxWidth(if (style == DetailPageStyle.Centered) 0.24f else 0.32f).height(18.dp), radius = 999.dp)
-            SkeletonBlock(modifier = Modifier.fillMaxWidth(if (style == DetailPageStyle.Centered) 0.58f else 0.62f).height(58.dp), radius = 18.dp)
-            SkeletonBlock(modifier = Modifier.fillMaxWidth(if (style == DetailPageStyle.Centered) 0.72f else 0.82f).height(14.dp), radius = 999.dp)
-            SkeletonBlock(modifier = Modifier.fillMaxWidth(if (style == DetailPageStyle.Centered) 0.64f else 0.76f).height(14.dp), radius = 999.dp)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-              SkeletonBlock(modifier = Modifier.weight(1f).height(52.dp), radius = 999.dp)
-              SkeletonBlock(modifier = Modifier.weight(1f).height(52.dp), radius = 999.dp)
-              SkeletonBlock(modifier = Modifier.size(52.dp), radius = 999.dp)
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+          // Same hero height as the loaded page: maxWidth x 1.36/1.30, 500-760dp.
+          val heroHeight = ((maxWidth * if (style == DetailPageStyle.Centered) 1.36f else 1.30f).coerceIn(500.dp, 760.dp))
+          Box(modifier = Modifier.fillMaxWidth().height(heroHeight)) {
+            SkeletonBlock(modifier = Modifier.fillMaxSize(), radius = 0.dp)
+            Box(
+              modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(360.dp)
+                .background(
+                  Brush.verticalGradient(
+                    colorStops = arrayOf(
+                      0.00f to Color.Transparent,
+                      0.18f to skeletonBackground.copy(alpha = 0.08f),
+                      0.42f to skeletonBackground.copy(alpha = 0.32f),
+                      0.68f to skeletonBackground.copy(alpha = 0.70f),
+                      1.00f to skeletonBackground,
+                    ),
+                  ),
+                ),
+            )
+            Column(
+              modifier = Modifier
+                .align(if (style == DetailPageStyle.Centered) Alignment.BottomCenter else Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 22.dp),
+              horizontalAlignment = if (style == DetailPageStyle.Centered) Alignment.CenterHorizontally else Alignment.Start,
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              // Title logo placeholder: 92dp like HeroTitleArtwork.
+              SkeletonBlock(
+                modifier = Modifier
+                  .fillMaxWidth(if (style == DetailPageStyle.Centered) 1f else 0.68f)
+                  .height(92.dp)
+                  .padding(horizontal = if (style == DetailPageStyle.Centered) 40.dp else 0.dp),
+                radius = 18.dp,
+              )
+              // Ratings row: three chips like DetailRatingBadges.
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp, if (style == DetailPageStyle.Centered) Alignment.CenterHorizontally else Alignment.Start),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                SkeletonBlock(modifier = Modifier.width(72.dp).height(24.dp), radius = 999.dp)
+                SkeletonBlock(modifier = Modifier.width(64.dp).height(24.dp), radius = 999.dp)
+                SkeletonBlock(modifier = Modifier.width(56.dp).height(24.dp), radius = 999.dp)
+              }
+              // Genre line.
+              SkeletonBlock(modifier = Modifier.fillMaxWidth(if (style == DetailPageStyle.Centered) 0.34f else 0.40f).height(16.dp), radius = 999.dp)
             }
           }
         }
       }
       item {
-        Row(modifier = Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-          SkeletonBlock(modifier = Modifier.weight(1f).height(48.dp), radius = 999.dp)
-          SkeletonBlock(modifier = Modifier.weight(1f).height(48.dp), radius = 999.dp)
-          SkeletonBlock(modifier = Modifier.weight(1f).height(48.dp), radius = 999.dp)
-        }
-      }
-      item {
-        Column(modifier = Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-          SkeletonBlock(modifier = Modifier.fillMaxWidth(0.34f).height(28.dp), radius = 12.dp)
-          SkeletonBlock(modifier = Modifier.fillMaxWidth().height(15.dp), radius = 999.dp)
-          SkeletonBlock(modifier = Modifier.fillMaxWidth(0.92f).height(15.dp), radius = 999.dp)
-          SkeletonBlock(modifier = Modifier.fillMaxWidth(0.78f).height(15.dp), radius = 999.dp)
-        }
-      }
-      item {
-        Row(modifier = Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-          SkeletonBlock(modifier = Modifier.weight(1f).height(136.dp), radius = 22.dp)
-          SkeletonBlock(modifier = Modifier.weight(1f).height(136.dp), radius = 22.dp)
-        }
-      }
-      item {
-        Column(modifier = Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-          SkeletonBlock(modifier = Modifier.fillMaxWidth(0.28f).height(24.dp), radius = 12.dp)
-          repeat(3) {
-            SkeletonBlock(modifier = Modifier.fillMaxWidth().height(92.dp), radius = 20.dp)
-          }
-        }
+        DetailLoadingBelowHero()
       }
     }
   }
@@ -16286,88 +16332,77 @@ private fun DetailArrivalScene(fallback: MediaDetail, style: DetailPageStyle) {
     LazyColumn(
       modifier = Modifier.fillMaxSize(),
       contentPadding = PaddingValues(bottom = 132.dp),
-      verticalArrangement = Arrangement.spacedBy(26.dp),
     ) {
       item {
-        val heroHeight = if (style == DetailPageStyle.Centered) 720.dp else 660.dp
-        Box(modifier = Modifier.fillMaxWidth().height(heroHeight)) {
-          val artwork = fallback.backdrop?.takeIf { it.isNotBlank() } ?: fallback.poster?.takeIf { it.isNotBlank() }
-          if (artwork != null) {
-            AsyncImage(
-              model = artwork,
-              contentDescription = fallback.title,
-              modifier = Modifier.fillMaxSize(),
-              contentScale = ContentScale.Crop,
-              alignment = Alignment.Center,
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+          // Same hero height as the loaded page: maxWidth x 1.36/1.30, 500-760dp.
+          val heroHeight = ((maxWidth * if (style == DetailPageStyle.Centered) 1.36f else 1.30f).coerceIn(500.dp, 760.dp))
+          Box(modifier = Modifier.fillMaxWidth().height(heroHeight)) {
+            val artwork = fallback.backdrop?.takeIf { it.isNotBlank() } ?: fallback.poster?.takeIf { it.isNotBlank() }
+            if (artwork != null) {
+              AsyncImage(
+                model = artwork,
+                contentDescription = fallback.title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.Center,
+              )
+            } else {
+              SkeletonBlock(modifier = Modifier.fillMaxSize(), radius = 0.dp)
+            }
+            Box(
+              modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(360.dp)
+                .background(
+                  Brush.verticalGradient(
+                    colorStops = arrayOf(
+                      0.00f to Color.Transparent,
+                      0.18f to background.copy(alpha = 0.08f),
+                      0.42f to background.copy(alpha = 0.32f),
+                      0.68f to background.copy(alpha = 0.70f),
+                      1.00f to background,
+                    ),
+                  ),
+                ),
             )
-          } else {
-            SkeletonBlock(modifier = Modifier.fillMaxSize(), radius = 0.dp)
-          }
-          Box(
-            modifier = Modifier
-              .align(Alignment.BottomCenter)
-              .fillMaxWidth()
-              .height(220.dp)
-              .background(Brush.verticalGradient(colors = listOf(Color.Transparent, background.copy(alpha = 0.72f), background))),
-          )
-          Column(
-            modifier = Modifier
-              .align(if (style == DetailPageStyle.Centered) Alignment.BottomCenter else Alignment.BottomStart)
-              .fillMaxWidth()
-              .padding(horizontal = 24.dp, vertical = 24.dp),
-            horizontalAlignment = if (style == DetailPageStyle.Centered) Alignment.CenterHorizontally else Alignment.Start,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-          ) {
-            Text(
-              text = fallback.title,
-              color = Color.White,
-              style = MaterialTheme.typography.headlineMedium,
-              fontWeight = FontWeight.Black,
-              maxLines = 2,
-              overflow = TextOverflow.Ellipsis,
-              textAlign = if (style == DetailPageStyle.Centered) TextAlign.Center else TextAlign.Start,
-            )
-            SkeletonBlock(modifier = Modifier.fillMaxWidth(if (style == DetailPageStyle.Centered) 0.72f else 0.82f).height(14.dp), radius = 999.dp)
-            SkeletonBlock(modifier = Modifier.fillMaxWidth(if (style == DetailPageStyle.Centered) 0.64f else 0.76f).height(14.dp), radius = 999.dp)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-              SkeletonBlock(modifier = Modifier.weight(1f).height(52.dp), radius = 999.dp)
-              SkeletonBlock(modifier = Modifier.weight(1f).height(52.dp), radius = 999.dp)
-              SkeletonBlock(modifier = Modifier.size(52.dp), radius = 999.dp)
+            Column(
+              modifier = Modifier
+                .align(if (style == DetailPageStyle.Centered) Alignment.BottomCenter else Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 22.dp),
+              horizontalAlignment = if (style == DetailPageStyle.Centered) Alignment.CenterHorizontally else Alignment.Start,
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              // The real title, like the loaded page's title text (maxLines 3).
+              Text(
+                text = fallback.title,
+                color = Color.White,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Black,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = if (style == DetailPageStyle.Centered) TextAlign.Center else TextAlign.Start,
+              )
+              // Ratings row: three chips like DetailRatingBadges.
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp, if (style == DetailPageStyle.Centered) Alignment.CenterHorizontally else Alignment.Start),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                SkeletonBlock(modifier = Modifier.width(72.dp).height(24.dp), radius = 999.dp)
+                SkeletonBlock(modifier = Modifier.width(64.dp).height(24.dp), radius = 999.dp)
+                SkeletonBlock(modifier = Modifier.width(56.dp).height(24.dp), radius = 999.dp)
+              }
+              // Genre line.
+              SkeletonBlock(modifier = Modifier.fillMaxWidth(if (style == DetailPageStyle.Centered) 0.34f else 0.40f).height(16.dp), radius = 999.dp)
             }
           }
         }
       }
       item {
-        Row(modifier = Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-          SkeletonBlock(modifier = Modifier.weight(1f).height(48.dp), radius = 999.dp)
-          SkeletonBlock(modifier = Modifier.weight(1f).height(48.dp), radius = 999.dp)
-          SkeletonBlock(modifier = Modifier.weight(1f).height(48.dp), radius = 999.dp)
-        }
-      }
-      // Same lower sections as the skeleton scene: the arrival scene used to end
-      // after the pills row, leaving the bottom of the screen empty black while
-      // the detail loaded.
-      item {
-        Column(modifier = Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-          SkeletonBlock(modifier = Modifier.fillMaxWidth(0.34f).height(28.dp), radius = 12.dp)
-          SkeletonBlock(modifier = Modifier.fillMaxWidth().height(15.dp), radius = 999.dp)
-          SkeletonBlock(modifier = Modifier.fillMaxWidth(0.92f).height(15.dp), radius = 999.dp)
-          SkeletonBlock(modifier = Modifier.fillMaxWidth(0.78f).height(15.dp), radius = 999.dp)
-        }
-      }
-      item {
-        Row(modifier = Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-          SkeletonBlock(modifier = Modifier.weight(1f).height(136.dp), radius = 22.dp)
-          SkeletonBlock(modifier = Modifier.weight(1f).height(136.dp), radius = 22.dp)
-        }
-      }
-      item {
-        Column(modifier = Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-          SkeletonBlock(modifier = Modifier.fillMaxWidth(0.28f).height(24.dp), radius = 12.dp)
-          repeat(3) {
-            SkeletonBlock(modifier = Modifier.fillMaxWidth().height(92.dp), radius = 20.dp)
-          }
-        }
+        DetailLoadingBelowHero()
       }
     }
   }
