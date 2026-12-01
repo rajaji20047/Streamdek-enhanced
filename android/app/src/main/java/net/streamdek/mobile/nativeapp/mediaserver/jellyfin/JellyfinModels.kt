@@ -38,9 +38,7 @@ internal data class JellyfinUser(
 /** The server-side download gate, read as official 2.2.10 reads it. */
 internal data class JellyfinUserPolicy(
     @SerializedName("EnableContentDownloading") val enableContentDownloading: Boolean? = null,
-) {
-    fun getEnableContentDownloading(): Boolean? = enableContentDownloading
-}
+)
 
 internal data class JellyfinAuthResult(
     @SerializedName("User") val user: JellyfinUser? = null,
