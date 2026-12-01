@@ -13578,10 +13578,15 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       } else {
         true
       }
-      if (config.runAsForegroundService && notificationsAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        ContextCompat.startForegroundService(app, intent)
-      } else {
-        app.startService(intent)
+      runCatching {
+        if (config.runAsForegroundService && notificationsAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          intent.putExtra(PeerStreamService.EXTRA_STARTED_IN_FOREGROUND, true)
+          ContextCompat.startForegroundService(app, intent)
+        } else {
+          app.startService(intent)
+        }
+      }.onFailure { error ->
+        PeerStreamService.lastStartupError = error.message ?: error.javaClass.simpleName
       }
       scheduleTorrentStatusRefresh()
     } else {
@@ -13621,6 +13626,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
         true
       }
       if (config.runAsForegroundService && notificationsAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        intent.putExtra(PeerStreamService.EXTRA_STARTED_IN_FOREGROUND, true)
         ContextCompat.startForegroundService(app, intent)
       } else {
         app.startService(intent)

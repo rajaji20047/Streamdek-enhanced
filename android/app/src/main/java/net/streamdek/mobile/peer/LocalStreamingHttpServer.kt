@@ -55,8 +55,8 @@ class LocalStreamingHttpServer(
 
   private var serverSocket: ServerSocket? = null
   private val running = AtomicBoolean(false)
-  private val acceptExecutor = Executors.newSingleThreadExecutor()
-  private val requestExecutor = Executors.newCachedThreadPool()
+  private var acceptExecutor: java.util.concurrent.ExecutorService? = null
+  private var requestExecutor: java.util.concurrent.ExecutorService? = null
 
   fun start(port: Int): Int {
     stop()
@@ -64,12 +64,16 @@ class LocalStreamingHttpServer(
     socket.reuseAddress = true
     serverSocket = socket
     running.set(true)
+    val acceptPool = Executors.newSingleThreadExecutor()
+    val requestPool = Executors.newCachedThreadPool()
+    acceptExecutor = acceptPool
+    requestExecutor = requestPool
 
-    acceptExecutor.execute {
+    acceptPool.execute {
       while (running.get()) {
         try {
           val client = socket.accept()
-          requestExecutor.execute { handleClient(client) }
+          requestPool.execute { handleClient(client) }
         } catch (_: SocketException) {
           running.set(false)
         } catch (_: Throwable) {
@@ -88,6 +92,10 @@ class LocalStreamingHttpServer(
     } catch (_: Throwable) {
     }
     serverSocket = null
+    runCatching { acceptExecutor?.shutdownNow() }
+    runCatching { requestExecutor?.shutdownNow() }
+    acceptExecutor = null
+    requestExecutor = null
   }
 
   private fun handleClient(socket: Socket) {

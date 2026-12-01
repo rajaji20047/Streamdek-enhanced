@@ -106,9 +106,10 @@ class PeerStreamService : Service() {
     lifecycleState = "start_command"
     config = newConfig
     config.persist(prefs.edit())
+    val startedInForeground = intent?.getBooleanExtra(EXTRA_STARTED_IN_FOREGROUND, false) == true
     // Promotion has to happen on this thread and quickly — Android gives a service started with
     // startForegroundService a few seconds to call startForeground before it kills it.
-    ensureForegroundState()
+    ensureForegroundState(startedInForeground)
     // Everything else is deliberately off the main thread. Starting a libtorrent session, walking
     // the cache directory and binding a socket are all blocking work, and doing them here is what
     // produced the ANR in PeerEngine.ensureStarted that killed the process mid-playback — so no
@@ -201,23 +202,24 @@ class PeerStreamService : Service() {
     updateForegroundNotification()
   }
 
-  private fun ensureForegroundState() {
-    if (config.runAsForegroundService) {
+  private fun ensureForegroundState(startedInForeground: Boolean) {
+    if (config.runAsForegroundService || startedInForeground) {
       val notificationsAllowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
       } else {
         true
       }
 
-      if (!notificationsAllowed) {
+      if (!notificationsAllowed && !startedInForeground) {
         isForegroundMode = false
         foregroundDowngradeReason = "Foreground mode needs notification permission on this device."
         return
       }
 
       try {
-        isForegroundMode = true
         startForeground(NOTIFICATION_ID, buildNotification())
+        isForegroundMode = notificationsAllowed
+        foregroundDowngradeReason = if (notificationsAllowed) null else "Foreground mode needs notification permission on this device."
       } catch (error: Throwable) {
         isForegroundMode = false
         foregroundDowngradeReason = error.message ?: "Foreground mode unavailable"
@@ -285,6 +287,7 @@ class PeerStreamService : Service() {
     const val EXTRA_CACHE_SIZE_GB = "cacheSizeGb"
     const val EXTRA_PORT = "port"
     const val EXTRA_RUN_AS_FOREGROUND = "runAsForegroundService"
+    const val EXTRA_STARTED_IN_FOREGROUND = "startedInForeground"
 
     @Volatile var isOnline: Boolean = false
     @Volatile var isForegroundMode: Boolean = false
@@ -516,13 +519,15 @@ class PeerStreamService : Service() {
 
   override fun onLowMemory() {
     super.onLowMemory()
-    peerEngine.enforceCacheLimit(config.cacheSizeGb)
+    if (!startupExecutor.isShutdown) {
+      startupExecutor.execute { runCatching { peerEngine.enforceCacheLimit(config.cacheSizeGb) } }
+    }
   }
 
   override fun onTrimMemory(level: Int) {
     super.onTrimMemory(level)
-    if (level >= TRIM_MEMORY_RUNNING_LOW) {
-      peerEngine.enforceCacheLimit(config.cacheSizeGb)
+    if (level >= TRIM_MEMORY_RUNNING_LOW && !startupExecutor.isShutdown) {
+      startupExecutor.execute { runCatching { peerEngine.enforceCacheLimit(config.cacheSizeGb) } }
     }
   }
 

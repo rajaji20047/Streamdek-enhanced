@@ -179,10 +179,17 @@ class NntpConnectionPool(private val servers: List<NntpServer>, private val size
     fun <T> withConnection(block: (NntpConnection) -> T): T {
         check(!closed.get()) { "This usenet session has been closed." }
         var connection = available.take()
+        if (closed.get()) {
+            runCatching { connection.close() }
+            all.remove(connection)
+            error("This usenet session has been closed.")
+        }
         try {
             if (!connection.isOpen) {
                 connection.connect()
-                if (!all.contains(connection)) all.add(connection)
+                synchronized(all) {
+                    if (!all.contains(connection)) all.add(connection)
+                }
             }
             return block(connection)
         } catch (error: ArticleNotFoundException) {
@@ -193,7 +200,10 @@ class NntpConnectionPool(private val servers: List<NntpServer>, private val size
             connection = NntpConnection(servers.first())
             throw error
         } finally {
-            if (!closed.get()) available.offer(connection) else runCatching { connection.close() }
+            if (!closed.get()) available.offer(connection) else {
+                runCatching { connection.close() }
+                all.remove(connection)
+            }
         }
     }
 
@@ -201,8 +211,10 @@ class NntpConnectionPool(private val servers: List<NntpServer>, private val size
         if (!closed.compareAndSet(false, true)) return
         val drained = mutableListOf<NntpConnection>()
         available.drainTo(drained)
-        (drained + all).forEach { runCatching { it.close() } }
-        all.clear()
+        val tracked = synchronized(all) {
+            all.toList().also { all.clear() }
+        }
+        (drained + tracked).distinct().forEach { runCatching { it.close() } }
         Log.i("StreamDekUsenet", "Closed news server connections")
         InAppLogger.info("Streams/Usenet", "Closed news server connections")
     }

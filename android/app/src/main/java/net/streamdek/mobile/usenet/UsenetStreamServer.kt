@@ -106,8 +106,12 @@ class UsenetStreamServer {
                 return
             }
             runCatching { serve(session, method, headers["range"], output) }
-                .onFailure { if (it !is SocketException) Log.w(TAG, "Usenet request failed", it)
-                InAppLogger.warn("Streams/Usenet", "Usenet request failed" + " — " + it?.javaClass?.simpleName) }
+                .onFailure {
+                    if (it !is SocketException) {
+                        Log.w(TAG, "Usenet request failed", it)
+                        InAppLogger.warn("Streams/Usenet", "Usenet request failed" + " — " + it?.javaClass?.simpleName)
+                    }
+                }
         }
     }
 
@@ -312,16 +316,23 @@ object UsenetPlayback {
         return url
     }
 
-    /** Called when playback stops, so the connections close and the cache file goes away. */
+    private val releaseExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "streamdek-usenet-release").apply { isDaemon = true }
+    }
+
+    /** Called when playback stops, so the connections close and the cache file goes away off the main thread. */
     fun release() {
         // Claim the current session and invalidate any open still downloading, under one lock, so
         // it aborts instead of registering after the player has closed. The close itself runs
-        // outside the lock: it can wait on the download workers.
+        // off the calling thread so dismissPlayer() never blocks the UI thread on worker shutdown
+        // or socket QUIT.
         val id = synchronized(openLock) {
             ++openSequence
             currentSessionId.also { currentSessionId = null }
         }
-        id?.let(server::release)
+        id?.let { sessionId ->
+            releaseExecutor.execute { runCatching { server.release(sessionId) } }
+        }
     }
 
     private fun downloadNzb(nzbUrl: String): String {

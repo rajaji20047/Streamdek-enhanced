@@ -21,6 +21,7 @@ import org.libtorrent4j.alerts.TrackerErrorAlert
 import org.libtorrent4j.alerts.TrackerReplyAlert
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 class PeerEngine(
   context: Context,
@@ -90,8 +91,8 @@ class PeerEngine(
 
   private val storage = PeerStorageManager(context)
   private val sessionManager = SessionManager()
-  private val playbackSessions = linkedMapOf<String, PeerPlaybackSession>()
-  private val sessionsByInfoHash = linkedMapOf<String, PeerPlaybackSession>()
+  private val playbackSessions = ConcurrentHashMap<String, PeerPlaybackSession>()
+  private val sessionsByInfoHash = ConcurrentHashMap<String, PeerPlaybackSession>()
   @Volatile private var started = false
 
   /**
@@ -151,7 +152,6 @@ class PeerEngine(
     started = false
   }
 
-  @Synchronized
   fun createPlaybackSession(
     config: PeerStreamConfig,
     infoHash: String,
@@ -161,67 +161,73 @@ class PeerEngine(
     seasonNumber: Int?,
     episodeNumber: Int?,
   ): PeerPlaybackSession {
-    ensureStarted(config)
-
     val normalizedInfoHash = infoHash.lowercase()
-    val existing = sessionsByInfoHash[normalizedInfoHash]
-    if (existing != null) {
-      if (existing.preferredFilename != preferredFilename ||
-        existing.seasonNumber != seasonNumber || existing.episodeNumber != episodeNumber
-      ) {
-        existing.preferredFilename = preferredFilename
-        existing.mediaTitle = mediaTitle
-        existing.seasonNumber = seasonNumber
-        existing.episodeNumber = episodeNumber
-        existing.fileIndex = -1
-        existing.filePath = ""
-        existing.fileLength = 0L
-        existing.deadlineAnchorPiece = -1
-        runCatching { existing.handle.clearPieceDeadlines() }
+    val session = synchronized(this) {
+      ensureStarted(config)
+
+      val existing = sessionsByInfoHash[normalizedInfoHash]
+      if (existing != null) {
+        if (existing.preferredFilename != preferredFilename ||
+          existing.seasonNumber != seasonNumber || existing.episodeNumber != episodeNumber
+        ) {
+          existing.preferredFilename = preferredFilename
+          existing.mediaTitle = mediaTitle
+          existing.seasonNumber = seasonNumber
+          existing.episodeNumber = episodeNumber
+          existing.fileIndex = -1
+          existing.filePath = ""
+          existing.fileLength = 0L
+          existing.deadlineAnchorPiece = -1
+          runCatching { existing.handle.clearPieceDeadlines() }
+        }
+        storage.touch(normalizedInfoHash)
+        existing
+      } else {
+        val saveDirectory = storage.sessionDirectory(normalizedInfoHash)
+        val handle = findOrAddSource(normalizedInfoHash, magnetLink, saveDirectory)
+        val created = PeerPlaybackSession(
+          sessionId = UUID.randomUUID().toString(),
+          infoHash = normalizedInfoHash,
+          magnetLink = magnetLink,
+          saveDirectory = saveDirectory,
+          preferredFilename = preferredFilename,
+          mediaTitle = mediaTitle,
+          seasonNumber = seasonNumber,
+          episodeNumber = episodeNumber,
+          handle = handle,
+        )
+
+        // Both are needed, and in this order. libtorrent4j ORs the flags passed to `download` onto the
+        // defaults rather than replacing them, and those defaults include auto-managed and paused — so
+        // a torrent added for playback would be resumed here and then quietly re-paused by the queue
+        // manager the moment it decided something else deserved the slot.
+        handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
+        handle.resume()
+        try {
+          handle.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
+        } catch (_: Throwable) {
+        }
+
+        // Published before the metadata wait, not after it. Registering only on success meant the
+        // launch screen had no session to report on for the whole time it was waiting — which is the
+        // one moment the seed and peer counts are worth showing.
+        latestSession = created
+        playbackSessions[created.sessionId] = created
+        sessionsByInfoHash[normalizedInfoHash] = created
+        storage.touch(normalizedInfoHash)
+        created
       }
-      storage.touch(normalizedInfoHash)
-      ensureTargetFile(existing)
-      return existing
     }
 
-    val saveDirectory = storage.sessionDirectory(normalizedInfoHash)
-    val handle = findOrAddSource(normalizedInfoHash, magnetLink, saveDirectory)
-    val session = PeerPlaybackSession(
-      sessionId = UUID.randomUUID().toString(),
-      infoHash = normalizedInfoHash,
-      magnetLink = magnetLink,
-      saveDirectory = saveDirectory,
-      preferredFilename = preferredFilename,
-      mediaTitle = mediaTitle,
-      seasonNumber = seasonNumber,
-      episodeNumber = episodeNumber,
-      handle = handle,
-    )
-
-    // Both are needed, and in this order. libtorrent4j ORs the flags passed to `download` onto the
-    // defaults rather than replacing them, and those defaults include auto-managed and paused — so
-    // a torrent added for playback would be resumed here and then quietly re-paused by the queue
-    // manager the moment it decided something else deserved the slot.
-    handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
-    handle.resume()
     try {
-      handle.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
-    } catch (_: Throwable) {
-    }
-
-    // Published before the metadata wait, not after it. Registering only on success meant the
-    // launch screen had no session to report on for the whole time it was waiting — which is the
-    // one moment the seed and peer counts are worth showing.
-    latestSession = session
-    playbackSessions[session.sessionId] = session
-    sessionsByInfoHash[normalizedInfoHash] = session
-    storage.touch(normalizedInfoHash)
-    try {
-      ensureTargetFile(session)
+      synchronized(session) {
+        ensureTargetFile(session)
+      }
     } catch (error: Throwable) {
       // A torrent that never produced a file list is not a session anything can play from.
-      playbackSessions.remove(session.sessionId)
-      sessionsByInfoHash.remove(normalizedInfoHash)
+      playbackSessions.remove(session.sessionId, session)
+      sessionsByInfoHash.remove(normalizedInfoHash, session)
+      if (latestSession === session) latestSession = null
       throw error
     }
     return session

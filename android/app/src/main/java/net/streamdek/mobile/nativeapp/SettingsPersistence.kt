@@ -53,7 +53,7 @@ internal class DurableSettingsPreferences(
 ) : SharedPreferences by storage {
   var receiving = false
   var onWriteFailure: (() -> Unit)? = null
-  var revision = 0L
+  @Volatile var revision = 0L
     private set
 
   fun pending(): Map<String, Long> {

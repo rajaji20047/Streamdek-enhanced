@@ -6,6 +6,7 @@ import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.Context
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -58,8 +59,15 @@ class MainActivity : ComponentActivity() {
 
   override fun onUserLeaveHint() {
     super.onUserLeaveHint()
-    if (pipShouldEnter && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      enterPictureInPictureMode(PictureInPictureParams.Builder().build())
+    if (
+      pipShouldEnter &&
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+      !isInPictureInPictureMode &&
+      !isFinishing &&
+      !isDestroyed &&
+      packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+    ) {
+      runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().build()) }
     }
   }
 

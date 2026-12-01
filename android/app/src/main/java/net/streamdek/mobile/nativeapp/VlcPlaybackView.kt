@@ -261,7 +261,6 @@ class VlcPlaybackView @JvmOverloads constructor(
       Log.w(TAG, "attachViews failed", it)
       InAppLogger.warn("Player/VLC", "attachViews failed" + " — " + it?.javaClass?.simpleName)
     }
-    InAppLogger.warn("Player/VLC", "attachViews failed")
   }
 
   private fun load(url: String, startAtMs: Long? = null) {
@@ -886,7 +885,6 @@ class VlcPlaybackView @JvmOverloads constructor(
     setStalled(false)
     if (oldPlayer != null) {
       runCatching { oldPlayer.setEventListener(null) }
-      runCatching { oldPlayer.stop() }
       if (viewsAttached) runCatching { oldPlayer.detachViews() }
     }
     viewsAttached = false

@@ -550,6 +550,7 @@ class StreamDekPluginManager(context: Context) {
   private suspend fun executeProvider(provider: PluginProvider, id: String?, type: String?, season: Int?, episode: Int?, settingsOnly: Boolean, timeoutMs: Long): String = withTimeout(timeoutMs) {
     val code = providerCode(provider)
     val deferred = CompletableDeferred<String>()
+    val activeCalls = java.util.Collections.synchronizedSet(mutableSetOf<okhttp3.Call>())
     val domNodes = mutableMapOf<Int, Element>()
     var nextDomNodeId = 1
     fun registerDomNode(element: Element): Int {
@@ -558,7 +559,8 @@ class StreamDekPluginManager(context: Context) {
       domNodes[id] = element
       return id
     }
-    val raw = quickJs(Dispatchers.Default) {
+    val raw = try {
+      quickJs(Dispatchers.Default) {
       function("__sd_log") { args: Array<Any?> ->
         Log.i("StreamDekPlugin", "[${provider.name}] " + args.getOrNull(0)?.toString().orEmpty())
         InAppLogger.info("Plugins/Manager", "[${provider.name}] " + args.getOrNull(0)?.toString().orEmpty())
@@ -637,23 +639,29 @@ class StreamDekPluginManager(context: Context) {
         // it, which is the usual way these hosts hand back a signed download URL.
         val client = if (followRedirects) http else http.newBuilder().followRedirects(false).followSslRedirects(false).build()
         runBlocking(Dispatchers.IO) {
-          client.newCall(request.method(method, requestBody).build()).execute().use {
-            Log.d(TAG, "[" + provider.name + "] " + method + " " + url.substringBefore("?").take(120) +
-              " -> " + it.code + " " + (it.body?.contentLength() ?: -1L) + "b" +
-              (if (headerJson.keys().asSequence().any { name -> name.equals("Cookie", true) }) " +cookie" else ""))
+          val okCall = client.newCall(request.method(method, requestBody).build())
+          activeCalls.add(okCall)
+          try {
+            okCall.execute().use {
+              Log.d(TAG, "[" + provider.name + "] " + method + " " + url.substringBefore("?").take(120) +
+                " -> " + it.code + " " + (it.body?.contentLength() ?: -1L) + "b" +
+                (if (headerJson.keys().asSequence().any { name -> name.equals("Cookie", true) }) " +cookie" else ""))
               InAppLogger.debug("Plugins/Manager", "[" + provider.name + "] " + method + " " + url.substringBefore("?").take(120) +
-              " -> " + it.code + " " + (it.body?.contentLength() ?: -1L) + "b" +
-              (if (headerJson.keys().asSequence().any { name -> name.equals("Cookie", true) }) " +cookie" else ""))
-            val responseHeaders = JSONObject()
-            // names() is a unique set and header(name) answers with the last value only, so a
-            // response carrying several Set-Cookie lines arrived as one. A provider that
-            // authenticates by cookie reads those, and losing all but the last shows up as
-            // "no streams" with nothing to explain it.
-            it.headers.names().forEach { name ->
-              val values = it.headers.values(name)
-              responseHeaders.put(name.lowercase(), if (values.size > 1) values.joinToString(", ") else values.firstOrNull().orEmpty())
+                " -> " + it.code + " " + (it.body?.contentLength() ?: -1L) + "b" +
+                (if (headerJson.keys().asSequence().any { name -> name.equals("Cookie", true) }) " +cookie" else ""))
+              val responseHeaders = JSONObject()
+              // names() is a unique set and header(name) answers with the last value only, so a
+              // response carrying several Set-Cookie lines arrived as one. A provider that
+              // authenticates by cookie reads those, and losing all but the last shows up as
+              // "no streams" with nothing to explain it.
+              it.headers.names().forEach { name ->
+                val values = it.headers.values(name)
+                responseHeaders.put(name.lowercase(), if (values.size > 1) values.joinToString(", ") else values.firstOrNull().orEmpty())
+              }
+              JSONObject().put("ok", it.isSuccessful).put("status", it.code).put("statusText", it.message).put("url", it.request.url.toString()).put("headers", responseHeaders).put("body", it.body?.string().orEmpty()).toString()
             }
-            JSONObject().put("ok", it.isSuccessful).put("status", it.code).put("statusText", it.message).put("url", it.request.url.toString()).put("headers", responseHeaders).put("body", it.body?.string().orEmpty()).toString()
+          } finally {
+            activeCalls.remove(okCall)
           }
         }
       }
@@ -679,6 +687,9 @@ class StreamDekPluginManager(context: Context) {
       val call = "(async function(){${invocation}__capture_result(JSON.stringify(r||[]));})().catch(function(e){__sd_log(String(e&&e.stack||e));__capture_error(String(e&&e.message||e));})"
       evaluate<Any?>(call)
       deferred.await()
+      }
+    } finally {
+      synchronized(activeCalls) { activeCalls.toList() }.forEach { runCatching { it.cancel() } }
     }
     raw
   }

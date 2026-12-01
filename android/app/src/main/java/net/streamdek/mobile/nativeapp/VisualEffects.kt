@@ -177,7 +177,13 @@ fun rememberVisualEffects(mode: VisualEffectsMode): VisualEffects {
       }
     }
     val registered = runCatching {
-      appContext.registerReceiver(receiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+      val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        appContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+      } else {
+        @Suppress("DEPRECATION")
+        appContext.registerReceiver(receiver, filter)
+      }
     }.isSuccess
     onDispose { if (registered) runCatching { appContext.unregisterReceiver(receiver) } }
   }

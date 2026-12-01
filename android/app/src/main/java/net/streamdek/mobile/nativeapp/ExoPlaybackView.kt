@@ -272,6 +272,7 @@ class ExoPlaybackView @JvmOverloads constructor(
   fun destroyView() {
     removeCallbacks(progressTicker)
     clearExternalSubtitleOverlay()
+    runCatching { subtitleExecutor.shutdownNow() }
     releasePendingPlayer()
     releasePlayer()
     clearCallbacks()
@@ -584,9 +585,11 @@ class ExoPlaybackView @JvmOverloads constructor(
 
   /** Parses and presents a sidecar independently; the active ExoPlayer is never prepared again. */
   fun addSubtitleFile(path: String, language: String? = null) {
+    if (subtitleExecutor.isShutdown) return
     val generation = subtitleRequestGeneration.incrementAndGet()
-    subtitleExecutor.execute {
-      val parsed = runCatching { parseExternalSubtitleCues(path) }
+    runCatching {
+      subtitleExecutor.execute {
+        val parsed = runCatching { parseExternalSubtitleCues(path) }
       post {
         if (subtitleRequestGeneration.get() != generation) return@post
         parsed.onSuccess { timeline ->
@@ -610,6 +613,7 @@ class ExoPlaybackView @JvmOverloads constructor(
           onExternalSubtitleErrorCallback?.invoke("That subtitle could not be loaded. Try another subtitle source.")
         }
       }
+    }
     }
   }
 
@@ -1421,7 +1425,9 @@ class ExoPlaybackView @JvmOverloads constructor(
     onProgressCallback = null
     onEndCallback = null
     onErrorCallback = null
+    onExternalSubtitleErrorCallback = null
     onTracksChangedCallback = null
+    onDolbyVisionProfile7Callback = null
     onStallChangedCallback = null
   }
 

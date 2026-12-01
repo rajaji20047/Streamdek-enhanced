@@ -254,6 +254,13 @@ class CloudStreamSettingsActivity : AppCompatActivity() {
   override fun onDestroy() {
     val path = pluginPath
     super.onDestroy()
+    if (isFinishing) {
+      runCatching {
+        (CloudStreamRuntime.pluginHost(applicationContext) as? android.app.Activity)?.let {
+          com.lagradost.cloudstream3.CommonActivity.setActivityInstance(it)
+        }
+      }
+    }
     if (path != null && isFinishing) {
       // Registration is decided at load time. Re-read saved switches and notify the Home layout.
       val before = switchesBefore

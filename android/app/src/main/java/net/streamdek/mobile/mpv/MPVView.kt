@@ -67,7 +67,7 @@ class MPVView @JvmOverloads constructor(
     )
     private fun dispatchUi(work: () -> Unit) = uiCallbacks.dispatch(work)
 
-    private var initialized = false
+    @Volatile private var initialized = false
     private var pendingSource: String? = null
     private var currentSource: String? = null
     private var pendingResizeMode: String = "cover"
@@ -101,7 +101,7 @@ class MPVView @JvmOverloads constructor(
     private var paused = false
     private var surface: Surface? = null
     private var headers: Map<String, String>? = null
-    private var lastMpvErrorMessage: String? = null
+    @Volatile private var lastMpvErrorMessage: String? = null
     private var pendingLoadRunnable: Runnable? = null
     private var subtitleFontsDir: File? = null
     @Volatile private var isDestroyed = false
@@ -228,6 +228,10 @@ class MPVView @JvmOverloads constructor(
         } catch (error: Exception) {
             Log.e(TAG, "Failed to initialize MPV", error)
             InAppLogger.error("Player/MPV", "Failed to initialize MPV")
+            if (!initialized) {
+                runCatching { surface?.release() }
+                surface = null
+            }
             dispatchUi { onErrorCallback?.invoke("Embedded MPV initialization failed: ${error.message}") }
         }
     }
@@ -939,7 +943,7 @@ class MPVView @JvmOverloads constructor(
             !subtitleOutlineColor.trim().equals(DEFAULT_SUBTITLE_OUTLINE_COLOR, ignoreCase = true)
 
     private fun dispatchTracksChanged() {
-        if (isDestroyed) return
+        if (!initialized || isDestroyed) return
         if (onTracksChangedCallback == null) return
         val trackCount = (MPVLib.getPropertyInt("track-list/count") ?: 0).coerceAtLeast(0)
         if (trackCount <= 0) {
