@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit
 import com.lagradost.cloudstream3.plugins.BasePlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 import com.lagradost.cloudstream3.utils.ExtractorApi
-import com.lagradost.cloudstream3.utils.extractorApis
+import com.lagradost.cloudstream3.utils.ExtractorApiKt
 import dalvik.system.InMemoryDexClassLoader
 import dalvik.system.PathClassLoader
 import org.json.JSONObject
@@ -124,7 +124,8 @@ object CloudStreamPluginLoader {
     // plugin's filename), so diffing that list around load() is how we find out which providers
     // belong to this particular plugin.
     val before = APIHolder.allProviders.toList()
-    val beforeExtractors = synchronized(extractorApis) { extractorApis.toList() }
+    val extractorList = ExtractorApiKt.getExtractorApis()
+    val beforeExtractors = synchronized(extractorList) { extractorList.toList() }
     // An AppCompatActivity, as CloudStream itself hands over; see CloudStreamRuntime.pluginHost.
     try {
       if (instance is Plugin) instance.load(pluginHost) else instance.load()
@@ -134,14 +135,14 @@ object CloudStreamPluginLoader {
       val addedProviders = APIHolder.allProviders.filter { candidate -> before.none { it === candidate } }
       addedProviders.forEach { provider -> runCatching { APIHolder.removePluginMapping(provider) } }
       APIHolder.allProviders.removeAll { candidate -> before.none { it === candidate } }
-      synchronized(extractorApis) {
-        extractorApis.removeAll { candidate -> beforeExtractors.none { it === candidate } || candidate.sourcePlugin == filePath }
+      synchronized(extractorList) {
+        extractorList.removeAll { candidate -> beforeExtractors.none { it === candidate } || candidate.sourcePlugin == filePath }
       }
       throw failure
     }
     val registered = APIHolder.allProviders.toList().filter { candidate -> before.none { it === candidate } }
-    val registeredExtractors = synchronized(extractorApis) {
-      extractorApis.filter { candidate -> beforeExtractors.none { it === candidate } || candidate.sourcePlugin == filePath }
+    val registeredExtractors = synchronized(extractorList) {
+      extractorList.filter { candidate -> beforeExtractors.none { it === candidate } || candidate.sourcePlugin == filePath }
     }
 
     val record = LoadedCsPlugin(filePath, name, version, instance, registered, registeredExtractors, privateCopyFile)
@@ -179,8 +180,9 @@ object CloudStreamPluginLoader {
       InAppLogger.warn("Plugins/Loader", "Failed to unregister providers for ${record.name}" + " — " + it?.javaClass?.simpleName)
     }
     runCatching {
-      synchronized(extractorApis) {
-        extractorApis.removeAll { ext ->
+      val extractorList = ExtractorApiKt.getExtractorApis()
+      synchronized(extractorList) {
+        extractorList.removeAll { ext ->
           record.extractors.any { it === ext } || ext.sourcePlugin == filePath
         }
       }

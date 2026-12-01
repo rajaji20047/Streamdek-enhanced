@@ -3314,9 +3314,7 @@ private fun addonStreamToJson(stream: AddonStream): JSONObject = JSONObject()
   .put("nntpServers", JSONArray(stream.nntpServers))
   .put("sources", JSONArray(stream.sources))
   .put("drmLicenseType", stream.drmLicenseType)
-  .put("drmLicenseUrl", stream.drmLicenseUrl)
   .put("drmClearKeys", JSONObject(stream.drmClearKeys))
-  .put("drmKeyRequestProperties", JSONObject(stream.drmKeyRequestProperties))
   .put("subtitles", JSONArray().apply {
     stream.subtitles.forEach { sub ->
       put(JSONObject().put("lang", sub.lang).put("url", sub.url).put("label", sub.label))
@@ -3348,9 +3346,7 @@ private fun parseAddonStreamJson(json: JSONObject): AddonStream = AddonStream(
     List(arr.length()) { arr.optString(it).trim() }.filter { it.isNotBlank() }
   }.orEmpty(),
   drmLicenseType = json.optString("drmLicenseType").ifBlank { null },
-  drmLicenseUrl = json.optString("drmLicenseUrl").ifBlank { null },
   drmClearKeys = json.optJSONObject("drmClearKeys")?.toStringMap().orEmpty(),
-  drmKeyRequestProperties = json.optJSONObject("drmKeyRequestProperties")?.toStringMap().orEmpty(),
   subtitles = json.optJSONArray("subtitles")?.let { arr ->
     (0 until arr.length()).mapNotNull { index ->
       val item = arr.optJSONObject(index) ?: return@mapNotNull null
