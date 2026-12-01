@@ -38,6 +38,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -335,6 +336,13 @@ private fun episodeContext(session: PlayerSession): String? = if (session.season
   listOf("S${session.seasonNumber}", "E${session.episodeNumber}", session.episodeTitle?.takeIf { it.isNotBlank() }).filterNotNull().joinToString(" · ")
 } else null
 
+/**
+ * Official's HDR label test for the video-blur gate: hdr, hdr10(+), dv, dovi, dolby vision
+ * or hlg, as a whole word, over the stream's name/title/description/filename/quality and the
+ * session's own title and labels.
+ */
+private val HdrLabelRegex = Regex("\\b(hdr|hdr10\\+?|dv|dovi|dolby\\s*vision|hlg)\\b", RegexOption.IGNORE_CASE)
+
 @androidx.compose.foundation.layout.ExperimentalLayoutApi
 @Composable
 fun NativePlayerScreen(
@@ -439,6 +447,9 @@ fun NativePlayerScreen(
     animationSpec = tween(400),
     label = "player_ambient",
   )
+  // The blur state for the player glass. It is only handed to the panels when the video-blur
+  // boolean below is true, so a panel never blurs against an unmarked source.
+  val playerHazeState = rememberHazeState()
   if (resolving) {
     PlayerResolvingScreen(
       session = session,
@@ -1523,7 +1534,31 @@ fun NativePlayerScreen(
       confirmButton = { TextButton(onClick = { handoffPickerVisible = false }, enabled = !handoffLoading) { Text(stringResource(R.string.action_cancel)) } },
     )
   }
-  Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+  // Official Y4: the video is a blur source only when this is true. Leaf polarity is
+  // UNVERIFIED in the dex — the register trace could not pin which leaf is true — so leaf A
+  // = true is the choice here: MPV always; VLC unless the Compatibility surface is in use;
+  // Media3 only for HDR. If phone testing in high-text-contrast mode shows panels without
+  // live blur (or blur where there should be none), flip the leaves — one expression.
+  //
+  // surfaceAllowed is official's ee2.q(): ambient glass AND live blur AND tier != Minimal.
+  // The fork has no tier system, so every device counts as non-Minimal.
+  val playerStreamIsHdr = remember(session) {
+    val stream = session.currentStream
+    listOfNotNull(
+      stream?.name, stream?.title, stream?.description, stream?.filename, stream?.quality,
+      session.title, session.qualityLabel, session.sourceLabel,
+    ).any { HdrLabelRegex.containsMatchIn(it) }
+  }
+  val playerSurfaceAllowed = ambientGlassEnabled && LocalVisualEffects.current.liveBlur
+  val playerVideoBlurSource = playerSurfaceAllowed && when (activeEngine) {
+    ActivePlaybackEngine.MPV -> true
+    ActivePlaybackEngine.VLC -> session.renderSurface != "Compatibility" || playerStreamIsHdr
+    ActivePlaybackEngine.Media3 -> playerStreamIsHdr
+  }
+  Box(
+    modifier = Modifier.fillMaxSize().background(Color.Black)
+      .then(if (playerVideoBlurSource) Modifier.glassSource(playerHazeState) else Modifier),
+  ) {
     PlayerSurface(
       session = session,
       engineKey = liveEngineKey,
@@ -1588,6 +1623,7 @@ fun NativePlayerScreen(
       LocalLiquidGlassBackdrop provides null,
       LocalPlayerAmbientColor provides playerAmbientColor,
       LocalPlayerAmbientGlass provides ambientGlassEnabled,
+      LocalPlayerHazeState provides if (playerVideoBlurSource) playerHazeState else null,
     ) {
     PlayerSurfaceOverlays(
       session = session,

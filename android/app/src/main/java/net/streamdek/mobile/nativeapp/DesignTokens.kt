@@ -42,6 +42,11 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.Dp
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.blurEffect
+import dev.chrisbanes.haze.blur.materials.HazeMaterials
+import dev.chrisbanes.haze.hazeEffect
 
 /**
  * The shape and motion half of the design system. [StreamDekSpacing] in `AdaptiveLayout.kt` already
@@ -382,6 +387,13 @@ val LocalPlayerAmbientColor = compositionLocalOf { Color(0xFF1A2130) }
 val LocalPlayerAmbientGlass = compositionLocalOf { true }
 
 /**
+ * The player screen's blur state, or null when the video is not marked as a blur source.
+ * Provided by [NativePlayerScreen] only when its video-blur boolean is true — that is what
+ * makes the Haze branch below equivalent to official's Branch B gate (HazeState != null).
+ */
+val LocalPlayerHazeState = compositionLocalOf<HazeState?> { null }
+
+/**
  * Applies a sleek, translucent dark blur glass effect with real-time Kyant0 liquid refraction when available.
  *
  * A [role] switches the surface to official 2.2.10's player glass: with ambient glass on, the
@@ -429,6 +441,31 @@ fun Modifier.playerGlass(
     // role's fallback alpha, with the shared 1.dp White @ 0.10 rim. Dex evidence: the glass
     // paths always use that rim; the per-surface borderAlpha is the Branch-A value only.
     val blended = lerp(Color(0xFF050608), LocalPlayerAmbientColor.current, 0.22f)
+    val hazeState = LocalPlayerHazeState.current
+    if (hazeState != null && visualEffects.highContrast) {
+      // Branch B — live Haze blur, only with Android high-text-contrast on: the thin material
+      // at 28.dp, tinted with the blended colour at the role's tint alpha, a White @ 0.05
+      // veil over the blur, and the shared rim. Never on a normal phone.
+      return this
+        .border(
+          width = 1.dp,
+          brush = SolidColor(Color.White.copy(alpha = 0.10f)),
+          shape = shape,
+        )
+        .clip(shape)
+        .hazeEffect(state = hazeState) {
+          blurEffect {
+            style = HazeMaterials.thin()
+            this.blurRadius = 28.dp
+            colorEffects = listOf(HazeColorEffect.tint(blended.copy(alpha = role.tintAlpha)))
+            noiseFactor = 0.035f
+          }
+        }
+        .background(Color.White.copy(alpha = 0.05f))
+    }
+    // High-text-contrast on but no blur source marked: official raises the opaque fill to
+    // at least 0.88 so the text still reads over the unblurred video.
+    val fallbackAlpha = if (hazeState == null && visualEffects.highContrast) maxOf(role.fallbackAlpha, 0.88f) else role.fallbackAlpha
     return this
       .border(
         width = 1.dp,
@@ -436,7 +473,7 @@ fun Modifier.playerGlass(
         shape = shape,
       )
       .clip(shape)
-      .background(blended.copy(alpha = role.fallbackAlpha))
+      .background(blended.copy(alpha = fallbackAlpha))
   }
   return this
     .border(
