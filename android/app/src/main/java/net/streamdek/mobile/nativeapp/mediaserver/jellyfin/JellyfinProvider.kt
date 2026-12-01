@@ -830,7 +830,7 @@ internal class JellyfinProvider(
         val user = userId(ref.serverId) ?: return Result.failure(MediaServerDownloadException(MediaServerDownloadIssue.Unavailable))
         // The server's own download gate: a user it does not allow to download gets PermissionDenied.
         val policy = runCatching { client.user(endpoint, user) }.getOrNull()?.policy
-        if (policy?.getEnableContentDownloading() == false) return Result.failure(MediaServerDownloadException(MediaServerDownloadIssue.PermissionDenied))
+        if (policy?.enableContentDownloading == false) return Result.failure(MediaServerDownloadException(MediaServerDownloadIssue.PermissionDenied))
         val info = runCatching {
             client.post(endpoint, "/Items/$itemId/PlaybackInfo", mapOf("UserId" to user, "AutoOpenLiveStream" to false), JellyfinPlaybackInfo::class.java, mapOf("userId" to user))
         }.getOrNull()
