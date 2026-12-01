@@ -18504,7 +18504,7 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
       // showing: grouped under each source, or exactly as the viewer arranged
       // it row by row. No fallback to the fetched sections here either — an
       // empty layout draws no catalogue rows at all.
-      layout.forEach { row =>
+      layout.forEach { row ->
         if (!row.enabled) return@forEach
         val built = assembled[row.id]?.invoke()
           ?: sectionsById[row.id]?.let { section ->
