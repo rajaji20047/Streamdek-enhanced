@@ -16202,7 +16202,6 @@ private fun HomeSkeletonPosterCard(metrics: HomeLayoutMetrics, width: Dp) {
   }
 }
 
-@Composable
 /**
  * What sits below the hero on the loaded detail page, as placeholders: the
  * Play row, the About/Streams tabs row, the overview and the Movie details
@@ -16252,6 +16251,7 @@ private fun DetailLoadingBelowHero() {
   }
 }
 
+@Composable
 private fun DetailSkeletonScene(style: DetailPageStyle) {
   val skeletonBackground = MaterialTheme.colorScheme.background
   Box(modifier = Modifier.fillMaxSize().background(skeletonBackground)) {
