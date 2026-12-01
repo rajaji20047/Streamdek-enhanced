@@ -32285,6 +32285,7 @@ private fun TrailerWebView(
         webChromeClient = WebChromeClient()
         webViewClient = object : WebViewClient() {
           private fun inspectPlayback(view: WebView, loadingAttempt: Int) {
+            if (!view.isAttachedToWindow) return
             if (!controlledEmbed) view.evaluateJavascript(trailerViewportScript, null)
             val playbackProbe = if (controlledEmbed) {
               "(function(){return window.streamdekPlayback ? window.streamdekPlayback() : 'LOADING';})()"
@@ -32292,6 +32293,7 @@ private fun TrailerWebView(
               "(function(){const t=((document.body&&document.body.innerText)||'').toLowerCase();if(t.includes('sign in to confirm')||t.includes('not a bot')||t.includes('login required'))return 'LOGIN_REQUIRED';const v=document.querySelector('video');if(v&&v.ended)return 'ENDED';if(v&&v.readyState>=2)return 'READY:'+v.paused+':'+v.currentTime;if(t.includes('video unavailable')||t.includes('an error occurred'))return 'ERROR';return 'LOADING';})()"
             }
             view.evaluateJavascript(playbackProbe) { state ->
+              if (!view.isAttachedToWindow) return@evaluateJavascript
               android.util.Log.d("TrailerWebView", "playback=$state attempt=$loadingAttempt")
               InAppLogger.debug("Metadata/Trailers", "playback=$state attempt=$loadingAttempt")
               when {
@@ -32311,6 +32313,7 @@ private fun TrailerWebView(
 
           override fun onPageFinished(view: WebView, pageUrl: String?) {
             super.onPageFinished(view, pageUrl)
+            if (!view.isAttachedToWindow) return
             android.util.Log.d("TrailerWebView", "loaded url=$pageUrl title=${view.title}")
             InAppLogger.debug("Metadata/Trailers", "loaded url=$pageUrl title=${view.title}")
             if (!controlledEmbed) view.evaluateJavascript(trailerViewportScript, null)
@@ -32360,6 +32363,8 @@ private fun TrailerWebView(
       }
     },
     onRelease = { webView ->
+      webView.handler?.removeCallbacksAndMessages(null)
+      webView.removeCallbacks(null)
       webView.stopLoading()
       webView.loadUrl("about:blank")
       webView.destroy()

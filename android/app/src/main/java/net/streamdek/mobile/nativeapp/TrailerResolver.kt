@@ -31,7 +31,7 @@ import java.security.MessageDigest
  * answer is 403 — intermittently, depending on which way each connection happened to go.
  */
 private val ipv4FirstDns = okhttp3.Dns { hostname ->
-  okhttp3.Dns.SYSTEM.lookup(hostname).sortedBy { it is java.net.Inet6Address }
+  (StreamDekDns.sharedOrNull() ?: okhttp3.Dns.SYSTEM).lookup(hostname).sortedBy { it is java.net.Inet6Address }
 }
 
 private val trailerHttpClient = OkHttpClient.Builder()

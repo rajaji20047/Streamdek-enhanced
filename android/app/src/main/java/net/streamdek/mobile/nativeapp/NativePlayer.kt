@@ -3649,7 +3649,12 @@ internal fun isPlayerCenterDoubleTap(horizontalFraction: Float, enabled: Boolean
 internal fun clampedPlayerSeekPosition(positionSeconds: Double, deltaSeconds: Int, durationSeconds: Double): Double =
   (positionSeconds + deltaSeconds).coerceIn(0.0, durationSeconds.coerceAtLeast(0.0))
 
-private val playerHttpClient = OkHttpClient()
+private val playerHttpClient = OkHttpClient.Builder()
+  .dns { hostname -> (StreamDekDns.sharedOrNull() ?: okhttp3.Dns.SYSTEM).lookup(hostname) }
+  .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+  .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+  .callTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+  .build()
 
 /**
  * What a subtitle download presents itself as.

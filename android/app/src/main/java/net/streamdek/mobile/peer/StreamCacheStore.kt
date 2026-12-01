@@ -8,6 +8,7 @@ import java.util.Properties
 
 class StreamCacheStore(context: Context) {
   private val rootDir = File(context.cacheDir, "streamdek-server-cache")
+  private val activePartWriters = mutableSetOf<String>()
 
   init {
     rootDir.mkdirs()
@@ -34,10 +35,31 @@ class StreamCacheStore(context: Context) {
     return FileOutputStream(file, false)
   }
 
+  /**
+   * Acquires exclusive writer ownership for [cacheKey]'s `.part` file, returning `null` if another
+   * request is already writing that key so concurrent streams never interleave or truncate it.
+   */
+  @Synchronized
+  fun tryOpenPartOutput(cacheKey: String): FileOutputStream? {
+    if (completedFile(cacheKey).isFile || !activePartWriters.add(cacheKey)) return null
+    return runCatching { openPartOutput(cacheKey) }.getOrElse { error ->
+      activePartWriters.remove(cacheKey)
+      throw error
+    }
+  }
+
+  @Synchronized
+  fun releasePartWriter(cacheKey: String) {
+    activePartWriters.remove(cacheKey)
+  }
+
   @Synchronized
   fun commitPart(cacheKey: String, contentType: String?) {
     val part = partFile(cacheKey)
-    if (!part.exists()) return
+    if (!part.exists()) {
+      activePartWriters.remove(cacheKey)
+      return
+    }
 
     val complete = completedFile(cacheKey)
     if (complete.exists()) complete.delete()
@@ -48,11 +70,13 @@ class StreamCacheStore(context: Context) {
 
     complete.setLastModified(System.currentTimeMillis())
     writeMeta(cacheKey, contentType)
+    activePartWriters.remove(cacheKey)
   }
 
   @Synchronized
   fun abortPart(cacheKey: String) {
     partFile(cacheKey).delete()
+    activePartWriters.remove(cacheKey)
   }
 
   @Synchronized

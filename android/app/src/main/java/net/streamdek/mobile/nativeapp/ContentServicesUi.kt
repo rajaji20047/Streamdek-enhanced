@@ -1103,7 +1103,10 @@ fun ContentServicesSettings(
 }
 
 private val introDbValidationClient by lazy {
-  OkHttpClient.Builder().callTimeout(6, TimeUnit.SECONDS).build()
+  OkHttpClient.Builder()
+    .dns { hostname -> (StreamDekDns.sharedOrNull() ?: okhttp3.Dns.SYSTEM).lookup(hostname) }
+    .callTimeout(6, TimeUnit.SECONDS)
+    .build()
 }
 
 /**

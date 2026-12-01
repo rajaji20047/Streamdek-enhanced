@@ -530,7 +530,7 @@ private class ResilientDownloaderFactory(
           when {
             uriPath.endsWith(".mpd") -> androidx.media3.exoplayer.dash.offline.DashDownloader(mediaItem, cacheDataSourceFactory, executor)
             uriPath.endsWith(".m3u8") -> androidx.media3.exoplayer.hls.offline.HlsDownloader(mediaItem, cacheDataSourceFactory, executor)
-            else -> defaultFactory.createDownloader(request)
+            else -> DefaultDownloaderFactory(cacheDataSourceFactory, executor).createDownloader(request)
           }
         }
       }

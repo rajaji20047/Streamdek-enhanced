@@ -192,6 +192,7 @@ class LocalStreamingHttpServer(
     }
 
     var headersSent = false
+    var ownsCacheWriter = false
     try {
       val statusCode = connection.responseCode
       val contentType = connection.contentType
@@ -207,7 +208,7 @@ class LocalStreamingHttpServer(
         && statusCode == 200
 
       val cacheOutput = if (shouldCache && cacheKey != null) {
-        cacheStore.openPartOutput(cacheKey)
+        cacheStore.tryOpenPartOutput(cacheKey)?.also { ownsCacheWriter = true }
       } else {
         null
       }
@@ -223,7 +224,7 @@ class LocalStreamingHttpServer(
         }
         output.flush()
       }
-      if (shouldCache && cacheKey != null) {
+      if (ownsCacheWriter && cacheKey != null) {
         val complete = expectedLength < 0L || copiedBytes == expectedLength
         if (complete) {
           cacheStore.commitPart(cacheKey, contentType)
@@ -231,13 +232,20 @@ class LocalStreamingHttpServer(
         } else {
           cacheStore.abortPart(cacheKey)
         }
+        ownsCacheWriter = false
       }
     } catch (error: Throwable) {
-      if (cacheKey != null) cacheStore.abortPart(cacheKey)
+      if (ownsCacheWriter && cacheKey != null) {
+        cacheStore.abortPart(cacheKey)
+        ownsCacheWriter = false
+      }
       if (!headersSent && !isClientDisconnect(error)) {
         writeResponse(output, 502, "text/plain; charset=utf-8", "Upstream stream failed")
       }
     } finally {
+      if (ownsCacheWriter && cacheKey != null) {
+        cacheStore.releasePartWriter(cacheKey)
+      }
       connection.disconnect()
     }
   }

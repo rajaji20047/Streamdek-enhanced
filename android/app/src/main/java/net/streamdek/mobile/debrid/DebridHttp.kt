@@ -23,6 +23,7 @@ import org.json.JSONObject
  */
 internal object DebridHttp {
   val client: OkHttpClient = OkHttpClient.Builder()
+    .dns { hostname -> (net.streamdek.mobile.nativeapp.StreamDekDns.sharedOrNull() ?: okhttp3.Dns.SYSTEM).lookup(hostname) }
     .connectTimeout(15, TimeUnit.SECONDS)
     .readTimeout(20, TimeUnit.SECONDS)
     .callTimeout(30, TimeUnit.SECONDS)

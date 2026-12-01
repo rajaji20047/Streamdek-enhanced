@@ -34,6 +34,7 @@ class MainApplication : Application(), ImageLoaderFactory {
     // the splash from the manifest theme before any of this runs, and this is what tells it which
     // night mode to build it in.
     net.streamdek.mobile.nativeapp.applyAppNightMode(this)
+    net.streamdek.mobile.nativeapp.StreamDekDns.shared(this)
     EpisodeNotificationSystem.ensureBackgroundWork(this)
   }
 

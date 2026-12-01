@@ -125,6 +125,7 @@ class SkyStreamPluginManager(private val context: Context) {
   private val prefs: SharedPreferences =
     context.durableSettingsPreferences("streamdek_sky_plugins")
   private val http = OkHttpClient.Builder()
+    .dns(StreamDekDns.shared(context))
     .connectTimeout(15, TimeUnit.SECONDS)
     .readTimeout(30, TimeUnit.SECONDS)
     .build()

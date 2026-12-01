@@ -60,6 +60,7 @@ internal class DurableSettingsPreferences(
   private var overlayCleared = false
   private var overlayPending: MutableMap<String, Long>? = null
   private var overlaySequence: Long? = null
+  private val acknowledgedRevisions = mutableMapOf<String, Long>()
 
   private fun overlayEntry(key: String): Pair<Boolean, Any?> = synchronized(storage) {
     if (overlay.containsKey(key)) return@synchronized true to overlay[key]
@@ -84,9 +85,9 @@ internal class DurableSettingsPreferences(
   }
 
   @Suppress("UNCHECKED_CAST")
-  override fun getStringSet(key: String, defValues: MutableSet<String>?): MutableSet<String>? = synchronized(storage) {
+  override fun getStringSet(key: String, defValues: Set<String>?): Set<String>? = synchronized(storage) {
     val (hit, value) = overlayEntry(key)
-    if (hit) (value as? Set<String>)?.toMutableSet() ?: defValues else storage.getStringSet(key, defValues)
+    if (hit) (value as? Set<String>)?.toSet() ?: defValues else storage.getStringSet(key, defValues)
   }
 
   override fun getInt(key: String, defValue: Int): Int = synchronized(storage) {
@@ -128,7 +129,13 @@ internal class DurableSettingsPreferences(
 
   fun acknowledge(sent: Map<String, Long>) = synchronized(storage) {
     val remaining = pending().toMutableMap()
-    sent.forEach { (key, rev) -> if (remaining[key] == rev) remaining.remove(key) }
+    sent.forEach { (key, rev) ->
+      if (remaining[key] == rev) {
+        remaining.remove(key)
+      }
+      val priorAck = acknowledgedRevisions[key] ?: 0L
+      if (rev > priorAck) acknowledgedRevisions[key] = rev
+    }
     val encoded = JSONObject(remaining as Map<*, *>).toString()
     overlay[PENDING] = encoded
     overlayPending = remaining.toMutableMap()
@@ -155,7 +162,7 @@ internal class DurableSettingsPreferences(
     var clear = false
     return object : SharedPreferences.Editor {
       override fun putString(key: String, value: String?) = apply { changes[key] = value }
-      override fun putStringSet(key: String, values: MutableSet<String>?) = apply { changes[key] = values?.toSet() }
+      override fun putStringSet(key: String, values: Set<String>?) = apply { changes[key] = values?.toSet() }
       override fun putInt(key: String, value: Int) = apply { changes[key] = value }
       override fun putLong(key: String, value: Long) = apply { changes[key] = value }
       override fun putFloat(key: String, value: Float) = apply { changes[key] = value }
@@ -166,7 +173,6 @@ internal class DurableSettingsPreferences(
       // stale values, while keeping disk commit() queued in order on writeExecutor off the UI thread.
       override fun apply() {
         val wasReceiving = receiving
-        val stagedPending: Map<String, Long>?
         val nextSeq: Long?
         synchronized(storage) {
           if (clear) {
@@ -186,14 +192,12 @@ internal class DurableSettingsPreferences(
             overlay[SEQUENCE] = next
             overlay[PENDING] = JSONObject(pendingMap as Map<*, *>).toString()
             nextSeq = next
-            stagedPending = pendingMap
           } else {
             nextSeq = null
-            stagedPending = null
           }
           revision++
         }
-        writeExecutor.execute { commitStaged(wasReceiving, clear, changes.toMap(), nextSeq, stagedPending) }
+        writeExecutor.execute { commitStaged(wasReceiving, clear, changes.toMap(), nextSeq) }
       }
       override fun commit(): Boolean = synchronized(storage) {
         val wasReceiving = receiving
@@ -214,26 +218,38 @@ internal class DurableSettingsPreferences(
           overlay[PENDING] = JSONObject(stagedPending as Map<*, *>).toString()
         }
         revision++
-        commitStaged(wasReceiving, clear, changes, nextSeq, stagedPending)
+        commitStaged(wasReceiving, clear, changes, nextSeq)
       }
       private fun commitStaged(
         wasReceiving: Boolean,
         shouldClear: Boolean,
         stagedChanges: Map<String, Any?>,
         nextSeq: Long?,
-        stagedPending: Map<String, Long>?,
       ): Boolean = synchronized(storage) {
         val editor = storage.edit()
         if (shouldClear) editor.clear()
         stagedChanges.forEach { (key, value) -> editor.putSetting(key, value) }
-        if (nextSeq != null && stagedPending != null) {
-          editor.putLong(SEQUENCE, nextSeq).putString(PENDING, JSONObject(stagedPending as Map<*, *>).toString())
+        val dirty = stagedChanges.keys.intersect(syncedKeys)
+        var dirtyCount = 0
+        if (nextSeq != null && dirty.isNotEmpty()) {
+          val diskPending = runCatching {
+            val obj = JSONObject(storage.getString(PENDING, "{}").orEmpty())
+            obj.keys().asSequence().associateWithTo(linkedMapOf()) { obj.optLong(it) }
+          }.getOrElse { linkedMapOf() }
+          dirty.forEach { key ->
+            val acked = acknowledgedRevisions[key] ?: 0L
+            if (acked < nextSeq) {
+              diskPending[key] = nextSeq
+            }
+          }
+          dirtyCount = diskPending.size
+          val persistedSeq = maxOf(storage.getLong(SEQUENCE, 0), nextSeq)
+          editor.putLong(SEQUENCE, persistedSeq).putString(PENDING, JSONObject(diskPending as Map<*, *>).toString())
         }
-        val dirtyCount = stagedPending?.size ?: 0
         editor.commit().also { success ->
           if (!success) failed()
-          else if (!wasReceiving && !stagedChanges.keys.intersect(syncedKeys).isEmpty() && dirtyCount > 0) {
-            diagnostic("local_commit keys=${stagedChanges.keys.intersect(syncedKeys).size}")
+          else if (!wasReceiving && dirty.isNotEmpty() && dirtyCount > 0) {
+            diagnostic("local_commit keys=${dirty.size}")
           }
         }
       }
@@ -262,7 +278,7 @@ internal class RoutedSettingsPreferences(
   override fun contains(key: String) = source(key).contains(key)
   override fun getAll(): MutableMap<String, *> = (device.all.filterKeys { it !in accountKeys } + account.all.filterKeys { it in accountKeys }).toMutableMap()
   override fun getString(key: String, defValue: String?) = source(key).getString(key, defValue)
-  override fun getStringSet(key: String, defValues: MutableSet<String>?) = source(key).getStringSet(key, defValues)
+  override fun getStringSet(key: String, defValues: Set<String>?) = source(key).getStringSet(key, defValues)
   override fun getInt(key: String, defValue: Int) = source(key).getInt(key, defValue)
   override fun getLong(key: String, defValue: Long) = source(key).getLong(key, defValue)
   override fun getFloat(key: String, defValue: Float) = source(key).getFloat(key, defValue)
@@ -272,7 +288,7 @@ internal class RoutedSettingsPreferences(
     var clear = false
     return object : SharedPreferences.Editor {
       override fun putString(key: String, value: String?) = apply { changes[key] = value }
-      override fun putStringSet(key: String, values: MutableSet<String>?) = apply { changes[key] = values?.toSet() }
+      override fun putStringSet(key: String, values: Set<String>?) = apply { changes[key] = values?.toSet() }
       override fun putInt(key: String, value: Int) = apply { changes[key] = value }
       override fun putLong(key: String, value: Long) = apply { changes[key] = value }
       override fun putFloat(key: String, value: Float) = apply { changes[key] = value }

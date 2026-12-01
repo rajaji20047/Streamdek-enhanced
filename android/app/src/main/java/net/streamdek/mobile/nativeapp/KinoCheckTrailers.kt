@@ -58,6 +58,7 @@ private var kinocheckClientRef: OkHttpClient? = null
 @Synchronized
 private fun kinocheckHttpClient(context: android.content.Context?): OkHttpClient =
     kinocheckClientRef ?: OkHttpClient.Builder()
+        .dns { hostname -> (context?.let { StreamDekDns.shared(it) } ?: StreamDekDns.sharedOrNull() ?: okhttp3.Dns.SYSTEM).lookup(hostname) }
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(5, TimeUnit.SECONDS)
         .callTimeout(8, TimeUnit.SECONDS)

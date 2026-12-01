@@ -82,5 +82,7 @@ class StreamDekDns(context: Context) : Dns {
       instance ?: synchronized(this) {
         instance ?: StreamDekDns(context.applicationContext).also { instance = it }
       }
+
+    fun sharedOrNull(): StreamDekDns? = instance
   }
 }

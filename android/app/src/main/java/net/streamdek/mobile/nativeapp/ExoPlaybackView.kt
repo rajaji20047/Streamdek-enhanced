@@ -1061,12 +1061,16 @@ class ExoPlaybackView @JvmOverloads constructor(
       onStallChangedCallback?.invoke(state == Player.STATE_BUFFERING)
       when (state) {
         Player.STATE_READY -> {
+          keepScreenOn = !pendingPaused
           applyDialogueEnhancer(exoPlayer)
           // A background-prepared replacement was already READY before it was attached to
           // PlayerView. Its switch is complete only after onRenderedFirstFrame(), not here.
           if (!awaitingFirstFrameAfterPromotion) dispatchLoaded(exoPlayer ?: return)
         }
-        Player.STATE_ENDED -> onEndCallback?.invoke()
+        Player.STATE_ENDED -> {
+          keepScreenOn = false
+          onEndCallback?.invoke()
+        }
       }
     }
 
@@ -1107,7 +1111,7 @@ class ExoPlaybackView @JvmOverloads constructor(
         val finding = diagnoseAudio()
         if (finding != null && recoverAudio(finding)) return
       }
-      if (awaitingFirstFrameAfterPromotion) restoreRetiringPlayer()
+      if (awaitingFirstFrameAfterPromotion) restoreRetiringPlayer() else keepScreenOn = false
       onErrorCallback?.invoke(error.localizedMessage ?: "This source could not be played.")
     }
 
@@ -1407,6 +1411,7 @@ class ExoPlaybackView @JvmOverloads constructor(
   }
 
   private fun releasePlayer() {
+    keepScreenOn = false
     releaseAudioEffects()
     lastAudioSessionId = androidx.media3.common.C.AUDIO_SESSION_ID_UNSET
     player = null
