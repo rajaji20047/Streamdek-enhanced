@@ -17520,22 +17520,14 @@ private fun MainScene(
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 4.dp),
-          contentAlignment = Alignment.BottomEnd,
+          contentAlignment = Alignment.BottomCenter,
         ) {
           val lightNavigation = MaterialTheme.colorScheme.background.luminance() > 0.5f
-          // A fixed Modern header is dark glass too, so the bar matches it rather than the light frost.
-          val darkGlassNavigation = !lightNavigation &&
-            (uiState.headerStyle != HeaderStyle.Modern || !uiState.navigationBehaviour.headersScrollAware)
           val activeProfile = uiState.profiles.firstOrNull { it.id == uiState.activeProfileId }
-          val expandedNavIconSize by animateDpAsState(if (uiState.showNavLabels) 20.dp else 28.dp, label = "expanded_nav_icon_size")
-          val expandedNavProfileSize by animateDpAsState(if (uiState.showNavLabels) 22.dp else 30.dp, label = "expanded_nav_profile_size")
           val compactWindow = LocalWindowSize.current.widthClass == WindowWidthClass.Compact
           BoxWithConstraints(
-            modifier = Modifier.fillMaxWidth().height(56.dp),
-            // On a phone the bar fills the width, so where it is anchored only matters while it is
-            // collapsed — and there the end edge is the reachable one. Once it stops growing it is
-            // an object on the screen rather than an edge of it, and the middle is where it belongs.
-            contentAlignment = if (compactWindow) Alignment.CenterEnd else Alignment.Center,
+            modifier = Modifier.fillMaxWidth().height(60.dp),
+            contentAlignment = Alignment.Center,
           ) {
             val scrollAwareNavigation = uiState.navigationBehaviour == NavigationBehaviour.CollapseWhileScrolling
             val expanded = when {
@@ -17547,19 +17539,22 @@ private fun MainScene(
               scrollAwareNavigation -> !scrollChrome.navigationCollapsed
               else -> navigationExpanded
             }
+            val showLabelsNow = uiState.showNavLabels && expanded
+            val expandedNavIconSize by animateDpAsState(if (showLabelsNow) 20.dp else 23.dp, label = "expanded_nav_icon_size")
+            val expandedNavProfileSize by animateDpAsState(if (showLabelsNow) 22.dp else 25.dp, label = "expanded_nav_profile_size")
             // Scroll-driven changes can reverse mid-flight, so they spring and retarget from wherever
             // the bar has got to; the timed collapse keeps its original, fixed-length curve.
             val navigationSizeSpec: androidx.compose.animation.core.AnimationSpec<androidx.compose.ui.unit.Dp> =
               if (scrollAwareNavigation && !motion.motionless) {
                 androidx.compose.animation.core.spring(
-                  dampingRatio = 0.9f,
+                  dampingRatio = 0.88f,
                   stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow / motion.scale.coerceAtLeast(0.1f),
                   visibilityThreshold = androidx.compose.ui.unit.Dp.VisibilityThreshold,
                 )
               } else {
                 tween(durationMillis = motion.scaled(MotionDuration.long), easing = FastOutSlowInEasing)
               }
-            val navigationInkAlpha = if (glassContrast.bottomNeedsEmphasis) 0.84f else 0.68f
+            val navigationInkAlpha = if (glassContrast.bottomNeedsEmphasis) 0.90f else 0.78f
             // The floating bar is StreamDek's signature, so it stays a floating bar — but stretched
             // across a tablet it becomes five icons marooned in a very long pill. Past a phone's
             // width it stops growing and keeps its proportions, which reads as deliberate rather
@@ -17569,13 +17564,19 @@ private fun MainScene(
             } else {
               minOf(maxWidth, MaxFloatingNavigationWidth)
             }
+            val collapsedNavigationWidth = (expandedNavigationWidth - 40.dp).coerceAtLeast(minOf(expandedNavigationWidth, 224.dp))
             val navigationWidth by animateDpAsState(
-              targetValue = if (expanded) expandedNavigationWidth else 56.dp,
+              targetValue = if (expanded) expandedNavigationWidth else collapsedNavigationWidth,
               animationSpec = navigationSizeSpec,
               label = "floating_navigation_width",
             )
+            val navigationHeight by animateDpAsState(
+              targetValue = if (showLabelsNow) 58.dp else 46.dp,
+              animationSpec = navigationSizeSpec,
+              label = "floating_navigation_height",
+            )
             val navigationCornerRadius by animateDpAsState(
-              targetValue = if (expanded) 24.dp else 28.dp,
+              targetValue = if (showLabelsNow) 28.dp else 23.dp,
               animationSpec = navigationSizeSpec,
               label = "floating_navigation_corner",
             )
@@ -17584,51 +17585,37 @@ private fun MainScene(
             val navBarShape = RoundedCornerShape(navigationCornerRadius)
             val navBarModifier = Modifier
               .width(navigationWidth)
-              .height(56.dp)
+              .height(navigationHeight)
             val navBarContent: @Composable BoxScope.() -> Unit = {
-              AnimatedContent(
-                targetState = expanded,
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.CenterEnd,
-                transitionSpec = {
-                  // The delay is part of the choreography -- the new content waits for the old to
-                  // clear -- so it scales with everything else rather than staying fixed and
-                  // overlapping at Fast or dragging at Cinematic.
-                  fadeIn(tween(durationMillis = motion.scaled(MotionDuration.short), delayMillis = if (targetState) motion.scaled(MotionDuration.short) else 0)) togetherWith
-                    fadeOut(tween(durationMillis = motion.scaled(MotionDuration.instant)))
-                },
-                label = "floating_navigation_content",
-              ) { showExpandedContent ->
-                if (showExpandedContent) {
-                  // The highlight is one shape behind the row that travels to the chosen tab,
-                  // rather than a background each tab switches on and off for itself.
-                  val navOrder = when {
-                    plexNavigationVisible -> listOf(MainTab.Home, MainTab.Search, MainTab.Plex, MainTab.Library, MainTab.Settings)
-                    combinedLibraryVisible -> listOf(MainTab.Home, MainTab.Search, MainTab.Library, MainTab.Settings)
-                    else -> listOf(MainTab.Home, MainTab.Search, MainTab.Continue, MainTab.Watchlist, MainTab.Settings)
-                  }
-                  val selectionLayerBackdrop = if (useLiquidGlassNav) rememberNavigationLayerBackdrop() else null
-                  val selectionTint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (lightNavigation) 0.11f else 0.14f)
-                  Box(modifier = Modifier.fillMaxSize()) {
-                    if (selectionLayerBackdrop == null) {
-                      NavSelectionHighlight(
-                        selectedIndex = navOrder.indexOf(selectedTab),
-                        count = navOrder.size,
-                        color = selectionTint,
-                      )
-                    }
-                    Row(
-                      modifier = Modifier
-                        .fillMaxSize()
-                        .then(if (selectionLayerBackdrop != null) Modifier.navigationLayerBackdrop(selectionLayerBackdrop) else Modifier),
-                      horizontalArrangement = Arrangement.SpaceEvenly,
-                      verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                    // Five places with Plex or separate tabs, four when the Library is combined
-                    // without Plex: Continue and Watchlist become one Library, and Plex takes the
-                    // freed place when it connects.
-                    (when {
-                      plexNavigationVisible -> listOf(
+              // The highlight is one shape behind the row that travels to the chosen tab,
+              // rather than a background each tab switches on and off for itself.
+              val navOrder = when {
+                plexNavigationVisible -> listOf(MainTab.Home, MainTab.Search, MainTab.Plex, MainTab.Library, MainTab.Settings)
+                combinedLibraryVisible -> listOf(MainTab.Home, MainTab.Search, MainTab.Library, MainTab.Settings)
+                else -> listOf(MainTab.Home, MainTab.Search, MainTab.Continue, MainTab.Watchlist, MainTab.Settings)
+              }
+              val selectionLayerBackdrop = if (useLiquidGlassNav) rememberNavigationLayerBackdrop() else null
+              val selectionTint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (lightNavigation) 0.10f else 0.16f)
+              Box(modifier = Modifier.fillMaxSize()) {
+                if (selectionLayerBackdrop == null) {
+                  NavSelectionHighlight(
+                    selectedIndex = navOrder.indexOf(selectedTab),
+                    count = navOrder.size,
+                    color = selectionTint,
+                  )
+                }
+                Row(
+                  modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (selectionLayerBackdrop != null) Modifier.navigationLayerBackdrop(selectionLayerBackdrop) else Modifier),
+                  horizontalArrangement = Arrangement.SpaceEvenly,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  // Five places with Plex or separate tabs, four when the Library is combined
+                  // without Plex: Continue and Watchlist become one Library, and Plex takes the
+                  // freed place when it connects.
+                  (when {
+                    plexNavigationVisible -> listOf(
                       MainTab.Home to StreamDekNavIcons.HomeOutline,
                       MainTab.Search to StreamDekNavIcons.SearchOutline,
                       MainTab.Plex to when {
@@ -17638,122 +17625,93 @@ private fun MainScene(
                       },
                       MainTab.Library to StreamDekNavIcons.LibraryOutline,
                       MainTab.Settings to StreamDekNavIcons.SettingsOutline,
-                      )
-                      combinedLibraryVisible -> listOf(
-                        MainTab.Home to StreamDekNavIcons.HomeOutline,
-                        MainTab.Search to StreamDekNavIcons.SearchOutline,
-                        MainTab.Library to StreamDekNavIcons.LibraryOutline,
-                        MainTab.Settings to StreamDekNavIcons.SettingsOutline,
-                      )
-                      else -> listOf(
+                    )
+                    combinedLibraryVisible -> listOf(
+                      MainTab.Home to StreamDekNavIcons.HomeOutline,
+                      MainTab.Search to StreamDekNavIcons.SearchOutline,
+                      MainTab.Library to StreamDekNavIcons.LibraryOutline,
+                      MainTab.Settings to StreamDekNavIcons.SettingsOutline,
+                    )
+                    else -> listOf(
                       MainTab.Home to StreamDekNavIcons.HomeOutline,
                       MainTab.Search to StreamDekNavIcons.SearchOutline,
                       MainTab.Continue to StreamDekNavIcons.ContinueOutline,
                       MainTab.Watchlist to StreamDekNavIcons.WatchlistOutline,
                       MainTab.Settings to StreamDekNavIcons.SettingsOutline,
-                      )
-                    }).forEach { (tab, restingIcon) ->
-                      val selected = selectedTab == tab
-                      // StreamDek's own marks have a filled drawing for the chosen tab. The media
-                      // server's mark is that service's own: one drawing, changing only in tint.
-                      val icon = when {
-                        !selected -> restingIcon
-                        tab == MainTab.Home -> StreamDekNavIcons.HomeFilled
-                        tab == MainTab.Search -> StreamDekNavIcons.SearchFilled
-                        tab == MainTab.Settings -> StreamDekNavIcons.SettingsFilled
-                        tab == MainTab.Continue -> StreamDekNavIcons.ContinueFilled
-                        tab == MainTab.Watchlist -> StreamDekNavIcons.WatchlistFilled
-                        tab == MainTab.Library -> StreamDekNavIcons.LibraryFilled
-                        else -> restingIcon
-                      }
-                      Column(
-                        modifier = Modifier
-                          .weight(1f)
-                          .height(48.dp)
-                          .clip(StreamDekRadius.panelShape)
-                          .clickable {
-                            viewModel.clearPlayerReturnTarget()
-                            if (selectedTab == tab && openDetail == null && browseRow == null && networkBrowse == null && !uiState.mediaHubOpen) {
-                              homeScrollToTopSignal += 1
-                              if (uiState.collapsibleNavigationEnabled) navigationActivityKey += 1
-                              return@clickable
-                            }
-                            viewModel.setMediaHubOpen(false)
-                            if (tab == MainTab.Settings && openDetail != null) {
-                              detailReturnFromSettings = openDetail
-                            } else if (tab != MainTab.Settings) {
-                              detailReturnFromSettings = null
-                            }
-                            openDetail = null
-                            viewModel.clearBrowseNavigation()
-                            setSettingsRoute(null)
-                            if (selectedTab != tab) previousTab = selectedTab
-                            selectedTab = tab
-                            InAppLogger.info("UI/Navigation", "tab -> $tab")
+                    )
+                  }).forEach { (tab, restingIcon) ->
+                    val selected = selectedTab == tab
+                    // StreamDek's own marks have a filled drawing for the chosen tab. The media
+                    // server's mark is that service's own: one drawing, changing only in tint.
+                    val icon = when {
+                      !selected -> restingIcon
+                      tab == MainTab.Home -> StreamDekNavIcons.HomeFilled
+                      tab == MainTab.Search -> StreamDekNavIcons.SearchFilled
+                      tab == MainTab.Settings -> StreamDekNavIcons.SettingsFilled
+                      tab == MainTab.Continue -> StreamDekNavIcons.ContinueFilled
+                      tab == MainTab.Watchlist -> StreamDekNavIcons.WatchlistFilled
+                      tab == MainTab.Library -> StreamDekNavIcons.LibraryFilled
+                      else -> restingIcon
+                    }
+                    Column(
+                      modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(StreamDekRadius.panelShape)
+                        .clickable {
+                          viewModel.clearPlayerReturnTarget()
+                          if (selectedTab == tab && openDetail == null && browseRow == null && networkBrowse == null && !uiState.mediaHubOpen) {
+                            homeScrollToTopSignal += 1
                             if (uiState.collapsibleNavigationEnabled) navigationActivityKey += 1
-                          },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = if (uiState.showNavLabels) Arrangement.spacedBy(1.dp, Alignment.CenterVertically) else Arrangement.Center,
-                      ) {
-                        if (tab == MainTab.Settings && activeProfile != null) {
-                          Box(
-                            modifier = Modifier
-                              .size(expandedNavProfileSize)
-                              .clip(CircleShape)
-                              .background(profileAvatarColor(activeProfile.avatarIndex))
-                              .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = if (selected) 0.52f else 0.24f), CircleShape),
-                            contentAlignment = Alignment.Center,
-                          ) {
-                            ProfileAvatarImage(avatarIndex = activeProfile.avatarIndex, modifier = Modifier.fillMaxSize())
+                            return@clickable
                           }
-                        } else {
-                          Icon(icon, contentDescription = stringResource(if (tab == MainTab.Plex) mediaTabLabelRes else tab.labelRes), tint = if (selected) LocalStreamDekThemeColors.current.onSelectedContainer else MaterialTheme.colorScheme.onSurface.copy(alpha = navigationInkAlpha), modifier = Modifier.size(expandedNavIconSize))
-                        }
-                        if (uiState.showNavLabels) {
-                          Text(stringResource(if (tab == MainTab.Plex) mediaTabLabelRes else tab.labelRes), style = MaterialTheme.typography.labelSmall, color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = navigationInkAlpha), maxLines = 1)
-                        }
-                      }
-                    }
-                    if (selectionLayerBackdrop != null) {
-                      NavSelectionHighlight(
-                        selectedIndex = navOrder.indexOf(selectedTab),
-                        count = navOrder.size,
-                        color = selectionTint,
-                        backdrop = selectionLayerBackdrop,
-                      )
-                    }
-                  }
-                  }
-                } else {
-                  Box(
-                    modifier = Modifier
-                      .fillMaxSize()
-                      .clip(CircleShape)
-                      .clickable {
-                        navigationActivityKey += 1
-                        navigationExpanded = true
-                        if (scrollAwareNavigation) scrollChrome.expand()
-                      },
-                    contentAlignment = Alignment.Center,
-                  ) {
-                    if (activeProfile != null) {
-                      Box(
-                        modifier = Modifier.fillMaxSize().clip(CircleShape).background(profileAvatarColor(activeProfile.avatarIndex)),
-                        contentAlignment = Alignment.Center,
-                      ) {
-                        ProfileAvatarImage(avatarIndex = activeProfile.avatarIndex, modifier = Modifier.fillMaxSize())
-                      }
-                    } else {
-                      Icon(StreamDekNavIcons.SettingsOutline, contentDescription = stringResource(R.string.a11y_expand_navigation), tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp))
-                    }
-                    AnimatedVisibility(
-                      visible = showNavigationCaret,
-                      enter = fadeIn(tween(motion.scaled(MotionDuration.short))),
-                      exit = fadeOut(tween(motion.scaled(MotionDuration.standard))),
-                      modifier = Modifier.align(Alignment.Center),
+                          viewModel.setMediaHubOpen(false)
+                          if (tab == MainTab.Settings && openDetail != null) {
+                            detailReturnFromSettings = openDetail
+                          } else if (tab != MainTab.Settings) {
+                            detailReturnFromSettings = null
+                          }
+                          openDetail = null
+                          viewModel.clearBrowseNavigation()
+                          setSettingsRoute(null)
+                          if (selectedTab != tab) previousTab = selectedTab
+                          selectedTab = tab
+                          InAppLogger.info("UI/Navigation", "tab -> $tab")
+                          if (uiState.collapsibleNavigationEnabled) navigationActivityKey += 1
+                        },
+                      horizontalAlignment = Alignment.CenterHorizontally,
+                      verticalArrangement = if (showLabelsNow) Arrangement.spacedBy(1.dp, Alignment.CenterVertically) else Arrangement.Center,
                     ) {
-                      NavigationCaretCue()
+                      if (tab == MainTab.Settings && activeProfile != null) {
+                        Box(
+                          modifier = Modifier
+                            .size(expandedNavProfileSize)
+                            .clip(CircleShape)
+                            .background(profileAvatarColor(activeProfile.avatarIndex))
+                            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = if (selected) 0.56f else 0.28f), CircleShape),
+                          contentAlignment = Alignment.Center,
+                        ) {
+                          ProfileAvatarImage(avatarIndex = activeProfile.avatarIndex, modifier = Modifier.fillMaxSize())
+                        }
+                      } else {
+                        Icon(icon, contentDescription = stringResource(if (tab == MainTab.Plex) mediaTabLabelRes else tab.labelRes), tint = if (selected) LocalStreamDekThemeColors.current.onSelectedContainer else MaterialTheme.colorScheme.onSurface.copy(alpha = navigationInkAlpha), modifier = Modifier.size(expandedNavIconSize))
+                      }
+                      androidx.compose.animation.AnimatedVisibility(
+                        visible = showLabelsNow,
+                        enter = fadeIn(tween(motion.scaled(MotionDuration.short))) + androidx.compose.animation.expandVertically(tween(motion.scaled(MotionDuration.short))),
+                        exit = fadeOut(tween(motion.scaled(MotionDuration.instant))) + androidx.compose.animation.shrinkVertically(tween(motion.scaled(MotionDuration.instant))),
+                      ) {
+                        Text(stringResource(if (tab == MainTab.Plex) mediaTabLabelRes else tab.labelRes), style = MaterialTheme.typography.labelSmall, color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = navigationInkAlpha), maxLines = 1)
+                      }
                     }
+                  }
+                  if (selectionLayerBackdrop != null) {
+                    NavSelectionHighlight(
+                      selectedIndex = navOrder.indexOf(selectedTab),
+                      count = navOrder.size,
+                      color = selectionTint,
+                      backdrop = selectionLayerBackdrop,
+                    )
                   }
                 }
               }
@@ -17766,11 +17724,7 @@ private fun MainScene(
                 blurRadius = 10.dp,
                 refractionHeight = 20.dp,
                 refractionAmount = 20.dp,
-                tint = when {
-                  lightNavigation -> MaterialTheme.colorScheme.surface.copy(alpha = 0.44f)
-                  darkGlassNavigation -> Color(0xFF0A0D14).copy(alpha = 0.46f)
-                  else -> Color(0xFF101520).copy(alpha = 0.36f)
-                },
+                tint = if (lightNavigation) MaterialTheme.colorScheme.surface.copy(alpha = 0.44f) else Color(0xFF101520).copy(alpha = 0.36f),
               ) {
                 Box(
                   modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 4.dp),
@@ -17782,16 +17736,15 @@ private fun MainScene(
                 modifier = navBarModifier,
                 shape = navBarShape,
                 hazeStateOverride = hazeState,
-                blurRadius = 68f,
+                blurRadius = 26f,
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                 contrastZone = GlassContrastZone.BottomChrome,
-                // The Default header style's dark glass, matching its condensed header chrome
-                // (see [HeaderGlassSurface]); Modern keeps its light frost in both themes.
-                tintAlpha = if (lightNavigation || darkGlassNavigation) 0.14f else 0.06f,
-                borderAlpha = if (lightNavigation) 0.10f else if (darkGlassNavigation) 0.06f else 0.08f,
-                baseAlpha = if (lightNavigation || darkGlassNavigation) 0.28f else 0.08f,
-                fillColorOverride = if (lightNavigation || darkGlassNavigation) null else Color.White,
-                showEdgeGradient = false,
+                tintAlpha = if (lightNavigation) 0.08f else 0.04f,
+                borderAlpha = if (lightNavigation) 0.24f else 0.28f,
+                baseAlpha = if (lightNavigation) 0.14f else 0.03f,
+                fillColorOverride = if (lightNavigation) null else Color.White,
+                hazeTintAlphaOverride = if (lightNavigation) 0.10f else 0.045f,
+                showEdgeGradient = true,
                 content = navBarContent,
               )
             }
@@ -37957,8 +37910,8 @@ internal fun FrostedGlassSurface(
       blurEffect {
         style = hazeStyle
         this.blurRadius = (blurRadius / 2.4f).dp
-        colorEffects = listOf(HazeColorEffect.tint(hazeTintColor.copy(alpha = hazeTintAlphaOverride ?: if (lightSurface) 0.28f else 0.18f)))
-        noiseFactor = 0.035f
+        colorEffects = listOf(HazeColorEffect.tint(hazeTintColor.copy(alpha = hazeTintAlphaOverride ?: if (lightSurface) 0.18f else 0.09f)))
+        noiseFactor = 0.02f
       }
     }
   } else {
@@ -37982,9 +37935,9 @@ internal fun FrostedGlassSurface(
           .background(
             Brush.linearGradient(
               colors = listOf(
-                topTint.copy(alpha = gradientAlpha * if (lightSurface) 0.90f else 0.55f),
-                middleTint.copy(alpha = gradientAlpha * if (lightSurface) 0.78f else 0.38f),
-                bottomTint.copy(alpha = gradientAlpha * if (lightSurface) 0.86f else 0.66f),
+                topTint.copy(alpha = gradientAlpha * if (lightSurface) 0.90f else 0.45f),
+                middleTint.copy(alpha = gradientAlpha * if (lightSurface) 0.78f else 0.28f),
+                bottomTint.copy(alpha = gradientAlpha * if (lightSurface) 0.86f else 0.48f),
               ),
             ),
           ),
@@ -37993,12 +37946,13 @@ internal fun FrostedGlassSurface(
     if (contrast != null && contrastZone != GlassContrastZone.None) {
       // Read inside the draw lambda: protection animates while a page scrolls under the chrome, and
       // this way that costs a redraw of one rectangle rather than a recomposition of the surface.
+      val adaptiveScrimCap = if (reducedGlass) maxScrimAlpha else minOf(maxScrimAlpha, 0.28f)
       Box(
         modifier = Modifier
           .matchParentSize()
           .drawBehind {
             val protection = contrast.protection(contrastZone)
-            if (protection > 0.005f) drawRect(hazeTintColor.copy(alpha = protection * maxScrimAlpha))
+            if (protection > 0.005f) drawRect(hazeTintColor.copy(alpha = protection * adaptiveScrimCap))
           },
       )
     }
@@ -38024,10 +37978,10 @@ internal fun FrostedGlassSurface(
           .matchParentSize()
           .background(
             Brush.verticalGradient(
-              colors = listOf(
-                edgeColor.copy(alpha = 0.045f),
-                Color.Transparent,
-                edgeColor.copy(alpha = if (lightSurface) 0.08f else 0.18f),
+              colorStops = arrayOf(
+                0.00f to Color.White.copy(alpha = if (lightSurface) 0.22f else 0.08f),
+                0.48f to Color.Transparent,
+                1.00f to Color.White.copy(alpha = if (lightSurface) 0.04f else 0.03f),
               ),
             ),
           ),
@@ -38035,12 +37989,13 @@ internal fun FrostedGlassSurface(
     }
     val edgeAlpha = if (reducedGlass) maxOf(borderAlpha, if (lightSurface) 0.12f else 0.14f) else borderAlpha
     if (!useLiquidGlass && edgeAlpha > 0f) {
+      val rimScale = (edgeAlpha / 0.22f).coerceIn(0.6f, 1.4f)
       val specularBorder = Brush.linearGradient(
         colors = listOf(
-          Color.White.copy(alpha = (if (lightSurface) 0.48f else 0.36f) * (edgeAlpha / 0.22f).coerceIn(0.6f, 1.4f)),
-          edgeColor.copy(alpha = (if (lightSurface) 0.16f else 0.14f) * (edgeAlpha / 0.22f)),
+          Color.White.copy(alpha = (if (lightSurface) 0.50f else 0.44f) * rimScale),
+          Color.White.copy(alpha = (if (lightSurface) 0.18f else 0.12f) * rimScale),
           Color.Transparent,
-          Color.Black.copy(alpha = (if (lightSurface) 0.04f else 0.18f) * (edgeAlpha / 0.22f)),
+          Color.White.copy(alpha = (if (lightSurface) 0.20f else 0.22f) * rimScale),
         ),
         start = Offset(0f, 0f),
         end = Offset.Infinite,

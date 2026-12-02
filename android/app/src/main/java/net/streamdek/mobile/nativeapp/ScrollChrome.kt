@@ -878,16 +878,18 @@ internal fun HeaderGlassSurface(
 ) {
   val light = MaterialTheme.colorScheme.background.luminance() > 0.5f
   val tinted = light || darkInDarkTheme
+  val fullBand = shape == RectangleShape
   FrostedGlassSurface(
     modifier = modifier,
     shape = shape,
     hazeStateOverride = hazeState,
-    blurRadius = 68f,
-    tintAlpha = if (tinted) 0.14f else 0.06f,
-    borderAlpha = if (light) 0.10f else if (darkInDarkTheme) 0.06f else 0f,
-    baseAlpha = if (tinted) 0.28f else 0.08f,
+    blurRadius = 30f,
+    tintAlpha = if (tinted) 0.08f else 0.04f,
+    borderAlpha = if (fullBand) 0f else if (light) 0.18f else 0.24f,
+    baseAlpha = if (tinted) 0.14f else 0.03f,
     fillColorOverride = if (tinted) null else Color.White,
-    showEdgeGradient = false,
+    hazeTintAlphaOverride = if (tinted) 0.10f else 0.05f,
+    showEdgeGradient = !fullBand,
     contrastZone = GlassContrastZone.TopChrome,
   ) {}
 }
