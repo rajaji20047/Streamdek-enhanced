@@ -6078,7 +6078,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         // answers. The fresh load below replaces them when it lands; until then the
         // viewer sees their Home, and the slowest add-on catalog no longer holds the
         // whole screen behind a loading state.
-        if (uiState.homeSections.isEmpty()) {
+        if (uiState.homeSections.isEmpty() && uiState.homeCatalogRows.any { it.enabled }) {
           val cached = apiClient.cachedHomeSections(uiState.activeProfileId)
           if (cached.isNotEmpty()) {
             publishHomeSections(cached, uiState.catalogDefinitions, uiState.homeCatalogRows)
@@ -6145,6 +6145,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
             uiState.addons,
             uiState.activeProfileId,
             catalogIds = wantedIds,
+            enabledAddonRowIds = rows
+              .filter { !it.builtin && it.enabled && !isCloudStreamHomeRowId(it.id) }
+              .mapTo(mutableSetOf()) { it.id },
             force = force,
             // The built-in rows go on screen the moment they land, so the add-on fan-out no
             // longer holds the whole screen behind a splash. The complete set replaces them
@@ -6189,7 +6192,11 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       onSuccess = { (sections, definitions, rows) ->
         progressivePublishJob?.cancel()
         publishHomeSections(sections, definitions, rows)
-        if (sections.isNotEmpty()) apiClient.saveHomeSections(uiState.activeProfileId, sections)
+        if (uiState.homeSections.isNotEmpty()) {
+          apiClient.saveHomeSections(uiState.activeProfileId, sections)
+        } else if (rows.none { it.enabled }) {
+          apiClient.saveHomeSections(uiState.activeProfileId, emptyList())
+        }
         finishHomeLoad()
       },
       // A background reload that fails leaves the rows already on screen alone rather than
@@ -17831,7 +17838,7 @@ private fun MainScene(
         ProfilePickerScreen(
           profiles = uiState.profiles,
           profilesLoading = uiState.profilesLoading,
-          heroSections = uiState.allHomeSections.ifEmpty { uiState.homeSections },
+          heroSections = uiState.homeSections,
           pinPromptProfileId = uiState.pinPromptProfileId,
           onProfileSelected = viewModel::selectProfile,
           onSubmitProfilePin = viewModel::submitProfilePin,
@@ -18355,14 +18362,19 @@ private fun fullSectionRow(uiState: AppUiState, row: HomeRow): HomeRow {
 
 private fun mixedHeroItems(sections: List<MediaSection>, continueWatching: List<MediaItem>, watchlist: List<MediaItem>): List<MediaItem> {
   fun eligibleItems(items: List<MediaItem>): List<MediaItem> = items.filter { item ->
-    (item.type.equals("movie", true) || isSeriesType(item.type)) && !item.isLiveCatalogItem()
+    !item.isLiveCatalogItem() && (
+      normalizedMediaType(item.type) in setOf("movie", "series", "tv", "anime") ||
+        item.type.equals("movie", true) ||
+        isSeriesType(item.type.lowercase())
+      )
   }
   fun eligibleSection(section: MediaSection): Boolean = !isLiveHeroSection(section.id, section.title)
   fun section(id: String): List<MediaItem> = sections.firstOrNull { it.id == id && eligibleSection(it) }
     ?.items
     ?.let(::eligibleItems)
     .orEmpty()
-  val preferredIds = listOf(
+  val preferredSectionIds = setOf("new_movies", "new_series", "trending_movies", "trending_series", "in_theatres")
+  val preferredSections = listOf(
     section("new_movies"),
     section("new_series"),
     section("trending_movies"),
@@ -18370,15 +18382,23 @@ private fun mixedHeroItems(sections: List<MediaSection>, continueWatching: List<
     // What is in cinemas right now is the most current thing the catalog knows about, and it is
     // the one bucket here that is not already the opening rows of the home screen.
     section("in_theatres"),
-    eligibleItems(continueWatching),
-    eligibleItems(watchlist),
   )
-  val preferredSectionIds = setOf("new_movies", "new_series", "trending_movies", "trending_series", "in_theatres")
   // Providers do not share one fixed catalog vocabulary. Once the familiar categories have been
   // tried, every other non-empty provider section is a valid graceful fallback.
-  val buckets = preferredIds + sections
-    .filter { it.id !in preferredSectionIds && eligibleSection(it) }
-    .map { eligibleItems(it.items) }
+  val catalogBuckets = (
+    preferredSections + sections
+      .filter { it.id !in preferredSectionIds && eligibleSection(it) }
+      .map { eligibleItems(it.items) }
+    ).filter { it.isNotEmpty() }
+  val eligibleContinueWatching = eligibleItems(continueWatching)
+  val eligibleWatchlist = eligibleItems(watchlist)
+  // When no Home catalog rows remain, derive the Hero spotlight strictly from Continue Watching
+  // (falling back to Watchlist only if Continue Watching is empty).
+  val buckets = if (catalogBuckets.isEmpty()) {
+    listOf(eligibleContinueWatching.ifEmpty { eligibleWatchlist })
+  } else {
+    catalogBuckets + listOf(eligibleContinueWatching, eligibleWatchlist)
+  }
   val selected = mutableListOf<MediaItem>()
   val seen = mutableSetOf<String>()
   var position = 0
@@ -18396,7 +18416,9 @@ private fun mixedHeroItems(sections: List<MediaSection>, continueWatching: List<
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () -> Unit, onOpen: (MediaItem) -> Unit, onPlayContinueWatching: (MediaItem) -> Unit, onViewAll: (HomeRow) -> Unit, onToggleWatchlist: (MediaItem) -> Unit, onMarkWatched: (MediaItem) -> Unit, onMarkEarlierEpisodesWatched: (MediaItem) -> Unit, onRestartFromBeginning: (MediaItem) -> Unit, onRemoveFromContinueWatching: (MediaItem) -> Unit = {}, onResolveHeroTitleLogos: (List<MediaItem>) -> Unit, onResolveAddonRatings: (List<MediaItem>) -> Unit = {}, onToggleFavourite: (MediaItem) -> Unit = {}, onEnableAddon: (InstalledAddon) -> Unit = {}, onOpenAddons: () -> Unit = {}, handoffDevices: List<LinkedTvDevice> = emptyList(), onRefreshHandoffDevices: () -> Unit = {}, onHandoffLive: suspend (MediaItem, LinkedTvDevice) -> Result<PlaybackHandoffReceipt> = { _, _ -> Result.failure(IllegalStateException("Handoff is unavailable.")) }, onHandoffContinueWatching: suspend (MediaItem, LinkedTvDevice) -> Result<PlaybackHandoffReceipt> = { _, _ -> Result.failure(IllegalStateException("Handoff is unavailable.")) }) {
-  if (uiState.homeLoading && uiState.homeSections.isEmpty()) {
+  val continueWatching = remember(uiState.traktContinueWatching, uiState.localContinueWatching, uiState.nextUpItems, uiState.playbackProgressRecords, uiState.favouriteChannels, uiState.m3uChannels, uiState.mediaServerContinueInStreamDek) { combinedContinueWatching(uiState) }
+  val expectsCatalogRows = remember(uiState.homeCatalogRows) { uiState.homeCatalogRows.any { it.enabled } }
+  if (uiState.homeLoading && uiState.homeSections.isEmpty() && (expectsCatalogRows || continueWatching.isEmpty())) {
     SplashScene(
       density = uiState.homeDensity,
       showContinueWatching = uiState.traktContinueWatching.isNotEmpty() || uiState.localContinueWatching.isNotEmpty() || uiState.nextUpItems.isNotEmpty(),
@@ -18404,7 +18426,6 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
     return
   }
 
-  val continueWatching = remember(uiState.traktContinueWatching, uiState.localContinueWatching, uiState.nextUpItems, uiState.playbackProgressRecords, uiState.favouriteChannels, uiState.m3uChannels, uiState.mediaServerContinueInStreamDek) { combinedContinueWatching(uiState) }
   // The saved layout, in the order Home draws it. There is deliberately no
   // fallback to the fetched sections: an empty layout means the viewer has no
   // rows, and rebuilding them from the sections is what used to bring every row
@@ -18420,8 +18441,8 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
       currentCloudStreamRowGroups(),
     )
   }
-  val rawHeroItems = remember(uiState.allHomeSections, uiState.homeSections, continueWatching, uiState.mergedWatchlist) {
-    mixedHeroItems(uiState.allHomeSections.ifEmpty { uiState.homeSections }, continueWatching, uiState.mergedWatchlist)
+  val rawHeroItems = remember(uiState.homeSections, continueWatching, uiState.mergedWatchlist) {
+    mixedHeroItems(uiState.homeSections, continueWatching, uiState.mergedWatchlist)
   }
   // The add-on list loads after the hero rows, and the logo backfill's meta fallback
   // needs it — so re-trigger when the add-ons land, not just when the hero changes.

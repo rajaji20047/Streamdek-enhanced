@@ -1220,6 +1220,7 @@ class StreamDekApiClient(context: Context? = null) {
     addons: List<InstalledAddon> = emptyList(),
     profileId: String? = null,
     catalogIds: List<String>? = null,
+    enabledAddonRowIds: Set<String>? = null,
     force: Boolean = false,
     onDefaults: suspend (List<MediaSection>) -> Unit = {},
     onAddonSection: suspend (MediaSection) -> Unit = {},
@@ -1236,7 +1237,7 @@ class StreamDekApiClient(context: Context? = null) {
           }
         }
         val addonSections = async {
-          fetchAddonHomeSections(session, addons, profileId, onAddonSection).also { perf.mark("addons", "count=${it.size}") }
+          fetchAddonHomeSections(session, addons, profileId, enabledAddonRowIds, onAddonSection).also { perf.mark("addons", "count=${it.size}") }
         }
         defaults.await() + addonSections.await()
       }
@@ -1982,10 +1983,13 @@ class StreamDekApiClient(context: Context? = null) {
     session: AuthSession?,
     addons: List<InstalledAddon>,
     profileId: String?,
+    enabledAddonRowIds: Set<String>? = null,
     onAddonSection: suspend (MediaSection) -> Unit = {},
   ): List<MediaSection> {
+    if (enabledAddonRowIds != null && enabledAddonRowIds.isEmpty()) return emptyList()
     val enabledAddons = addons.filter { it.enabled }.sortedBy { it.position }
     if (enabledAddons.isEmpty()) return emptyList()
+    val enabledMatchKeys = enabledAddonRowIds?.mapTo(hashSetOf(), ::homeCatalogRowMatchKey)
 
     val sections = mutableListOf<MediaSection>()
     val duplicateCatalogNames = enabledAddons
@@ -2004,6 +2008,13 @@ class StreamDekApiClient(context: Context? = null) {
         addon.manifest.catalogs.mapIndexedNotNull { index, catalog ->
           if (!catalog.hasHomePreview) return@mapIndexedNotNull null
           val mappedType = mapHomeCatalogType(catalog.type) ?: return@mapIndexedNotNull null
+          val sectionId = "addon:${addon.id}:${catalog.type.trim().lowercase()}:${catalog.id}:$index"
+          if (enabledAddonRowIds != null &&
+            sectionId !in enabledAddonRowIds &&
+            homeCatalogRowMatchKey(sectionId) !in enabledMatchKeys.orEmpty()
+          ) {
+            return@mapIndexedNotNull null
+          }
           // A catalog that declares genre as required has nothing to answer with until one is
           // picked, so its preview row uses the add-on's own first option. Catalogs with an
           // optional genre are left unfiltered.
@@ -2029,7 +2040,7 @@ class StreamDekApiClient(context: Context? = null) {
               },
             )
             val section = MediaSection(
-              id = "addon:${addon.id}:${catalog.type.trim().lowercase()}:${catalog.id}:$index",
+              id = sectionId,
               title = title,
               items = items,
             )
