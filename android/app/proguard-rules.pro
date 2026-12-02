@@ -32,6 +32,9 @@
 # runtime's global `app` client is built from.
 -keep class com.lagradost.** { *; }
 -keepclassmembers class com.lagradost.** { *; }
+-keepclassmembers class com.lagradost.** {
+    public static final int $stable;
+}
 -keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*,KotlinMetadata
 
 # kotlinx.serialization: the runtime's models are pre-compiled with generated $$serializer classes
