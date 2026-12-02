@@ -21866,6 +21866,7 @@ private fun LibraryStreamDekHeader(
   headerScope: ScrollAwareHeaderScope,
   fractionOverride: (() -> Float)?,
   modifier: Modifier = Modifier,
+  includeStatusBarPadding: Boolean = true,
   trailingAction: (@Composable () -> Unit)? = null,
 ) {
   val content: @Composable ScrollAwareHeaderScope.() -> Unit = {
@@ -21908,10 +21909,11 @@ private fun LibraryStreamDekHeader(
       }
     }
   }
+  val headerModifier = if (includeStatusBarPadding) modifier.fillMaxWidth().statusBarsPadding() else modifier.fillMaxWidth()
   if (style == HeaderStyle.Modern) {
     ScrollAwareHeader(
       surface = ScrollAwareHeaderSurface.Glass(hazeState),
-      modifier = modifier.fillMaxWidth().statusBarsPadding(),
+      modifier = headerModifier,
       keepAnchorVisible = true,
       panelPadding = PaddingValues(start = LibraryHeaderInset.modernPanel, end = LibraryHeaderInset.modernPanel, top = 12.dp, bottom = 6.dp),
       contentPadding = PaddingValues(horizontal = LibraryHeaderInset.modernContent, vertical = 16.dp),
@@ -21925,7 +21927,7 @@ private fun LibraryStreamDekHeader(
     // Match Search: the band closes around the title row, inset 18dp.
     ScrollAwareHeader(
       surface = ScrollAwareHeaderSurface.Solid(MaterialTheme.colorScheme.background, pillAroundAnchor = true, hazeState = hazeState),
-      modifier = modifier.fillMaxWidth().statusBarsPadding(),
+      modifier = headerModifier,
       keepAnchorVisible = true,
       contentPadding = PaddingValues(horizontal = HeaderSearchInset.content, vertical = 12.dp),
       headerScope = headerScope,
@@ -21970,14 +21972,15 @@ internal fun LibraryPage(
    * window pixels, and where its heading starts once the row has condensed.
    */
   onPinnedRowPlaced: ((topPx: Float, heightPx: Float, titleLeftPx: Float) -> Unit)? = null,
+  includeStatusBarPadding: Boolean = true,
   content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
   val modernHeader = style == HeaderStyle.Modern
   val headerHazeState = rememberHazeState()
   val headerScope = remember { ScrollAwareHeaderScope() }
   val density = LocalDensity.current
-  val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-  var headerHeight by remember { mutableStateOf(120.dp) }
+  val statusTop = if (includeStatusBarPadding) WindowInsets.statusBars.asPaddingValues().calculateTopPadding() else 0.dp
+  var headerHeight by remember { mutableStateOf(if (includeStatusBarPadding) 120.dp else 80.dp) }
   var filtersHeight by remember { mutableStateOf(48.dp) }
   val collapseDistance = with(density) { 96.dp.toPx() }
   val progress: () -> Float = { listState.sectionPinProgress(0, collapseDistance) }
@@ -22023,7 +22026,7 @@ internal fun LibraryPage(
         }
       },
     )
-    if (!modernHeaderHeldFixed(modernHeader)) ChromeStatusBarScrim(modifier = Modifier.align(Alignment.TopCenter).zIndex(4f), hazeState = headerHazeState)
+    if (includeStatusBarPadding && !modernHeaderHeldFixed(modernHeader)) ChromeStatusBarScrim(modifier = Modifier.align(Alignment.TopCenter).zIndex(4f), hazeState = headerHazeState)
     LibraryStreamDekHeader(
       title = title,
       subtitle = "",
@@ -22037,6 +22040,7 @@ internal fun LibraryPage(
       // Measured outside the header's status-bar padding, so this already includes the bar.
       modifier = Modifier.align(Alignment.TopCenter).zIndex(4f)
         .onSizeChanged { headerHeight = maxOf(headerHeight, with(density) { it.height.toDp() }) },
+      includeStatusBarPadding = includeStatusBarPadding,
       trailingAction = trailingAction,
     )
   }

@@ -815,7 +815,7 @@ internal fun LibraryTab(
     }
     androidx.compose.foundation.lazy.LazyRow(
       state = tabRowState,
-      modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(top = 8.dp, bottom = 4.dp),
+      modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(top = 8.dp, bottom = 6.dp),
       contentPadding = PaddingValues(horizontal = 16.dp),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
       verticalAlignment = Alignment.CenterVertically,
@@ -830,7 +830,7 @@ internal fun LibraryTab(
     }
     androidx.compose.foundation.pager.HorizontalPager(
       state = pagerState,
-      modifier = Modifier.fillMaxWidth().weight(1f),
+      modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds(),
       beyondViewportPageCount = 1,
       key = { sections.getOrElse(it) { "section-$it" } },
     ) { page ->
@@ -845,6 +845,7 @@ internal fun LibraryTab(
         style = headerStyle,
         listState = listStateOf(section),
         trailingAction = null,
+        includeStatusBarPadding = false,
       ) {
         when (section) {
           LibrarySection.Continue -> {
