@@ -21502,60 +21502,77 @@ private fun CardActionsAmbientScaffold(
         ),
       ),
     )
-    Column(
-      modifier = Modifier.fillMaxSize().statusBarsPadding().padding(top = 24.dp, bottom = 24.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
+    BoxWithConstraints(
+      modifier = Modifier
+        .fillMaxSize()
+        .statusBarsPadding()
+        .navigationBarsPadding(),
     ) {
-      Spacer(modifier = Modifier.weight(1f))
-      Surface(
+      val viewportHeight = maxHeight
+      Column(
         modifier = Modifier
-          .width(196.dp)
-          .aspectRatio(2f / 3f)
-          .clickable(enabled = false, onClick = {}),
-        shape = StreamDekRadius.cardShape,
-        shadowElevation = 24.dp,
-        color = MaterialTheme.colorScheme.surface,
+          .fillMaxSize()
+          .verticalScroll(rememberScrollState()),
       ) {
-        if (cardArt != null) {
-          AsyncImage(
-            model = cardArt,
-            contentDescription = item.title,
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop,
-          )
-        } else {
-          // No picture at all: the same wash, with the title's initial, so the card is not an
-          // empty grey slab in the middle of the screen.
-          Box(contentAlignment = Alignment.Center) {
-            GenericAmbientBackground(seed = ambientSeed, modifier = Modifier.fillMaxSize())
-            Text(
-              ambientSeed.trim().take(1).uppercase(),
-              color = Color.White.copy(alpha = 0.85f),
-              style = MaterialTheme.typography.displayMedium,
-              fontWeight = FontWeight.Bold,
-            )
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = viewportHeight)
+            .padding(top = 24.dp, bottom = 24.dp),
+          verticalArrangement = Arrangement.Bottom,
+          horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+          Surface(
+            modifier = Modifier
+              .width(176.dp)
+              .aspectRatio(2f / 3f)
+              .clickable(enabled = false, onClick = {}),
+            shape = StreamDekRadius.cardShape,
+            shadowElevation = 24.dp,
+            color = MaterialTheme.colorScheme.surface,
+          ) {
+            if (cardArt != null) {
+              AsyncImage(
+                model = cardArt,
+                contentDescription = item.title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+              )
+            } else {
+              // No picture at all: the same wash, with the title's initial, so the card is not an
+              // empty grey slab in the middle of the screen.
+              Box(contentAlignment = Alignment.Center) {
+                GenericAmbientBackground(seed = ambientSeed, modifier = Modifier.fillMaxSize())
+                Text(
+                  ambientSeed.trim().take(1).uppercase(),
+                  color = Color.White.copy(alpha = 0.85f),
+                  style = MaterialTheme.typography.displayMedium,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
+            }
           }
+          Spacer(modifier = Modifier.height(14.dp))
+          Text(
+            item.title,
+            color = Color.White,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 32.dp),
+          )
+          item.year?.let { year ->
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(year, color = Color.White.copy(alpha = 0.66f), style = MaterialTheme.typography.bodyMedium)
+          }
+          Spacer(modifier = Modifier.height(16.dp))
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp).clickable(enabled = false, onClick = {}),
+            content = actions,
+          )
         }
       }
-      Spacer(modifier = Modifier.height(16.dp))
-      Text(
-        item.title,
-        color = Color.White,
-        style = MaterialTheme.typography.titleLarge,
-        fontWeight = FontWeight.Bold,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(horizontal = 32.dp),
-      )
-      item.year?.let { year ->
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(year, color = Color.White.copy(alpha = 0.66f), style = MaterialTheme.typography.bodyMedium)
-      }
-      Spacer(modifier = Modifier.height(22.dp))
-      Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp).clickable(enabled = false, onClick = {}),
-        content = actions,
-      )
     }
   }
 }
