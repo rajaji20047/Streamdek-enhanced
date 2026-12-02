@@ -5315,7 +5315,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     saveCurrentPlaybackSnapshot(100.0)
     val detail = uiState.detail
     val currentEpisode = uiState.selectedEpisode
-    if (!player.autoPlayNextEpisode || detail == null || detail.type != "tv" || currentEpisode == null) {
+    if (!player.autoPlayNextEpisode || detail == null || normalizedMediaType(detail.type) != "tv" || currentEpisode == null) {
       dismissPlayer(100.0)
       return
     }
@@ -5339,31 +5339,18 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     launchWork(
       onStart = { uiState = uiState.copy(streamLoading = true, nextEpisodeLoading = true, nextEpisodeLoadingLabel = loadedNextEpisode?.let { "S${it.seasonNumber} • E${it.episodeNumber}" } ?: nextSeasonNumber?.let { "Season $it" }, errorMessage = null) },
       block = {
-        // A media server series carries on from its own server, not from TMDB and the add-ons.
-        if (mediaServerRef != null) {
+        val nextEpisode = loadedNextEpisode ?: if (mediaServerRef != null) {
           val provider = mediaServers.providerFor(mediaServerRef)
             ?: return@launchWork Result.failure(IllegalStateException(strings.getString(R.string.plex_title_unavailable)))
-          val nextEpisode = loadedNextEpisode ?: provider.season(mediaServerRef, nextSeasonNumber!!)?.minByOrNull { it.episodeNumber }
+          provider.season(mediaServerRef, nextSeasonNumber!!)?.minByOrNull { it.episodeNumber }
             ?: return@launchWork Result.failure(IllegalStateException(strings.getString(R.string.plex_title_unavailable)))
-          return@launchWork Result.success(nextEpisode to provider.streams(mediaServerRef, nextEpisode.asMediaServerEpisode(), mediaServerPlaybackContext()))
-        }
-        val nextEpisode = loadedNextEpisode ?: apiClient.fetchSeason(detail.id, nextSeasonNumber!!)
-          .getOrElse { return@launchWork Result.failure(it) }
-          .minByOrNull { it.episodeNumber }
-          ?: return@launchWork Result.failure(IllegalStateException("The next season has no playable episodes."))
-        // The episode lists the player reads (season browser, TMDB season fetch) carry no
-        // bridge stream id; the add-on's own episode list does. Resolve against it first,
-        // or an episode whose streams live only under that id finds nothing here.
-        val lookupEpisode = bridgeEpisodeFor(nextEpisode)
-        val bridgeEpisodeId = lookupEpisode.sourceStreamId?.takeIf { it.isNotBlank() }
-        val streamType = if (bridgeEpisodeId != null) detailSourceCatalogType ?: "series" else "series"
-        val ids = if (bridgeEpisodeId != null) {
-          listOf(bridgeEpisodeId)
         } else {
-          streamLookupIds(detail).distinct()
-            .map { "$it:${nextEpisode.seasonNumber}:${nextEpisode.episodeNumber}" }
+          apiClient.fetchSeason(detail.id, nextSeasonNumber!!)
+            .getOrElse { return@launchWork Result.failure(it) }
+            .minByOrNull { it.episodeNumber }
+            ?: return@launchWork Result.failure(IllegalStateException("The next season has no playable episodes."))
         }
-        fetchStreamsForPlayback(streamType, ids, episode = lookupEpisode).map { streams -> nextEpisode to streams }
+        fetchEpisodeStreamsForPlayer(detail, nextEpisode).map { streams -> nextEpisode to streams }
       },
       onSuccess = { (nextEpisode, streams) ->
         val ranked = rankedProfileStreams(mediaStreamsOnly(streams, detail))
@@ -5407,7 +5394,8 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     val known = if (sameSeries) playerBrowser.episodes else emptyMap()
     if (known.containsKey(seasonNumber) || (sameSeries && playerBrowser.loadingSeason == seasonNumber)) return
     val mediaServerRef = detailMediaServerRef?.takeIf { it.encode() == detail.id }
-    val localEpisodes = detailLocalEpisodes
+    val localSeasonEpisodes = detailLocalEpisodes.filter { it.seasonNumber == seasonNumber }
+    val cloudExclusive = detailCloudStreamOrigin?.exclusive == true && detail.id == uiState.detail?.id
     launchWork<List<EpisodeItem>>(
       onStart = {
         playerBrowser = PlayerBrowserState(detailId = detail.id, episodes = known, loadingSeason = seasonNumber)
@@ -5418,7 +5406,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
             val episodes = mediaServers.providerFor(mediaServerRef)?.let { withTimeoutOrNull(20_000) { it.season(mediaServerRef, seasonNumber) } }
             if (episodes == null) Result.failure(IllegalStateException(strings.getString(R.string.error_episode_list_failed))) else Result.success(episodes)
           }
-          localEpisodes.isNotEmpty() -> Result.success(localEpisodes.filter { it.seasonNumber == seasonNumber })
+          localSeasonEpisodes.isNotEmpty() || cloudExclusive -> Result.success(localSeasonEpisodes)
           else -> apiClient.fetchSeason(detail.id, seasonNumber)
         }
       },
@@ -5451,6 +5439,55 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       ?: target
 
   /**
+   * Builds the `(type, ids, episode)` parameters used by [fetchStreamsForPlayback] and
+   * [loadStreamsForCurrentDetail] for a single TV episode so the owner add-on receives its bridge
+   * stream id while all other add-ons, JS plugins and CloudStream still receive TMDB/IMDb ids.
+   */
+  private fun episodeStreamLookup(detail: MediaDetail, target: EpisodeItem): Triple<String, List<String>, EpisodeItem> {
+    val lookupEpisode = bridgeEpisodeFor(target)
+    val standardIds = streamLookupIds(detail).distinct()
+      .map { "$it:${lookupEpisode.seasonNumber}:${lookupEpisode.episodeNumber}" }
+    val bridgeEpisodeId = lookupEpisode.sourceStreamId?.takeIf { it.isNotBlank() }
+    val ids = if (detailSourceAddonId != null && standardIds.isNotEmpty()) {
+      standardIds
+    } else {
+      (standardIds + listOfNotNull(bridgeEpisodeId)).distinct()
+    }
+    return Triple("series", ids, lookupEpisode)
+  }
+
+  private suspend fun fetchEpisodeStreamsForPlayer(
+    detail: MediaDetail,
+    target: EpisodeItem,
+  ): Result<List<AddonStream>> {
+    val mediaServerRef = detailMediaServerRef?.takeIf { it.encode() == detail.id }
+    if (mediaServerRef != null) {
+      val provider = mediaServers.providerFor(mediaServerRef)
+        ?: return Result.failure(IllegalStateException(strings.getString(R.string.plex_title_unavailable)))
+      val originStreams = provider.streams(mediaServerRef, target.asMediaServerEpisode(), mediaServerPlaybackContext())
+      if (uiState.appearanceSettings.mediaServerProvidersWithOtherSources.contains(mediaServerRef.provider)) {
+        val external = runCatching {
+          val known = MediaServerIdentities.of(detail.id)
+          val matchTarget = mediaServerSourceTarget(detail.type, known, target)
+          if (matchTarget != null) {
+            fetchStreamsForPlayback(
+              matchTarget.type,
+              listOfNotNull(matchTarget.id, matchTarget.tmdbId).distinct(),
+              live = false,
+              detail = detail,
+              episode = target,
+            ).getOrDefault(emptyList())
+          } else emptyList()
+        }.getOrDefault(emptyList())
+        return Result.success(mergeMediaServerStreams(originStreams, external))
+      }
+      return Result.success(originStreams)
+    }
+    val (streamType, ids, lookupEpisode) = episodeStreamLookup(detail, target)
+    return fetchStreamsForPlayback(streamType, ids, live = false, detail = detail, episode = lookupEpisode)
+  }
+
+  /**
    * Switches the player to an episode chosen in its episode browser.
    *
    * [playAdjacentEpisode] with the target named rather than worked out: the same stream lookup,
@@ -5468,33 +5505,12 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     if (playingSeason == target.seasonNumber && playingEpisode == target.episodeNumber) return
     clearPreparedNextEpisode()
     val currentStream = uiState.playerSession?.currentStream
-    val mediaServerRef = detailMediaServerRef?.takeIf { it.encode() == detail.id }
     val targetSeason = playerBrowser.episodes[target.seasonNumber]?.takeIf { playerBrowser.detailId == detail.id }
     launchWork<List<AddonStream>>(
       onStart = {
         uiState = uiState.copy(streamLoading = true, nextEpisodeLoading = true, nextEpisodeLoadingLabel = "S${target.seasonNumber} • E${target.episodeNumber}", errorMessage = null)
       },
-      block = {
-        // A media server series plays from its own server, not from TMDB and the add-ons.
-        if (mediaServerRef != null) {
-          val provider = mediaServers.providerFor(mediaServerRef)
-            ?: return@launchWork Result.failure(IllegalStateException(strings.getString(R.string.plex_title_unavailable)))
-          return@launchWork Result.success(provider.streams(mediaServerRef, target.asMediaServerEpisode(), mediaServerPlaybackContext()))
-        }
-        // The episode lists the player reads (season browser, TMDB season fetch) carry no
-        // bridge stream id; the add-on's own episode list does. Resolve against it first,
-        // or an episode whose streams live only under that id finds nothing here.
-        val lookupEpisode = bridgeEpisodeFor(target)
-        val bridgeEpisodeId = lookupEpisode.sourceStreamId?.takeIf { it.isNotBlank() }
-        val streamType = if (bridgeEpisodeId != null) detailSourceCatalogType ?: "series" else "series"
-        val ids = if (bridgeEpisodeId != null) {
-          listOf(bridgeEpisodeId)
-        } else {
-          streamLookupIds(detail).distinct()
-            .map { "$it:${target.seasonNumber}:${target.episodeNumber}" }
-        }
-        fetchStreamsForPlayback(streamType, ids, episode = lookupEpisode)
-      },
+      block = { fetchEpisodeStreamsForPlayer(detail, target) },
       onSuccess = { streams ->
         val ranked = rankedProfileStreams(mediaStreamsOnly(streams, detail))
         val bingeMatch = currentStream?.bingeGroup?.takeIf { it.isNotBlank() }?.let { group -> ranked.firstOrNull { it.bingeGroup == group } }
@@ -5520,7 +5536,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   fun playAdjacentEpisode(direction: Int) {
     val detail = uiState.detail ?: return
     val current = uiState.selectedEpisode ?: return
-    if (detail.type != "tv" || direction == 0) return
+    if (normalizedMediaType(detail.type) != "tv" || direction == 0) return
     clearPreparedNextEpisode()
     val sameSeason = uiState.selectedSeasonEpisodes
       .filter { it.seasonNumber == current.seasonNumber }
@@ -5537,44 +5553,30 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         uiState = uiState.copy(streamLoading = true, nextEpisodeLoading = true, nextEpisodeLoadingLabel = label, errorMessage = null)
       },
       block = {
-        // A media server series carries on from its own server, not from TMDB and the add-ons:
-        // fetchSeason on an sd-media: id finds nothing, and the add-on search has no server id.
         val mediaServerRef = detailMediaServerRef?.takeIf { it.encode() == detail.id }
-        if (mediaServerRef != null) {
+        val target = sameSeasonTarget ?: if (mediaServerRef != null) {
           val provider = mediaServers.providerFor(mediaServerRef)
             ?: return@launchWork Result.failure(IllegalStateException(strings.getString(R.string.plex_title_unavailable)))
-          val target = sameSeasonTarget ?: provider.season(mediaServerRef, adjacentSeason!!)?.let { episodes ->
+          provider.season(mediaServerRef, adjacentSeason!!)?.let { episodes ->
             if (direction > 0) episodes.minByOrNull { it.episodeNumber } else episodes.maxByOrNull { it.episodeNumber }
           } ?: return@launchWork Result.failure(IllegalStateException("No adjacent episode was found."))
-          return@launchWork Result.success(target to provider.streams(mediaServerRef, target.asMediaServerEpisode(), mediaServerPlaybackContext()))
-        }
-        val target = sameSeasonTarget ?: apiClient.fetchSeason(detail.id, adjacentSeason!!)
-          .getOrElse { return@launchWork Result.failure(it) }
-          .let { episodes -> if (direction > 0) episodes.minByOrNull { it.episodeNumber } else episodes.maxByOrNull { it.episodeNumber } }
-          ?: return@launchWork Result.failure(IllegalStateException("No adjacent episode was found."))
-        // The episode lists the player reads (season browser, TMDB season fetch) carry no
-        // bridge stream id; the add-on's own episode list does. Resolve against it first,
-        // or an episode whose streams live only under that id finds nothing here.
-        val lookupEpisode = bridgeEpisodeFor(target)
-        val bridgeEpisodeId = lookupEpisode.sourceStreamId?.takeIf { it.isNotBlank() }
-        val streamType = if (bridgeEpisodeId != null) detailSourceCatalogType ?: "series" else "series"
-        val ids = if (bridgeEpisodeId != null) {
-          listOf(bridgeEpisodeId)
         } else {
-          streamLookupIds(detail).distinct()
-            .map { "$it:${target.seasonNumber}:${target.episodeNumber}" }
+          apiClient.fetchSeason(detail.id, adjacentSeason!!)
+            .getOrElse { return@launchWork Result.failure(it) }
+            .let { episodes -> if (direction > 0) episodes.minByOrNull { it.episodeNumber } else episodes.maxByOrNull { it.episodeNumber } }
+            ?: return@launchWork Result.failure(IllegalStateException("No adjacent episode was found."))
         }
-        fetchStreamsForPlayback(streamType, ids, episode = lookupEpisode).map { streams -> target to streams }
+        fetchEpisodeStreamsForPlayer(detail, target).map { streams -> target to streams }
       },
       onSuccess = { (target, streams) ->
         val ranked = rankedProfileStreams(mediaStreamsOnly(streams, detail))
         val bingeMatch = currentStream?.bingeGroup?.takeIf { it.isNotBlank() }?.let { group -> ranked.firstOrNull { it.bingeGroup == group } }
         val addonMatch = currentStream?.let { source -> ranked.firstOrNull { it.addonId == source.addonId && it.quality == source.quality } }
         val selected = if (uiState.preferBingeGroup) bingeMatch ?: addonMatch ?: ranked.firstOrNull() else ranked.firstOrNull()
-        uiState = uiState.copy(selectedEpisode = target, availableStreams = ranked)
         if (selected == null) {
           uiState = uiState.copy(streamLoading = false, nextEpisodeLoading = false, nextEpisodeLoadingLabel = null, errorMessage = strings.getString(R.string.error_no_source_for_episode, target.seasonNumber, target.episodeNumber))
         } else {
+          uiState = uiState.copy(selectedEpisode = target, availableStreams = ranked)
           playStream(selected, target)
         }
       },
@@ -5637,7 +5639,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     val player = uiState.playerSession ?: return
     val detail = uiState.detail ?: return
     val current = uiState.selectedEpisode ?: return
-    if (player.mediaType != "tv" || detail.type != "tv") return
+    if (normalizedMediaType(player.mediaType) != "tv" || normalizedMediaType(detail.type) != "tv") return
     val loadedTarget = uiState.selectedSeasonEpisodes
       .filter { it.seasonNumber == current.seasonNumber && it.episodeNumber > current.episodeNumber }
       .minByOrNull { it.episodeNumber }
@@ -5655,13 +5657,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         } else {
           apiClient.fetchSeason(detail.id, nextSeason!!).getOrThrow().minByOrNull { it.episodeNumber }
         } ?: error("The next season has no playable episodes.")
-        val streams = if (mediaServerRef != null) {
-          val provider = mediaServers.providerFor(mediaServerRef) ?: error(strings.getString(R.string.plex_title_unavailable))
-          provider.streams(mediaServerRef, target.asMediaServerEpisode(), mediaServerPlaybackContext())
-        } else {
-          val ids = streamLookupIds(detail).distinct().map { "$it:${target.seasonNumber}:${target.episodeNumber}" }
-          fetchStreamsForPlayback("series", ids, episode = target).getOrThrow()
-        }
+        val streams = fetchEpisodeStreamsForPlayer(detail, target).getOrThrow()
         val ranked = rankedProfileStreams(mediaStreamsOnly(streams, detail))
         val binge = currentStream?.bingeGroup?.takeIf { it.isNotBlank() }?.let { group -> ranked.firstOrNull { it.bingeGroup == group } }
         val matching = currentStream?.let { source -> ranked.firstOrNull { it.addonId == source.addonId && it.quality == source.quality } }
@@ -7445,13 +7441,14 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       )
       return
     }
-    if (detailLocalEpisodes.isNotEmpty()) {
-      val episodes = detailLocalEpisodes.filter { it.seasonNumber == seasonNumber }.sortedBy(EpisodeItem::episodeNumber)
-      uiState = uiState.copy(seasonLoading = false, selectedSeasonEpisodes = episodes, selectedSeasonNumber = seasonNumber, errorMessage = null)
-      val episode = episodes.firstOrNull { it.episodeNumber == preferredEpisodeNumber }
+    val localSeasonEpisodes = detailLocalEpisodes.filter { it.seasonNumber == seasonNumber }.sortedBy(EpisodeItem::episodeNumber)
+    val cloudExclusive = detailCloudStreamOrigin?.exclusive == true && uiState.detail?.id == tvId
+    if (localSeasonEpisodes.isNotEmpty() || cloudExclusive) {
+      uiState = uiState.copy(seasonLoading = false, selectedSeasonEpisodes = localSeasonEpisodes, selectedSeasonNumber = seasonNumber, errorMessage = null)
+      val episode = localSeasonEpisodes.firstOrNull { it.episodeNumber == preferredEpisodeNumber }
         // Only fall back to the first episode when no episode was asked for: a requested
         // episode that is not in this season must never silently play a different one.
-        ?: if (preferredEpisodeNumber == null) episodes.firstOrNull() else null
+        ?: if (preferredEpisodeNumber == null) localSeasonEpisodes.firstOrNull() else null
         ?: pendingDirectContinueEpisode?.takeIf { it.seasonNumber == seasonNumber }
       episode?.let {
         if (!resumeKnownSource || !playPendingContinue(uiState.detail ?: return@let, it)) loadStreamsForCurrentDetail(it)
@@ -7581,21 +7578,17 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       }
       return
     }
+    var resolvedEpisode = episode
     val type: String
     val ids: List<String>
     when {
-      detail.type == "tv" && episode != null -> {
-        val bridgeEpisodeId = episode.sourceStreamId?.takeIf { it.isNotBlank() }
-        type = if (bridgeEpisodeId != null) detailSourceCatalogType ?: "series" else "series"
-        ids = if (bridgeEpisodeId != null) {
-          listOf(bridgeEpisodeId)
-        } else {
-          streamLookupIds(detail)
-            .distinct()
-            .map { "${it}:${episode.seasonNumber}:${episode.episodeNumber}" }
-        }
+      normalizedMediaType(detail.type) == "tv" && !uiState.detailIsLive && episode != null -> {
+        val (lookupType, lookupIds, bridgeEpisode) = episodeStreamLookup(detail, episode)
+        type = lookupType
+        ids = lookupIds
+        resolvedEpisode = bridgeEpisode
       }
-      detail.type == "tv" && !uiState.detailIsLive -> {
+      normalizedMediaType(detail.type) == "tv" && !uiState.detailIsLive -> {
         uiState = uiState.copy(streamLoading = false, pendingStreamSources = 0, totalStreamSources = 0, searchingStreamSources = emptyList(), failedStreamSources = emptyList(), streamRefreshing = false, streamSearchStarted = true, errorMessage = strings.getString(R.string.error_choose_episode_first))
         return
       }
@@ -7607,7 +7600,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         ids = streamLookupIds(detail).distinct()
       }
     }
-    beginProgressiveStreamLoad(detail = detail, type = type, ids = ids, episode = episode)
+    beginProgressiveStreamLoad(detail = detail, type = type, ids = ids, episode = resolvedEpisode)
   }
 
   /**
@@ -8192,6 +8185,14 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     detail: MediaDetail? = uiState.detail,
     episode: EpisodeItem? = null,
   ): Result<List<AddonStream>> = coroutineScope {
+    val origin = detailCloudStreamOrigin?.takeIf { detail != null && detail.id == uiState.detail?.id }
+    if (!live && origin != null && origin.exclusive) {
+      val originStreams = withContext(Dispatchers.IO) {
+        CloudStreamProviderBridge.originStreams(origin.provider, origin.url, episode?.seasonNumber, episode?.episodeNumber)
+      }
+      return@coroutineScope Result.success(originStreams)
+    }
+
     val merged = mutableListOf<AddonStream>()
     var lastError: Throwable? = null
     val candidates = ids.filter { it.isNotBlank() }.distinct()
@@ -8205,6 +8206,11 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           providers.map { provider -> async { runCatching { mediaServerSourcesFor(provider, detail, episode) }.getOrDefault(emptyList()) } }
             .awaitAll().flatten()
         }.orEmpty()
+      }
+    } else null
+    val originJob = if (!live && origin != null) {
+      async(Dispatchers.IO) {
+        CloudStreamProviderBridge.originStreams(origin.provider, origin.url, episode?.seasonNumber, episode?.episodeNumber)
       }
     } else null
     val ownerId = detailSourceAddonId.takeIf { detail != null && detail.id == uiState.detail?.id }
@@ -8241,8 +8247,22 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     val pluginJob = if (!live) {
       async<List<AddonStream>>(Dispatchers.IO) {
         runCatching {
-          val pluginType = if (type == "series") "tv" else type
-          val pluginCandidate = candidates.firstOrNull()?.substringBefore(":").orEmpty()
+          val pluginType = detail?.let { normalizedMediaType(it.type) } ?: if (type == "series") "tv" else type
+          val strippedCandidates = candidates.mapNotNull { candidate ->
+            val parts = candidate.split(':')
+            val base = if (parts.size >= 3 && parts[parts.size - 2].toIntOrNull() != null && parts[parts.size - 1].toIntOrNull() != null) {
+              parts.dropLast(2).joinToString(":")
+            } else {
+              candidate
+            }
+            base.takeIf { it.isNotBlank() }
+          }
+          val pool = (strippedCandidates + listOfNotNull(detail?.imdbId, detail?.id))
+            .filter { it.isNotBlank() }
+            .distinct()
+          val pluginCandidate = pool.firstNotNullOfOrNull(MetadataLookupIdentity::tmdbId)
+            ?: pool.firstNotNullOfOrNull(MetadataLookupIdentity::imdbId)
+            ?: pool.firstOrNull().orEmpty()
           val pluginId = apiClient.resolvePluginMediaId(pluginType, pluginCandidate)
           val epRef = episode?.let { it.seasonNumber to it.episodeNumber }
             ?: candidates.firstNotNullOfOrNull { candidate ->
@@ -8258,7 +8278,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     } else null
 
     val cloudStreamJob = async(Dispatchers.IO) {
-      cloudStreamStreams(type, candidates, live, detail)
+      cloudStreamStreams(type, candidates, live, detail, episode)
     }
 
     ownerJob?.await()?.onSuccess { merged += it }?.onFailure { lastError = it }
@@ -8275,6 +8295,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       }
     }
 
+    originJob?.await()?.let { merged += it }
     pluginJob?.await()?.let { merged += it }
     merged += cloudStreamJob.await()
     merged += serverLookup?.await().orEmpty()
@@ -8291,20 +8312,28 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
    * encoded in the "<id>:<season>:<episode>" candidate). Without a resolved title there is nothing
    * to search for, so it simply returns nothing.
    */
-  private suspend fun cloudStreamStreams(type: String, candidates: List<String>, live: Boolean, requestedDetail: MediaDetail?): List<AddonStream> {
+  private suspend fun cloudStreamStreams(
+    type: String,
+    candidates: List<String>,
+    live: Boolean,
+    requestedDetail: MediaDetail?,
+    episode: EpisodeItem? = null,
+  ): List<AddonStream> {
     val providers = catalogueProviders()
     if (providers.isEmpty()) return emptyList()
     val detail = requestedDetail ?: uiState.detailFallbackItem?.toFallbackDetail() ?: return emptyList()
     val title = sanitizeDisplayText(detail.title)?.takeIf { it.isNotBlank() } ?: return emptyList()
-    val episodeRef = candidates.firstNotNullOfOrNull { candidate ->
-      candidate.split(':').takeIf { it.size >= 3 }?.let { parts ->
-        val season = parts[parts.size - 2].toIntOrNull()
-        val episode = parts[parts.size - 1].toIntOrNull()
-        if (season != null && episode != null) season to episode else null
-      }
-    } ?: uiState.selectedEpisode?.let { it.seasonNumber to it.episodeNumber }
+    val episodeRef = episode?.let { it.seasonNumber to it.episodeNumber }
+      ?: candidates.firstNotNullOfOrNull { candidate ->
+        candidate.split(':').takeIf { it.size >= 3 }?.let { parts ->
+          val season = parts[parts.size - 2].toIntOrNull()
+          val episodeNum = parts[parts.size - 1].toIntOrNull()
+          if (season != null && episodeNum != null) season to episodeNum else null
+        }
+      } ?: uiState.selectedEpisode?.let { it.seasonNumber to it.episodeNumber }
     val requestType = when {
       live -> "live"
+      detail.type.isNotBlank() -> normalizedMediaType(detail.type)
       type == "series" -> "tv"
       else -> type
     }
@@ -8960,16 +8989,11 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
               ?: return@launchWork Result.failure(IllegalStateException("This channel has no stream identifier."))
             fetchAddonStreamsWithRetry(addon, detailSourceCatalogType ?: detail.type, mediaId)
           }
-          detail.type == "tv" && !uiState.detailIsLive && selectedEpisode != null -> {
-            val bridgeEpisodeId = selectedEpisode.sourceStreamId?.takeIf { it.isNotBlank() }
-            if (bridgeEpisodeId != null) {
-              fetchStreamsForPlayback(detailSourceCatalogType ?: "series", listOf(bridgeEpisodeId), episode = selectedEpisode)
-            } else {
-              val ids = streamLookupIds(detail).distinct()
-              fetchStreamsForPlayback("series", ids.map { "${it}:${selectedEpisode.seasonNumber}:${selectedEpisode.episodeNumber}" }, episode = selectedEpisode)
-            }
+          normalizedMediaType(detail.type) == "tv" && !uiState.detailIsLive && selectedEpisode != null -> {
+            val (streamType, ids, lookupEpisode) = episodeStreamLookup(detail, selectedEpisode)
+            fetchStreamsForPlayback(streamType, ids, live = false, detail = detail, episode = lookupEpisode)
           }
-          detail.type == "tv" && !uiState.detailIsLive -> Result.failure(IllegalStateException("Choose an episode first."))
+          normalizedMediaType(detail.type) == "tv" && !uiState.detailIsLive -> Result.failure(IllegalStateException("Choose an episode first."))
           uiState.detailIsLive -> {
             // Source add-on unknown — still restrict the search to live TV add-ons.
             fetchStreamsForPlayback(detailSourceCatalogType ?: detail.type, listOf(detail.id))
