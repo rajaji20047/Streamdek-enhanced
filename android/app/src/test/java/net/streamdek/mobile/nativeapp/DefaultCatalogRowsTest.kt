@@ -123,6 +123,21 @@ class DefaultCatalogRowsTest {
   }
 
   @Test
+  fun `a built-in row lost from a saved layout comes back switched off`() {
+    // The viewer emptied the layout; the next merge must not switch anything back on, but the
+    // built-in rows have to be offered in Settings again — switched off — or there is no way
+    // to get Streaming Networks back.
+    val definitions = listOf(definition("trending_movies"), definition("streaming_networks"))
+    val saved = listOf(savedRow("trending_movies"))
+
+    val rows = mergeHomeCatalogRows(saved, emptyList(), definitions, seedFreshLayout = false)
+
+    assertEquals(listOf("trending_movies", "streaming_networks"), catalogIds(rows))
+    assertTrue(rows.first { it.id == "trending_movies" }.enabled)
+    assertFalse(rows.first { it.id == "streaming_networks" }.enabled)
+  }
+
+  @Test
   fun `a row the registry has dropped disappears from the layout`() {
     val saved = listOf(savedRow("trending_movies"), savedRow("retired_catalog"))
 

@@ -2322,11 +2322,10 @@ private class AppSettingsStore(
     ),
     trailerCacheClearHours = profilePrefs.getInt("trailer_cache_clear_hours", DEFAULT_TRAILER_CACHE_CLEAR_HOURS),
     defaultAppCatalogsEnabled = profilePrefs.getBoolean("default_app_catalogs_enabled", true),
-    // The built-in catalog is gone: rows it used to offer are dead weight in a saved layout.
-    // Drop them here, at load, or the settings screen keeps a StreamDek group of rows Home can
-    // never fill — mergeHomeCatalogRows drops them too, but only when a merge runs. The Watchlist
-    // is a feature row, not a catalog row, so it stays.
-    homeCatalogRows = parseHomeCatalogRows(profilePrefs.getString("home_catalog_rows", null)).filterNot { isBuiltinHomeCatalog(it.id) && it.id !in streamDekFeatureRowIds },
+    // Built-in rows stay exactly as saved. mergeHomeCatalogRows drops the ones the registry no
+    // longer offers once it runs, so a dead row still disappears — but dropping them here too
+    // would switch off a row the viewer had just switched back on every time the app launches.
+    homeCatalogRows = parseHomeCatalogRows(profilePrefs.getString("home_catalog_rows", null)),
     homeRows = HomeRowArrangement(
       mode = HomeRowMode.fromKey(profilePrefs.getString(HOME_ROW_MODE_PREFERENCE, null)),
       sourceOrder = parseHomeRowSourceOrder(profilePrefs.getString(HOME_ROW_SOURCE_ORDER_PREFERENCE, null)),
@@ -3883,7 +3882,12 @@ internal fun mergeHomeCatalogRows(
     // The built-in catalog is gone: a server definition must not re-add a built-in catalog row
     // (TMDB et al) the viewer never had — that is how TMDB kept coming back on Home while its
     // section was gone from settings. Only a feature row (the Watchlist) may come back this way.
-    if (candidate.builtin && candidate.id !in streamDekFeatureRowIds) return@forEach
+    // But a built-in row lost from a layout that was saved before comes back switched off, so it
+    // can be switched back on from Settings without anything appearing on Home by itself. On a
+    // fresh install the seed below decides the defaults, so nothing is re-added here.
+    val bringBackDisabled = candidate.builtin && candidate.id !in streamDekFeatureRowIds && !seedFreshLayout
+    if (candidate.builtin && candidate.id !in streamDekFeatureRowIds && !bringBackDisabled) return@forEach
+    val toAdd = if (bringBackDisabled) candidate.copy(enabled = false) else candidate
     val insertAt = when {
       // New live TV rows default to sitting just below Streaming Networks.
       // Users can still re-arrange them from the Home rows settings page —
@@ -3916,7 +3920,7 @@ internal fun mergeHomeCatalogRows(
       }
       else -> merged.size
     }
-    merged.add(insertAt, candidate)
+    merged.add(insertAt, toAdd)
   }
   // A fresh layout starts from the feature rows only, not the whole server catalog: the
   // built-in catalog is gone, so its rows must not come back just because nothing is saved yet.
