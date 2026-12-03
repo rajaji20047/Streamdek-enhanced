@@ -1047,6 +1047,7 @@
     <string name="settings_m_stream_detail_badges">Stream Detail Badges</string>
     <string name="settings_m_streamdek_formatting">StreamDek Formatting</string>
     <string name="settings_m_streamdek_home_rows">StreamDek Home Rows</string>
+    <string name="settings_m_streamdek_home_rows_detail">Show StreamDek\'s own rows on Home, and choose them below.</string>
     <string name="settings_m_streams_and_quality">Streams and Quality</string>
     <string name="settings_m_subtitle_and_audio">Subtitle and Audio</string>
     <string name="settings_m_subtitle_sources">Subtitle Sources</string>

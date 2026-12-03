@@ -209,6 +209,14 @@ internal fun CatalogHomeLayoutSettings(
         choice = SettingsChoice.HomeRowMode,
         onSelected = { option -> onHomeRowModeChange(HomeRowMode.entries.first { it.name == option }) },
       )
+      SettingsSwitchRow(
+        icon = "ORD",
+        iconColor = Color(0xFF8B5CF6),
+        title = stringResource(R.string.settings_m_streamdek_home_rows),
+        subtitle = stringResource(R.string.settings_m_streamdek_home_rows_detail),
+        checked = defaultAppCatalogsEnabled,
+        onCheckedChange = onDefaultAppCatalogsEnabledChange,
+      )
     }
     when (rowMode) {
       HomeRowMode.BySource -> GroupedHomeRowsSection(
