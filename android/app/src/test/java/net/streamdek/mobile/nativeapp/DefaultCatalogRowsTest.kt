@@ -126,7 +126,20 @@ class DefaultCatalogRowsTest {
   fun `a built-in row lost from a saved layout comes back switched off`() {
     // The viewer emptied the layout; the next merge must not switch anything back on, but the
     // built-in rows have to be offered in Settings again — switched off — or there is no way
-    // to get Streaming Networks back.
+    // to get them back.
+    val definitions = listOf(definition("trending_movies"), definition("trending_series"))
+    val saved = listOf(savedRow("trending_movies"))
+
+    val rows = mergeHomeCatalogRows(saved, emptyList(), definitions, seedFreshLayout = false)
+
+    assertEquals(listOf("trending_movies", "trending_series"), catalogIds(rows))
+    assertTrue(rows.first { it.id == "trending_movies" }.enabled)
+    assertFalse(rows.first { it.id == "trending_series" }.enabled)
+  }
+
+  @Test
+  fun `the streaming networks row lost from a saved layout comes back switched on`() {
+    // The card row is on by default, so a layout that lost it gets it back switched on.
     val definitions = listOf(definition("trending_movies"), definition("streaming_networks"))
     val saved = listOf(savedRow("trending_movies"))
 
@@ -134,7 +147,17 @@ class DefaultCatalogRowsTest {
 
     assertEquals(listOf("trending_movies", "streaming_networks"), catalogIds(rows))
     assertTrue(rows.first { it.id == "trending_movies" }.enabled)
-    assertFalse(rows.first { it.id == "streaming_networks" }.enabled)
+    assertTrue(rows.first { it.id == "streaming_networks" }.enabled)
+  }
+
+  @Test
+  fun `fresh install seeds the streaming networks row switched on`() {
+    val definitions = listOf(definition("trending_movies"), definition("streaming_networks"))
+
+    val rows = mergeHomeCatalogRows(emptyList(), emptyList(), definitions, seedFreshLayout = true)
+
+    assertEquals(listOf("streaming_networks"), catalogIds(rows))
+    assertTrue(rows.first { it.id == "streaming_networks" }.enabled)
   }
 
   @Test

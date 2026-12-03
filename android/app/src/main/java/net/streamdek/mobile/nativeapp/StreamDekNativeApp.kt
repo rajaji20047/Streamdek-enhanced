@@ -3883,11 +3883,17 @@ internal fun mergeHomeCatalogRows(
     // (TMDB et al) the viewer never had — that is how TMDB kept coming back on Home while its
     // section was gone from settings. Only a feature row (the Watchlist) may come back this way.
     // But a built-in row lost from a layout that was saved before comes back switched off, so it
-    // can be switched back on from Settings without anything appearing on Home by itself. On a
+    // can be switched back on from Settings without anything appearing on Home by itself — except
+    // the card row (Streaming Networks), which is on by default and comes back switched on. On a
     // fresh install the seed below decides the defaults, so nothing is re-added here.
-    val bringBackDisabled = candidate.builtin && candidate.id !in streamDekFeatureRowIds && !seedFreshLayout
-    if (candidate.builtin && candidate.id !in streamDekFeatureRowIds && !bringBackDisabled) return@forEach
-    val toAdd = if (bringBackDisabled) candidate.copy(enabled = false) else candidate
+    val bringBackOn = candidate.builtin && candidate.id == "streaming_networks" && !seedFreshLayout
+    val bringBackDisabled = candidate.builtin && candidate.id !in streamDekFeatureRowIds && !seedFreshLayout && !bringBackOn
+    if (candidate.builtin && candidate.id !in streamDekFeatureRowIds && !bringBackDisabled && !bringBackOn) return@forEach
+    val toAdd = when {
+      bringBackOn -> candidate.copy(enabled = true)
+      bringBackDisabled -> candidate.copy(enabled = false)
+      else -> candidate
+    }
     val insertAt = when {
       // New live TV rows default to sitting just below Streaming Networks.
       // Users can still re-arrange them from the Home rows settings page —
@@ -3924,10 +3930,11 @@ internal fun mergeHomeCatalogRows(
   }
   // A fresh layout starts from the feature rows only, not the whole server catalog: the
   // built-in catalog is gone, so its rows must not come back just because nothing is saved yet.
-  // But that seed runs only while nothing was ever saved. Once the viewer saves a layout —
-  // even an empty one, by removing every row — an empty layout is their choice, and the next
-  // home load must not undo it by re-seeding every live row.
-  return if (merged.isEmpty() && seedFreshLayout) candidates.values.filter { !it.builtin || it.id in streamDekFeatureRowIds } else merged
+  // The card row (Streaming Networks) is the exception: it is on by default, so the seed
+  // carries it switched on. But that seed runs only while nothing was ever saved. Once the
+  // viewer saves a layout — even an empty one, by removing every row — an empty layout is
+  // their choice, and the next home load must not undo it by re-seeding every live row.
+  return if (merged.isEmpty() && seedFreshLayout) candidates.values.filter { !it.builtin || it.id in streamDekFeatureRowIds || it.id == "streaming_networks" } else merged
 }
 
 /**
