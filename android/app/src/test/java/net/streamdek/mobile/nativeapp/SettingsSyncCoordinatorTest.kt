@@ -10,6 +10,7 @@ class SettingsSyncCoordinatorTest {
   private val first = SettingsSyncOwner("account", "first", 1)
   private val second = SettingsSyncOwner("account", "second", 2)
   private var owner: SettingsSyncOwner? = first
+  private var nowMs = 0L
   private val disk = SettingsTestPreferences()
   private val file = DurableSettingsPreferences(disk, SettingsSyncRegistry.syncedKeys) {}
   private fun snapshot() = CloudPlaybackPreferences(pictureInPictureEnabled = file.getBoolean("pip_enabled", true), mediaHubEnabled = file.getBoolean("media_hub_enabled", false))
@@ -17,7 +18,7 @@ class SettingsSyncCoordinatorTest {
     upload: suspend (SettingsSyncOwner, CloudPlaybackPreferences) -> Result<Unit> = { _, _ -> Result.success(Unit) },
     download: suspend (SettingsSyncOwner) -> Result<CloudPlaybackPreferences> = { Result.success(CloudPlaybackPreferences()) },
     apply: (CloudPlaybackPreferences) -> Unit = {},
-  ) = SettingsSyncCoordinator({ owner }, { PendingSettingsWrite(listOf(file to file.pending())) }, ::snapshot, upload, download, apply) {}
+  ) = SettingsSyncCoordinator({ owner }, { PendingSettingsWrite(listOf(file to file.pending())) }, ::snapshot, upload, download, apply, {}, { nowMs })
 
   @Test fun `slow upload sends newer edit afterwards and never loses it`() = runBlocking {
     file.edit().putBoolean("pip_enabled", false).apply()
@@ -49,6 +50,27 @@ class SettingsSyncCoordinatorTest {
     val restarted = DurableSettingsPreferences(disk.restart(), SettingsSyncRegistry.syncedKeys) {}
     assertFalse(restarted.getBoolean("pip_enabled", true))
     assertEquals(setOf("pip_enabled"), restarted.pending().keys)
+  }
+
+  @Test fun `upload acknowledged then stale download cannot overwrite it until the window passes`() = runBlocking {
+    file.edit().putBoolean("pip_enabled", false).apply()
+    var applied: CloudPlaybackPreferences? = null
+    val sync = coordinator(
+      download = { Result.success(CloudPlaybackPreferences(pictureInPictureEnabled = true, mediaHubEnabled = true)) },
+      apply = { applied = it },
+    )
+    sync.flush(first)
+    assertTrue(file.pending().isEmpty())
+    // A reconcile right after the upload (account watcher tick, foreground refresh) fetches the
+    // pre-upload document: the stale value must not overwrite what this device just set.
+    sync.reconcile(first)
+    assertNull(applied!!.pictureInPictureEnabled)
+    assertEquals(true, applied!!.mediaHubEnabled)
+    assertFalse(file.getBoolean("pip_enabled", true))
+    // Once the window has passed, the same download applies again.
+    nowMs += 61_000
+    sync.reconcile(first)
+    assertEquals(true, applied!!.pictureInPictureEnabled)
   }
 
   @Test fun `edit during slow download is protected even though fetch started clean`() = runBlocking {
