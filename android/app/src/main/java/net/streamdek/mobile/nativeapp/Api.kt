@@ -32,6 +32,7 @@ import java.security.MessageDigest
 import java.net.URI
 import java.net.URLEncoder
 import java.time.Instant
+import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 
 /** The version prefix every canonical StreamDek API path carries. */
@@ -502,6 +503,130 @@ internal fun parseCatalogManifest(json: JSONObject): List<CatalogDefinition> {
         ),
       )
     }
+  }
+}
+
+/**
+ * The India home: the default catalog rows, fetched straight from TMDB with India-only filters.
+ *
+ * The server does not regionalise anything — `/tmdb/home?region=IN` and `?region=US` return the
+ * same Hollywood rows, `/tmdb/discover` ignores `with_origin_country`/`with_original_language`,
+ * and the items carry no origin or language data at all — so no client-side filter of the server
+ * rows could ever tell an Indian title from any other. The only source that answers "Indian" is
+ * TMDB itself, asked directly with `with_origin_country=IN`. That needs the viewer's own device
+ * TMDB key ([ServiceCredentialManager.requestKey]); without one the India path is skipped and the
+ * server catalogs below answer exactly as before.
+ *
+ * Only the StreamDek default rows are covered. Add-on rows (Cinemeta, HDhub4u, CloudStream,
+ * media servers) are fetched by their own providers and are untouched by this.
+ */
+internal data class IndiaDiscoverQuery(
+  val mediaType: String,
+  val title: String,
+  val params: Map<String, String>,
+  /** Caps the page count a sized catalog reports (Top 100 = 5 pages of 20). */
+  val totalPagesCap: Int? = null,
+)
+
+/** Cache region for India-home pages, so they never collide with the server's pages for a row. */
+private const val INDIA_CATALOG_REGION = "tmdb-in"
+
+/**
+ * The TMDB discover query behind one default row, or null when the row has no India form.
+ *
+ * `streaming_networks` is a fixed list of service tiles, not a discoverable catalog — it is
+ * fetched from `/tmdb/networks` instead. `anime_series` is Japanese animation by definition, so
+ * an India filter would only ever come back empty. Anything unmapped returns null and the
+ * caller falls back to the server catalog for that row.
+ */
+internal fun indiaDiscoverQueryFor(sectionId: String, today: LocalDate = LocalDate.now()): IndiaDiscoverQuery? {
+  val origin = mapOf("with_origin_country" to "IN")
+  fun movie(title: String, extra: Map<String, String> = emptyMap(), totalPagesCap: Int? = null) =
+    IndiaDiscoverQuery("movie", title, origin + mapOf("sort_by" to "popularity.desc") + extra, totalPagesCap)
+  fun tv(title: String, extra: Map<String, String> = emptyMap(), totalPagesCap: Int? = null) =
+    IndiaDiscoverQuery("tv", title, origin + mapOf("sort_by" to "popularity.desc") + extra, totalPagesCap)
+  val todayText = today.toString()
+  return when (sectionId) {
+    "trending_movies" -> movie("Trending Movies")
+    "trending_series" -> tv("Trending Series")
+    "new_movies" -> movie(
+      "New Movies",
+      mapOf(
+        "sort_by" to "primary_release_date.desc",
+        "primary_release_date.lte" to todayText,
+      ),
+    )
+    "in_theatres" -> movie(
+      "In Theatres",
+      mapOf(
+        "sort_by" to "primary_release_date.desc",
+        "primary_release_date.gte" to today.minusDays(60).toString(),
+        "primary_release_date.lte" to todayText,
+        "region" to "IN",
+      ),
+    )
+    "new_series" -> tv(
+      "New Series",
+      mapOf(
+        "sort_by" to "first_air_date.desc",
+        "first_air_date.lte" to todayText,
+      ),
+    )
+    "tmdb_airing_today" -> tv(
+      "TMDB Airing Today",
+      mapOf("air_date.gte" to todayText, "air_date.lte" to todayText),
+    )
+    "tmdb_popular_movies" -> movie("TMDB Popular Movies", mapOf("sort_by" to "vote_count.desc"))
+    "tmdb_popular_series" -> tv("TMDB Popular Series", mapOf("sort_by" to "vote_count.desc"))
+    "top_100_movies" -> movie(
+      "Top 100 Movies",
+      mapOf("sort_by" to "vote_average.desc", "vote_count.gte" to "300"),
+      totalPagesCap = 5,
+    )
+    "top_100_series" -> tv(
+      "Top 100 Series",
+      mapOf("sort_by" to "vote_average.desc", "vote_count.gte" to "300"),
+      totalPagesCap = 5,
+    )
+    "acclaimed_this_year" -> movie(
+      "Critically Acclaimed",
+      mapOf(
+        "sort_by" to "vote_average.desc",
+        "vote_count.gte" to "100",
+        "primary_release_year" to today.year.toString(),
+      ),
+    )
+    "action_movies" -> movie("Action & Adventure", mapOf("with_genres" to "28"))
+    "comedy_movies" -> movie("Comedy Movies", mapOf("with_genres" to "35"))
+    "crime_series" -> tv("Crime Series", mapOf("with_genres" to "80"))
+    "horror_movies" -> movie("Horror Movies", mapOf("with_genres" to "27"))
+    "scifi_movies" -> movie("Sci-Fi & Fantasy", mapOf("with_genres" to "878,14"))
+    "animated_movies" -> movie("Animated Movies", mapOf("with_genres" to "16"))
+    "animated_series" -> tv("Animated Series", mapOf("with_genres" to "16"))
+    "family_movies" -> movie("Family Movies", mapOf("with_genres" to "10751"))
+    "family_series" -> tv("Family Series", mapOf("with_genres" to "10751"))
+    "studio_a24" -> movie("A24", mapOf("with_companies" to "41077"))
+    "studio_blumhouse" -> movie("Blumhouse", mapOf("with_companies" to "3172"))
+    "studio_20th_century" -> movie("20th Century", mapOf("with_companies" to "25"))
+    "documentary_movies" -> movie("Documentaries", mapOf("with_genres" to "99"))
+    "hidden_gems_movies" -> movie(
+      "Hidden Gems",
+      mapOf(
+        "sort_by" to "vote_average.desc",
+        "vote_average.gte" to "7.0",
+        "vote_count.gte" to "50",
+        "vote_count.lte" to "1000",
+      ),
+    )
+    "classic_movies" -> movie(
+      "Timeless Classics",
+      mapOf(
+        "sort_by" to "vote_average.desc",
+        "vote_count.gte" to "100",
+        "primary_release_date.lte" to "2000-12-31",
+      ),
+    )
+    else -> null
   }
 }
 
@@ -1220,6 +1345,7 @@ class StreamDekApiClient(context: Context? = null) {
     addons: List<InstalledAddon> = emptyList(),
     profileId: String? = null,
     catalogIds: List<String>? = null,
+    definitions: List<CatalogDefinition> = emptyList(),
     enabledAddonRowIds: Set<String>? = null,
     force: Boolean = false,
     onDefaults: suspend (List<MediaSection>) -> Unit = {},
@@ -1229,7 +1355,7 @@ class StreamDekApiClient(context: Context? = null) {
       val perf = Perf.span("homeSections")
       val sections = supervisorScope {
         val defaults = async {
-          fetchDefaultCatalogSections(catalogIds, force).also {
+          fetchDefaultCatalogSections(catalogIds, definitions, force).also {
             perf.mark("defaults", "count=${it.size}")
             // Never let a failure in the progressive hand-off take the whole load down with it:
             // the complete result below is still returned either way.
@@ -1246,9 +1372,17 @@ class StreamDekApiClient(context: Context? = null) {
     }
   }
 
-  private suspend fun fetchDefaultCatalogSections(catalogIds: List<String>?, force: Boolean = false): List<MediaSection> {
+  private suspend fun fetchDefaultCatalogSections(
+    catalogIds: List<String>?,
+    definitions: List<CatalogDefinition> = emptyList(),
+    force: Boolean = false,
+  ): List<MediaSection> {
     val wanted = catalogIds?.filter { it.isNotBlank() }
     if (wanted != null && wanted.isEmpty()) return emptyList()
+    // The India home answers first: the default rows, straight from TMDB with India-only filters.
+    // It comes back empty when there is no device TMDB key or the TMDB fetch fails, and the
+    // server catalogs below then answer exactly as before — Home never breaks for want of a key.
+    fetchIndiaHomeSections(wanted, definitions, force).takeIf { it.isNotEmpty() }?.let { return it }
     val cacheKey = "$catalogRegion:${wanted?.sorted()?.joinToString(",")}"
     if (!force) {
       cachedDefaultCatalogs?.takeIf { it.key == cacheKey && it.isFresh() }?.let {
@@ -1272,6 +1406,126 @@ class StreamDekApiClient(context: Context? = null) {
     if (batched.isNotEmpty()) return batched
     return legacyHomeSections()
   }
+
+  /**
+   * The India home: every wanted default row, fetched straight from TMDB with India-only filters.
+   *
+   * Rows are fetched in parallel, one discover call each, and a row that fails or comes back empty
+   * is dropped — the same rule the `/tmdb/home` parser applies, so an empty carousel never reaches
+   * Home. The networks row is the one exception to discover: it is the fixed service-tile list
+   * from `/tmdb/networks`, fetched the same way the legacy fallback fetches it. When `wanted` is
+   * null the registry order (the definitions) decides which rows exist; when that is empty too,
+   * there is nothing to fetch and the server catalogs answer instead.
+   */
+  private suspend fun fetchIndiaHomeSections(
+    wanted: List<String>?,
+    definitions: List<CatalogDefinition>,
+    force: Boolean,
+  ): List<MediaSection> {
+    val apiKey = serviceCredentials?.requestKey(ContentService.Tmdb)
+    if (apiKey.isNullOrBlank()) {
+      InAppLogger.debug("Metadata/Catalogs", "India home unavailable: no device TMDB key, using server catalogs")
+      return emptyList()
+    }
+    val ids = wanted ?: definitions.map { it.id }
+    if (ids.isEmpty()) return emptyList()
+    val cacheKey = "india:${wanted?.sorted()?.joinToString(",") ?: "all"}"
+    if (!force) {
+      cachedDefaultCatalogs?.takeIf { it.key == cacheKey && it.isFresh() }?.let {
+        return it.sections
+      }
+    }
+    val sections = supervisorScope {
+      ids.map { id ->
+        async {
+          runCatching {
+            when (id) {
+              "streaming_networks" -> {
+                val title = definitions.firstOrNull { it.id == id }?.title ?: "Streaming Networks"
+                val items = fetchMediaList("/tmdb/networks")
+                MediaSection(id = id, title = title, items = items).takeIf { it.items.isNotEmpty() }
+              }
+              else -> {
+                val query = indiaDiscoverQueryFor(id) ?: return@runCatching null
+                val title = definitions.firstOrNull { it.id == id }?.title ?: query.title
+                val response = execute(tmdbDiscoverRequest(query, 1, apiKey), credentialValidationClient)
+                if (response.statusCode == 401) {
+                  serviceCredentials?.markDeviceKeyRejected(ContentService.Tmdb)
+                  InAppLogger.warn("Metadata/Catalogs", "TMDB refused the device key (401); India home falls back to server catalogs")
+                  return@runCatching null
+                }
+                ensureOk(response, "TMDB discover failed for $id")
+                val items = (response.json.optJSONArray("results") ?: JSONArray()).toMediaItems()
+                if (items.isEmpty()) return@runCatching null
+                val totalPages = response.json.optInt("total_pages")
+                MediaSection(
+                  id = id,
+                  title = title,
+                  items = items,
+                  nextPage = 2.takeIf { totalPages > 1 },
+                  totalPages = query.totalPagesCap?.let { minOf(totalPages, it) } ?: totalPages,
+                )
+              }
+            }
+          }.getOrElse { error ->
+            android.util.Log.w("StreamDekCatalogs", "India home row $id failed", error)
+            InAppLogger.warn("Metadata/Catalogs", "India home row $id failed: ${error.message}")
+            null
+          }
+        }
+      }.awaitAll().filterNotNull()
+    }
+    if (sections.isNotEmpty()) {
+      cachedDefaultCatalogs = DefaultCatalogsCacheEntry(cacheKey, System.currentTimeMillis(), sections)
+    }
+    return sections
+  }
+
+  /**
+   * One page of an India row, straight from TMDB discover.
+   *
+   * A 401 marks the device key rejected — the service refused it, so replaying it on every row
+   * would only turn one bad key into a request storm — and the caller then falls through to the
+   * server catalog for the row.
+   */
+  private suspend fun fetchIndiaCatalogPage(
+    catalogId: String,
+    query: IndiaDiscoverQuery,
+    page: Int,
+    apiKey: String,
+  ): DiscoverPage {
+    val response = execute(tmdbDiscoverRequest(query, page, apiKey), credentialValidationClient)
+    if (response.statusCode == 401) serviceCredentials?.markDeviceKeyRejected(ContentService.Tmdb)
+    ensureOk(response, "Failed to load catalog")
+    val totalPages = response.json.optInt("total_pages")
+    return DiscoverPage(
+      items = (response.json.optJSONArray("results") ?: JSONArray()).toMediaItems(),
+      page = response.json.optInt("page").takeIf { it > 0 } ?: page,
+      totalPages = query.totalPagesCap?.let { minOf(totalPages, it) } ?: totalPages,
+    ).also { catalogPageCache.put(catalogId, INDIA_CATALOG_REGION, page, it) }
+  }
+
+  /**
+   * A TMDB discover request, authenticated the way TMDB expects it.
+   *
+   * A v3 key (32 hex chars) goes in the query string, exactly as the key-validation call does; a
+   * v4 read token goes in a Bearer header. Anything else is treated as a v4 token — TMDB answers
+   * 401 and the caller falls back, rather than the request going out with no credential at all.
+   */
+  private fun tmdbDiscoverRequest(query: IndiaDiscoverQuery, page: Int, apiKey: String): Request {
+    val trimmed = apiKey.trim()
+    val url = buildString {
+      append("https://api.themoviedb.org/3/discover/${query.mediaType}?")
+      append(query.params.entries.joinToString("&") { (key, value) -> "$key=${encodeQuery(value)}" })
+      append("&page=$page")
+      if (trimmed.isV3ApiKey()) append("&api_key=${encodeQuery(trimmed)}")
+    }
+    val builder = Request.Builder().url(url).addHeader("Accept", "application/json")
+    if (!trimmed.isV3ApiKey()) builder.addHeader("Authorization", "Bearer $trimmed")
+    return builder.build()
+  }
+
+  private fun String.isV3ApiKey(): Boolean = Regex("^[A-Fa-f0-9]{32}$").matches(this)
 
   /** The original five rows, kept as the safety net for a backend without the catalog registry. */
   private suspend fun legacyHomeSections(): List<MediaSection> = supervisorScope {
@@ -4027,6 +4281,19 @@ class StreamDekApiClient(context: Context? = null) {
    * (Top 100) report a page count that adds up to exactly that many items.
    */
   suspend fun fetchCatalogPage(catalogId: String, page: Int): Result<DiscoverPage> = withContext(Dispatchers.IO) {
+    // An India row pages through TMDB discover directly while a device key is held; its pages
+    // are cached under a distinct region so they never collide with the server's pages for the
+    // row. A TMDB failure falls through to the server catalog below, so View All still answers.
+    indiaDiscoverQueryFor(catalogId)?.let { query ->
+      serviceCredentials?.requestKey(ContentService.Tmdb)?.let { apiKey ->
+        catalogPageCache.get(catalogId, INDIA_CATALOG_REGION, page)?.let { return@withContext Result.success(it) }
+        runCatching { fetchIndiaCatalogPage(catalogId, query, page, apiKey) }
+          .onFailure { error ->
+            InAppLogger.warn("Metadata/Catalogs", "India catalog $catalogId page $page failed, falling back to server: ${error.message}")
+          }
+          .getOrNull()?.let { return@withContext Result.success(it) }
+      }
+    }
     catalogPageCache.get(catalogId, catalogRegion, page)?.let { return@withContext Result.success(it) }
     runCatching {
       val response = execute(

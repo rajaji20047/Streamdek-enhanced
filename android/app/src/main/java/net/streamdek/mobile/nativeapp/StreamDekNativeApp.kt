@@ -6152,6 +6152,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
             uiState.addons,
             uiState.activeProfileId,
             catalogIds = wantedIds,
+            definitions = definitions.ifEmpty { uiState.catalogDefinitions },
             enabledAddonRowIds = rows
               .filter { !it.builtin && it.enabled && !isCloudStreamHomeRowId(it.id) }
               .mapTo(mutableSetOf()) { it.id },
