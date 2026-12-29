@@ -68,7 +68,7 @@ internal fun CollectionsSettings(
   onImport: (raw: String) -> Int,
   onOpenTitle: (MediaItem) -> Unit,
   onDuplicate: (id: String) -> Unit = {},
-  onMove: (id: String, direction: Int) -> Unit = {},
+  onMove: (id: String, direction: Int) -> Unit = { _, _ -> },
 ) {
   val context = LocalContext.current
   var creating by rememberSaveable { mutableStateOf(false) }
