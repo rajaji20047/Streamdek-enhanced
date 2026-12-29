@@ -67,6 +67,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
@@ -120,6 +121,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.ViewList
@@ -31591,6 +31593,8 @@ private fun DetailScreen(
             if (detail.type == "movie" && movieAction != MoviePlaybackAction.Resume) onRestartBestStream(null, false)
             else onPlayBestStream(selectedEpisode)
           },
+          canRestartMovie = detail.type == "movie" && movieAction == MoviePlaybackAction.Resume,
+          onRestartMovie = { onRestartBestStream(null, false) },
           onTrailer = { if (!detail.trailerUrl.isNullOrBlank()) trailerPopupUrl = detail.trailerUrl },
           onAbout = { selectedTab = DetailTab.About.name; onDetailTabChange(DetailTab.About.name) },
           onStreams = {
@@ -32888,6 +32892,9 @@ private fun ClassicDetailHero(
   pageBackground: Color? = null,
   /** Live channels, playlists, plugin and add-on items: let the artwork adapt to its own shape. */
   adaptiveArtwork: Boolean = false,
+  /** A part-watched movie: the Resume button can flip to Restart Movie. */
+  canRestartMovie: Boolean = false,
+  onRestartMovie: () -> Unit = {},
 ) {
   BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
     val artworkHeight = (maxWidth * 1.18f).coerceIn(440.dp, 670.dp)
@@ -33208,6 +33215,7 @@ private fun ClassicDetailHero(
           onPlay = onPlay, hasTrailer = showMediaActions && !detail.trailerUrl.isNullOrBlank(), onTrailer = onTrailer, onAbout = onAbout,
           onStreams = onStreams, onEpisodes = onEpisodes, onSave = onSave, onToggleWatched = onToggleWatched,
           showFavouriteAction = showFavouriteAction, isFavourite = isFavourite, onToggleFavourite = onToggleFavourite,
+          canRestartMovie = canRestartMovie, onRestartMovie = onRestartMovie,
         )
         if (overview.isNotBlank()) {
           Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -33274,6 +33282,9 @@ private fun DetailHero(
   pageBackground: Color? = null,
   /** Live channels, playlists, plugin and add-on items: let the artwork adapt to its own shape. */
   adaptiveArtwork: Boolean = false,
+  /** A part-watched movie: the Resume button can flip to Restart Movie. */
+  canRestartMovie: Boolean = false,
+  onRestartMovie: () -> Unit = {},
 ) {
   if (style == DetailPageStyle.Classic) {
     ClassicDetailHero(
@@ -33283,6 +33294,8 @@ private fun DetailHero(
       trailerAutoplayPending = trailerAutoplayPending,
       pageBackground = pageBackground,
       adaptiveArtwork = adaptiveArtwork,
+      canRestartMovie = canRestartMovie,
+      onRestartMovie = onRestartMovie,
     )
     return
   }
@@ -33572,6 +33585,8 @@ private fun DetailHero(
           showFavouriteAction = showFavouriteAction,
           isFavourite = isFavourite,
           onToggleFavourite = onToggleFavourite,
+          canRestartMovie = canRestartMovie,
+          onRestartMovie = onRestartMovie,
           modifier = Modifier.padding(top = if (lightDetail && style == DetailPageStyle.Centered) 10.dp else 0.dp),
           actionSpacing = if (lightDetail && style == DetailPageStyle.Centered) 19.dp else 24.dp,
         )
@@ -33652,6 +33667,8 @@ private fun StreamDekDetailActions(
   showFavouriteAction: Boolean = false,
   isFavourite: Boolean = false,
   onToggleFavourite: () -> Unit = {},
+  canRestartMovie: Boolean = false,
+  onRestartMovie: () -> Unit = {},
 ) {
   val foreground = MaterialTheme.colorScheme.onBackground
   val background = MaterialTheme.colorScheme.background
@@ -33659,19 +33676,66 @@ private fun StreamDekDetailActions(
   val primaryContainer = if (lightMode) MaterialTheme.colorScheme.surface else foreground
   val primaryContent = if (lightMode) MaterialTheme.colorScheme.onSurface else background
   Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(actionSpacing), horizontalAlignment = Alignment.CenterHorizontally) {
+    // A part-watched movie's Resume button flips to Restart Movie: swipe it right, or tap the
+    // arrow at its end; swipe left or tap again to come back. Tapping the button plays whichever
+    // of the two it is currently showing.
+    var restartArmed by rememberSaveable(canRestartMovie, primaryPlayLabel) { mutableStateOf(false) }
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-      Button(
-        onClick = onPlay,
-        enabled = primaryPlayLabel != "Unreleased",
-        modifier = Modifier.weight(1f).height(50.dp),
-        shape = StreamDekRadius.pill,
-        colors = ButtonDefaults.buttonColors(containerColor = primaryContainer, contentColor = primaryContent),
-        elevation = ButtonDefaults.buttonElevation(defaultElevation = if (lightMode) 3.dp else 0.dp),
-        contentPadding = PaddingValues(horizontal = 20.dp),
+      Box(
+        modifier = Modifier
+          .weight(1f)
+          .height(50.dp)
+          .pointerInput(canRestartMovie) {
+            if (!canRestartMovie) return@pointerInput
+            var total = 0f
+            detectHorizontalDragGestures(
+              onDragStart = { total = 0f },
+              onDragEnd = {
+                if (total > 48.dp.toPx()) restartArmed = true
+                else if (total < -48.dp.toPx()) restartArmed = false
+              },
+            ) { change, dragAmount ->
+              total += dragAmount
+              change.consume()
+            }
+          },
       ) {
-        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(primaryPlayLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black)
+        Button(
+          onClick = { if (restartArmed) onRestartMovie() else onPlay() },
+          enabled = primaryPlayLabel != "Unreleased",
+          modifier = Modifier.fillMaxSize(),
+          shape = StreamDekRadius.pill,
+          colors = ButtonDefaults.buttonColors(containerColor = primaryContainer, contentColor = primaryContent),
+          elevation = ButtonDefaults.buttonElevation(defaultElevation = if (lightMode) 3.dp else 0.dp),
+          contentPadding = PaddingValues(horizontal = 20.dp),
+        ) {
+          Icon(
+            if (restartArmed) Icons.Rounded.Replay else Icons.Rounded.PlayArrow,
+            contentDescription = null,
+            modifier = Modifier.size(20.dp),
+          )
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(
+            if (restartArmed) stringResource(R.string.movie_restart) else primaryPlayLabel,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Black,
+          )
+        }
+        if (canRestartMovie) {
+          IconButton(
+            onClick = { restartArmed = !restartArmed },
+            modifier = Modifier.align(Alignment.CenterEnd).size(50.dp),
+          ) {
+            Icon(
+              if (restartArmed) Icons.AutoMirrored.Rounded.KeyboardArrowLeft else Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+              contentDescription = stringResource(
+                if (restartArmed) R.string.movie_show_resume else R.string.movie_show_restart,
+              ),
+              tint = primaryContent.copy(alpha = 0.72f),
+              modifier = Modifier.size(22.dp),
+            )
+          }
+        }
       }
       // Hidden as soon as an autoplay trailer is *intended*, not once it has actually started.
       // Gating on autoPlayTrailer alone meant this button appeared for the length of the start
