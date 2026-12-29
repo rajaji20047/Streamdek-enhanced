@@ -3,8 +3,6 @@
     <string name="action_restart_episode">Restart Episode</string>
     <string name="restart_episode_prompt">Start S%1$d E%2$d again from the beginning?</string>
     <string name="app_name" translatable="false">StreamDek</string>
-    <string name="settings_community_discord" translatable="false">Discord</string>
-    <string name="settings_community_telegram" translatable="false">Telegram</string>
     <string name="download_channel_name">Downloads</string>
     <string name="download_channel_description">Shows progress while StreamDek downloads a title for offline playback.</string>
     <string name="download_status_downloading_percent">Downloading — %1$d%%</string>
@@ -2217,7 +2215,6 @@
         <item quantity="one">%d row</item>
         <item quantity="other">%d rows</item>
     </plurals>
-    <string name="settings_community_kofi">Donate on Ko-fi</string>
     <string name="media_server_move_up">Move %1$s up</string>
     <string name="media_server_move_down">Move %1$s down</string>
     <string name="media_server_continue_location_title">Continue Watching Location</string>

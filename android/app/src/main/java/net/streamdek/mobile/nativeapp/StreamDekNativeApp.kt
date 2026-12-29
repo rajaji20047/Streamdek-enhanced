@@ -13260,7 +13260,6 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
 
   fun apiBaseUrl(): String = apiClient.apiBaseUrl
 
-  suspend fun loadCommunityLinks(): CommunityLinks = apiClient.fetchCommunityLinks()
 
   private fun cloudSyncAllowed(): Boolean {
     if (uiState.syncOnCellular) return true
@@ -25662,9 +25661,6 @@ private fun SettingsTab(
           SettingsNavRow("APP", Color(0xFF38BDF8), stringResource(R.string.settings_category_about), stringResource(R.string.settings_summary_version, BuildConfig.VERSION_NAME), onClick = { onRouteChange(SettingsRoute.About) })
         }
       }
-      item {
-        SettingsCommunityFooter(loadLinks = playerSettingsViewModel::loadCommunityLinks)
-      }
     } else {
       item { SettingsDetailHeader(route = route) }
       when (route) {
@@ -27639,57 +27635,6 @@ internal fun SettingsSubtitle(text: String, collapsedMaxLines: Int = 3) {
           .padding(horizontal = 3.dp, vertical = 2.dp),
       )
     }
-  }
-}
-
-/**
- * The links at the foot of Settings: the community on one line, centred, and the donation link
- * centred on a line of its own beneath it, so asking for support stays apart from the places to
- * talk.
- */
-@Composable
-private fun SettingsCommunityFooter(loadLinks: suspend () -> CommunityLinks) {
-  val context = LocalContext.current
-  var links by remember { mutableStateOf(CommunityLinks.DEFAULT) }
-  LaunchedEffect(Unit) {
-    // The built-in addresses render first; the service's current ones replace them when they land.
-    links = runCatching { loadLinks() }.getOrDefault(CommunityLinks.DEFAULT)
-  }
-  fun open(url: String) {
-    runCatching {
-      context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    }
-  }
-  Column(
-    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp),
-    horizontalAlignment = Alignment.CenterHorizontally,
-    verticalArrangement = Arrangement.spacedBy(4.dp),
-  ) {
-    Row(
-      horizontalArrangement = Arrangement.spacedBy(20.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Text(
-        stringResource(R.string.settings_community_discord),
-        style = MaterialTheme.typography.bodyMedium,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-        modifier = Modifier.clip(StreamDekRadius.controlShape).clickable { open(links.discord) }.padding(horizontal = 8.dp, vertical = 6.dp),
-      )
-      Text(
-        stringResource(R.string.settings_community_telegram),
-        style = MaterialTheme.typography.bodyMedium,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-        modifier = Modifier.clip(StreamDekRadius.controlShape).clickable { open(links.telegram) }.padding(horizontal = 8.dp, vertical = 6.dp),
-      )
-    }
-    Text(
-      stringResource(R.string.settings_community_kofi),
-      style = MaterialTheme.typography.bodyMedium,
-      color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
-      modifier = Modifier.clip(StreamDekRadius.controlShape).clickable { open(links.kofi) }.padding(horizontal = 8.dp, vertical = 6.dp),
-    )
   }
 }
 

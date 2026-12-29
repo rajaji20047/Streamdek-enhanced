@@ -807,18 +807,3 @@ data class PlayerSession(
   /** Allow audio to keep playing when screen is locked or app is in background. */
   val backgroundPlaybackEnabled: Boolean = false,
 )
-
-/** The community links shown at the foot of Settings; see StreamDekApiClient.fetchCommunityLinks. */
-data class CommunityLinks(
-  val discord: String,
-  val telegram: String,
-  val kofi: String,
-) {
-  companion object {
-    val DEFAULT = CommunityLinks(
-      discord = "https://discord.gg/nvAdf6dbGr",
-      telegram = "https://t.me/StreamDekApp",
-      kofi = "https://ko-fi.com/streamdek/goal?g=0",
-    )
-  }
-}
