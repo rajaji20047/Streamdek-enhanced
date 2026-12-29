@@ -1300,6 +1300,28 @@ class StreamDekApiClient(context: Context? = null) {
     }.onFailure { AdultContentFilter.applyPolicy(null, null) }
   }
 
+  /**
+   * The community links at the foot of Settings. The service can rotate them without an app
+   * update (official 2.2.15), so they are read from `/public/community-links` and the built-in
+   * addresses are only the fallback for when that read fails.
+   */
+  suspend fun fetchCommunityLinks(): CommunityLinks = withContext(Dispatchers.IO) {
+    cachedCommunityLinks?.let { return@withContext it }
+    val fetched = runCatching {
+      val response = execute(Request.Builder().url("$apiBaseUrl/public/community-links").build())
+      ensureOk(response, "Failed to load community links")
+      val json = response.json
+      CommunityLinks(
+        discord = json.optString("discord").ifBlank { CommunityLinks.DEFAULT.discord },
+        telegram = json.optString("telegram").ifBlank { CommunityLinks.DEFAULT.telegram },
+        kofi = json.optString("kofi").ifBlank { CommunityLinks.DEFAULT.kofi },
+      )
+    }.getOrNull()
+    (fetched ?: CommunityLinks.DEFAULT).also { cachedCommunityLinks = it }
+  }
+
+  @Volatile private var cachedCommunityLinks: CommunityLinks? = null
+
   suspend fun fetchCatalogManifest(): Result<List<CatalogDefinition>> = withContext(Dispatchers.IO) {
     cachedCatalogManifest?.takeIf { it.isFresh() }?.let { return@withContext Result.success(it.definitions) }
     runCatching {

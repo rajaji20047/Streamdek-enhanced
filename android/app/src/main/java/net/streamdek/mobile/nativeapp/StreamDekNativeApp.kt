@@ -12811,6 +12811,8 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
 
   fun apiBaseUrl(): String = apiClient.apiBaseUrl
 
+  suspend fun loadCommunityLinks(): CommunityLinks = apiClient.fetchCommunityLinks()
+
   private fun cloudSyncAllowed(): Boolean {
     if (uiState.syncOnCellular) return true
     val manager = getApplication<Application>().getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return true
@@ -23812,13 +23814,16 @@ internal fun LiquidGlassCard(
   accentColor: Color = LocalStreamDekThemeColors.current.accent,
   accentTinted: Boolean = true,
   contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+  // Settings sections stand out more against the dark page (official 2.2.15): a lighter plate
+  // at a higher alpha, only where asked for, so other cards keep their quieter glass.
+  strongerDark: Boolean = false,
   content: @Composable ColumnScope.() -> Unit,
 ) {
   val lightSurface = MaterialTheme.colorScheme.background.luminance() > 0.5f
-  val baseColor = if (lightSurface) Color(0xFFF7F8FA) else Color(0xFF0C0E14)
-  val baseAlpha = if (lightSurface) 0.65f else 0.40f
-  val tint = if (accentTinted) accentColor.copy(alpha = if (lightSurface) 0.08f else 0.06f) else baseColor.copy(alpha = baseAlpha)
-  val fallback = baseColor.copy(alpha = if (lightSurface) 0.82f else 0.70f)
+  val baseColor = if (lightSurface) Color(0xFFF7F8FA) else if (strongerDark) Color(0xFF161A26) else Color(0xFF0C0E14)
+  val baseAlpha = if (lightSurface) 0.65f else if (strongerDark) 0.62f else 0.40f
+  val tint = if (accentTinted) accentColor.copy(alpha = if (lightSurface) 0.08f else if (strongerDark) 0.10f else 0.06f) else baseColor.copy(alpha = baseAlpha)
+  val fallback = baseColor.copy(alpha = if (lightSurface) 0.82f else if (strongerDark) 0.86f else 0.70f)
 
   Box(
     modifier = modifier
@@ -23916,6 +23921,7 @@ internal fun SettingsSection(title: String, content: @Composable ColumnScope.() 
     LiquidGlassCard(
       shape = StreamDekRadius.panelShape,
       contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+      strongerDark = true,
       content = content,
     )
   }
@@ -24804,6 +24810,9 @@ private fun SettingsTab(
         SettingsSection(stringResource(R.string.settings_category_about)) {
           SettingsNavRow("APP", Color(0xFF38BDF8), stringResource(R.string.settings_category_about), stringResource(R.string.settings_summary_version, BuildConfig.VERSION_NAME), onClick = { onRouteChange(SettingsRoute.About) })
         }
+      }
+      item {
+        SettingsCommunityFooter(loadLinks = playerSettingsViewModel::loadCommunityLinks)
       }
     } else {
       item { SettingsDetailHeader(route = route) }
@@ -26708,7 +26717,50 @@ private const val KOFI_URL = "https://ko-fi.com/streamdek/goal?g=0"
  * talk.
  */
 @Composable
-private fun SettingsCommunityFooter() {}
+private fun SettingsCommunityFooter(loadLinks: suspend () -> CommunityLinks) {
+  val context = LocalContext.current
+  var links by remember { mutableStateOf(CommunityLinks.DEFAULT) }
+  LaunchedEffect(Unit) {
+    // The built-in addresses render first; the service's current ones replace them when they land.
+    links = runCatching { loadLinks() }.getOrDefault(CommunityLinks.DEFAULT)
+  }
+  fun open(url: String) {
+    runCatching {
+      context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+  }
+  Column(
+    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    Row(
+      horizontalArrangement = Arrangement.spacedBy(20.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        stringResource(R.string.settings_community_discord),
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+        modifier = Modifier.clip(StreamDekRadius.controlShape).clickable { open(links.discord) }.padding(horizontal = 8.dp, vertical = 6.dp),
+      )
+      Text(
+        stringResource(R.string.settings_community_telegram),
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+        modifier = Modifier.clip(StreamDekRadius.controlShape).clickable { open(links.telegram) }.padding(horizontal = 8.dp, vertical = 6.dp),
+      )
+    }
+    Text(
+      stringResource(R.string.settings_community_kofi),
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+      modifier = Modifier.clip(StreamDekRadius.controlShape).clickable { open(links.kofi) }.padding(horizontal = 8.dp, vertical = 6.dp),
+    )
+  }
+}
 
 @Composable
 internal fun SettingsNavRow(icon: String, iconColor: Color, title: String, subtitle: String, value: String? = null, onClick: () -> Unit) {

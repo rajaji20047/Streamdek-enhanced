@@ -21,12 +21,12 @@ internal fun settingsRouteKeywords(route: SettingsRoute): String = when (route) 
   SettingsRoute.Subtitles -> "subtitle subtitles caption captions language languages preferred secondary forced show only addon loading source position style " +
     "appearance size colour color outline bold timing delay sync synchronisation synchronization offset early late"
   SettingsRoute.Audio -> "audio sound language languages spoken dub dubbed preferred secondary delay sync synchronisation synchronization " +
-    "lip sync lag latency bluetooth headphones soundbar speakers offset early late"
+    "lip sync lag latency bluetooth headphones soundbar speakers offset early late dialogue dialog equaliser equalizer enhancement boost voice"
   SettingsRoute.Streams -> "streams stream results source quality resolution 4k 1080p size limit filter badges labels " +
     "formatting remember last source list"
   SettingsRoute.Downloads -> "download downloads offline saved save storage remove delete watch offline"
   SettingsRoute.Appearance -> "appearance language theme colour color dark light mode header navigation labels collapse scroll scrolling behaviour behavior font motion animation animations speed transitions reduce reduced cinematic visual effects glass blur transparency performance battery"
-  SettingsRoute.HomeScreen -> "streamdek fuse media hub unified live vod home screen rows spotlight hero synopsis continue watching streaming networks network cards branded logo ambient glow background " +
+  SettingsRoute.HomeScreen -> "streamdek fuse media hub unified live vod home screen rows spotlight hero hard edge synopsis continue watching streaming networks network cards branded logo ambient glow background trailer trailers quality " +
     "layout density relaxed compact spacing card size smaller bigger tighter fit more new episodes row hide show wide cards notifications reminders upcoming before release"
   SettingsRoute.HomeLayout -> "layout rows reorder drag order arrange home catalog sections which rows mode by source mixed group interleave"
   SettingsRoute.TitlePages -> "title detail page style layout trailer autoplay season tabs episode artwork blur spoiler ratings trailer cache clear schedule stale"
