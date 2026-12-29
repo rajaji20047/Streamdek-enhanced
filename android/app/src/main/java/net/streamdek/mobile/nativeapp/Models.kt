@@ -458,6 +458,7 @@ data class CloudPlaybackPreferences(
   val showStreamsList: Boolean? = null,
   val rememberLastSource: Boolean? = null,
   val skipShortSources: Boolean? = null,
+  val showContentAdvisories: Boolean? = null,
   val preferMediaServerSource: Boolean? = null,
   val mediaServerProvidersWithOtherSources: List<String>? = null,
   val blurUnwatchedEpisodes: Boolean? = null,
@@ -689,6 +690,10 @@ data class PlayerSession(
   val retainedUrlUsed: Boolean = false,
   /** Skip movie/episode sources under three minutes; see the Streams setting. */
   val skipShortSources: Boolean = true,
+  /** Briefly show the content advisory overlay when playback starts. */
+  val showContentAdvisories: Boolean = true,
+  /** Age rating for the advisory overlay, when the metadata service knows one. */
+  val certification: String? = null,
   val currentStream: AddonStream? = null,
   val imdbId: String? = null,
   val tmdbId: Int? = null,

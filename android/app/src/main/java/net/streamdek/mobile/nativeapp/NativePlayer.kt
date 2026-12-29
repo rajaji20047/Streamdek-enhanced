@@ -5026,6 +5026,100 @@ private fun BoxScope.PlayerOverlays(
   var handoffError by source.handoffError
   var adjustmentKind by adjustmentKindState
   var adjustmentLevel by adjustmentLevelState
+  // Content advisory: the age rating and parents-guide warnings, briefly when the title
+  // starts. Fetched as the player opens so it is ready with the first frame; shown once per
+  // source, and never for live channels.
+  val advisoryContext = LocalContext.current
+  var advisoryWarnings by remember(session.imdbId) { mutableStateOf<List<AdvisoryWarning>>(emptyList()) }
+  var advisoryDone by remember(session.imdbId, session.url) { mutableStateOf(false) }
+  LaunchedEffect(session.imdbId, session.showContentAdvisories) {
+    if (session.showContentAdvisories && !session.isLive) {
+      advisoryWarnings = fetchContentAdvisories(session.imdbId, advisoryContext)
+    }
+  }
+  val advisoryVisible = session.showContentAdvisories && !session.isLive && !advisoryDone &&
+    duration > 0.0 && (advisoryWarnings.isNotEmpty() || !session.certification.isNullOrBlank())
+  LaunchedEffect(advisoryVisible) {
+    if (advisoryVisible) {
+      delay(7_000)
+      advisoryDone = true
+    }
+  }
+  AnimatedVisibility(
+    visible = advisoryVisible,
+    modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(20.dp).zIndex(18f),
+    enter = fadeIn(animationSpec = tween(300)),
+    exit = fadeOut(animationSpec = tween(500)),
+  ) {
+    Surface(
+      color = Color.Transparent,
+      shape = StreamDekRadius.panelShape,
+      modifier = Modifier.playerGlass(
+        shape = StreamDekRadius.panelShape,
+        role = PlayerGlassRole.Panel,
+        borderAlpha = 0.14f,
+        baseColor = Color(0xD9161A23),
+        borderWidth = 1.dp,
+      ),
+    ) {
+      Column(
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            stringResource(
+              if (session.mediaType == "tv" || session.mediaType == "series") R.string.player_series_advisory
+              else R.string.player_opening_advisory,
+            ),
+            color = Color.White,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Black,
+          )
+          session.certification?.takeIf { it.isNotBlank() }?.let { certification ->
+            Text(
+              if (session.mediaType == "tv" || session.mediaType == "series") {
+                stringResource(R.string.player_advisory_series_rating, certification)
+              } else {
+                certification
+              },
+              color = Color.White.copy(alpha = 0.88f),
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier
+                .clip(StreamDekRadius.controlShape)
+                .background(Color.White.copy(alpha = 0.16f))
+                .padding(horizontal = 7.dp, vertical = 2.dp),
+            )
+          }
+        }
+        advisoryWarnings.forEach { warning ->
+          Text(
+            stringResource(
+              when (warning.category) {
+                "SEXUAL_CONTENT" -> R.string.player_advisory_sex_and_nudity
+                "VIOLENCE" -> R.string.player_advisory_violence
+                "PROFANITY" -> R.string.player_advisory_profanity
+                "ALCOHOL_DRUGS" -> R.string.player_advisory_substance_use
+                else -> R.string.player_advisory_frightening
+              },
+            ) + " · " + stringResource(
+              when (warning.severity) {
+                "severe" -> R.string.player_advisory_severe
+                "moderate" -> R.string.player_advisory_moderate
+                else -> R.string.player_advisory_mild
+              },
+            ),
+            color = Color.White.copy(alpha = 0.82f),
+            fontSize = 12.5.sp,
+          )
+        }
+      }
+    }
+  }
   // Hold-to-speed indicator. Sits above the video so the viewer can see why it sped up, and
   // disappears the instant the finger lifts.
   AnimatedVisibility(
