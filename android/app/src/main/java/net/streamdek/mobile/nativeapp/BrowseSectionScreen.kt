@@ -36,6 +36,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -73,6 +74,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -81,6 +83,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -99,6 +102,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.streamdek.mobile.R
+import coil.imageLoader
+import coil.request.ImageRequest
 
 private enum class BrowseItemKind(
   @PluralsRes val countRes: Int,
@@ -313,7 +318,9 @@ internal fun BrowseSectionScreen(row: HomeRow, loadedItems: List<MediaItem>, ret
   // Inside a category, back steps up to the category list rather than leaving the page.
   BackHandler(onBack = { if (selectedCategory != null) selectedCategory = null else onBack() })
 
-  val gridState = rememberLazyGridState()
+  // Saveable, so leaving for a title and coming back restores the exact scroll place instead
+  // of rebuilding the grid at the top of a list that may be hundreds of titles long.
+  val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
   // Match Library's 96dp collapse by absolute position: reversing direction mid-list
   // keeps media-server headers compact, including after returning from a title.
   val browseCollapseDistance = with(LocalDensity.current) { 96.dp.toPx() }
@@ -359,6 +366,34 @@ internal fun BrowseSectionScreen(row: HomeRow, loadedItems: List<MediaItem>, ret
       val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
       filteredItems.isNotEmpty() && lastVisible >= filteredItems.size - 6
     }
+  }
+  // Artwork prefetch: enqueue the next rows' posters into Coil at the cards' own cache keys so
+  // a fast scroll through a long list meets decoded pictures, not placeholders. Bounded (four
+  // rows ahead) and de-duplicated per visit.
+  val browseContext = LocalContext.current
+  val browsePrefetched = remember(row.id) { mutableSetOf<String>() }
+  LaunchedEffect(gridState, filteredItems) {
+    snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
+      .collect { lastVisible ->
+        val last = lastVisible ?: return@collect
+        val start = (last + 7).coerceAtMost(filteredItems.size)
+        val end = (start + 12).coerceAtMost(filteredItems.size)
+        for (i in start until end) {
+          val item = filteredItems.getOrNull(i) ?: continue
+          val url = item.poster?.takeIf { it.isNotBlank() }
+            ?: item.backdrop?.takeIf { it.isNotBlank() }
+            ?: continue
+          if (browsePrefetched.add(url)) {
+            browseContext.imageLoader.enqueue(
+              ImageRequest.Builder(browseContext)
+                .data(url)
+                .memoryCacheKey(url)
+                .diskCacheKey(url)
+                .build(),
+            )
+          }
+        }
+      }
   }
   // Shared by the scroll-driven auto-page below and the category screen's explicit footer button.
   suspend fun fetchNextPage() {

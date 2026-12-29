@@ -821,6 +821,7 @@ internal enum class SettingsRoute(@StringRes val titleRes: Int, @StringRes val s
   Audio(R.string.settings_dest_audio, R.string.settings_route_audio_subtitle),
   Streams(R.string.settings_dest_streams, R.string.settings_route_streams_subtitle),
   StreamFiltering(R.string.stream_filter_title, R.string.stream_filter_settings_description),
+  Trailers(R.string.settings_dest_trailers, R.string.settings_route_trailers_subtitle),
   Downloads(R.string.settings_m_downloads, R.string.settings_route_downloads_subtitle),
   // Sources — where titles and streams come from. Peer-to-peer sits last as the advanced one.
   /** All personal media servers in one place — Plex, Jellyfin and Emby, each on its own row. */
@@ -1218,12 +1219,20 @@ private data class AppearanceUiSettings(
   val mediaServerProvidersWithOtherSources: Set<String> = emptySet(),
   /** Plex, Jellyfin and Emby Direct Play, then Direct Stream, ahead of add-ons; see rankedStreams. Off by default. */
   val preferMediaServerSource: Boolean = false,
-  val heroTrailerAutoplay: Boolean = false,
-  val heroTrailerWifiOnly: Boolean = false,
+  val heroTrailerAutoplay: Boolean = true,
+  val heroTrailerWifiOnly: Boolean = true,
+  /** Home spotlight trailers. */
+  val heroTrailersEnabled: Boolean = true,
+  /** Which trailer source is tried first: "TMDB" or "KinoCheck". */
+  val trailerSourceOrder: String = "TMDB",
+  /** How bright hero and title-page trailers stay, 40–100. */
+  val trailerBrightness: Int = 100,
+  /** Opening a title whose hero trailer is playing continues it on the title page. */
+  val continueTrailerInDetails: Boolean = true,
   // 2160p by default: the resolver gates format selection on this value, so a lower default
   // silently discards the 4K renditions YouTube publishes for some trailers. The adaptive picker
   // takes the tallest rendition at or under it, so this is a ceiling rather than a demand.
-  val heroTrailerResolution: Int = 1080,
+  val heroTrailerResolution: Int = 2160,
   /**
    * How long a title page is left alone before its trailer starts, in seconds.
    *
@@ -1238,7 +1247,7 @@ private data class AppearanceUiSettings(
    * how the viewer wants trailers to sound from then on — it used to be forgotten the moment the
    * page closed, so every title had to be unmuted again by hand.
    */
-  val heroTrailerMuted: Boolean = true,
+  val heroTrailerMuted: Boolean = false,
   /** Off by default, matching the TV app: the spotlight reads better as artwork and title alone. */
   val showHeroSynopsis: Boolean = false,
   /**
@@ -1678,6 +1687,10 @@ private data class AppUiState(
   val mediaServerProvidersWithOtherSources: Set<String> get() = appearanceSettings.mediaServerProvidersWithOtherSources
   val preferMediaServerSource: Boolean get() = appearanceSettings.preferMediaServerSource
   val heroTrailerAutoplay: Boolean get() = appearanceSettings.heroTrailerAutoplay
+  val heroTrailersEnabled: Boolean get() = appearanceSettings.heroTrailersEnabled
+  val trailerSourceOrder: String get() = appearanceSettings.trailerSourceOrder
+  val trailerBrightness: Int get() = appearanceSettings.trailerBrightness
+  val continueTrailerInDetails: Boolean get() = appearanceSettings.continueTrailerInDetails
   val heroTrailerWifiOnly: Boolean get() = appearanceSettings.heroTrailerWifiOnly
   val heroTrailerResolution: Int get() = appearanceSettings.heroTrailerResolution
   val heroTrailerDelaySeconds: Int get() = appearanceSettings.heroTrailerDelaySeconds
@@ -2460,12 +2473,16 @@ private class AppSettingsStore(
       showStreamsList = profilePrefs.getBoolean("show_streams_list", true),
       mediaServerProvidersWithOtherSources = profilePrefs.getStringSet("media_server_providers_with_other_sources", emptySet()) ?: emptySet(),
       preferMediaServerSource = profilePrefs.getBoolean("prefer_media_server_source", false),
-      heroTrailerAutoplay = profilePrefs.getBoolean("hero_trailer_autoplay", false),
-      heroTrailerWifiOnly = profilePrefs.getBoolean("hero_trailer_wifi_only", false),
-      heroTrailerResolution = profilePrefs.getInt("hero_trailer_resolution", 1080).coerceIn(360, 2160),
+      heroTrailerAutoplay = profilePrefs.getBoolean("hero_trailer_autoplay", true),
+      heroTrailerWifiOnly = profilePrefs.getBoolean("hero_trailer_wifi_only", true),
+      heroTrailersEnabled = profilePrefs.getBoolean("hero_trailers_enabled", true),
+      trailerSourceOrder = profilePrefs.getString("trailer_source_order", "TMDB") ?: "TMDB",
+      trailerBrightness = profilePrefs.getInt("trailer_brightness", 100).coerceIn(40, 100),
+      continueTrailerInDetails = profilePrefs.getBoolean("continue_trailer_in_details", true),
+      heroTrailerResolution = profilePrefs.getInt("hero_trailer_resolution", 2160).coerceIn(360, 2160),
       heroTrailerDelaySeconds = profilePrefs.getInt("hero_trailer_delay_seconds", DEFAULT_TRAILER_DELAY_SECONDS)
       .coerceIn(0, MAX_TRAILER_DELAY_SECONDS),
-      heroTrailerMuted = profilePrefs.getBoolean("hero_trailer_muted", true),
+      heroTrailerMuted = profilePrefs.getBoolean("hero_trailer_muted", false),
       showHeroSynopsis = profilePrefs.getBoolean("show_hero_synopsis", false),
       heroHardEdge = profilePrefs.getBoolean("hero_hard_edge", true),
       continueWatchingStyle = runCatching { ContinueWatchingStyle.valueOf(profilePrefs.getString("continue_watching_style", ContinueWatchingStyle.Mini.name) ?: ContinueWatchingStyle.Mini.name) }.getOrDefault(ContinueWatchingStyle.Mini),
@@ -2582,6 +2599,10 @@ private class AppSettingsStore(
   fun saveMediaServerProvidersWithOtherSources(value: Set<String>) { profilePrefs.edit().putStringSet("media_server_providers_with_other_sources", value).apply() }
   fun savePreferMediaServerSource(value: Boolean) { profilePrefs.edit().putBoolean("prefer_media_server_source", value).apply() }
   fun saveHeroTrailerAutoplay(value: Boolean) { profilePrefs.edit().putBoolean("hero_trailer_autoplay", value).apply() }
+  fun saveHeroTrailersEnabled(value: Boolean) { profilePrefs.edit().putBoolean("hero_trailers_enabled", value).apply() }
+  fun saveTrailerSourceOrder(value: String) { profilePrefs.edit().putString("trailer_source_order", value).apply() }
+  fun saveTrailerBrightness(value: Int) { profilePrefs.edit().putInt("trailer_brightness", value.coerceIn(40, 100)).apply() }
+  fun saveContinueTrailerInDetails(value: Boolean) { profilePrefs.edit().putBoolean("continue_trailer_in_details", value).apply() }
   fun saveHeroTrailerWifiOnly(value: Boolean) { profilePrefs.edit().putBoolean("hero_trailer_wifi_only", value).apply() }
   fun saveHeroTrailerResolution(value: Int) { profilePrefs.edit().putInt("hero_trailer_resolution", value.coerceIn(360, 2160)).apply() }
   fun saveHeroTrailerDelaySeconds(value: Int) { profilePrefs.edit().putInt("hero_trailer_delay_seconds", value.coerceIn(0, MAX_TRAILER_DELAY_SECONDS)).apply() }
@@ -3518,7 +3539,7 @@ private fun <V> boundedDetailCache(capacity: Int = 48): MutableMap<String, V> =
  * The ceiling is a product decision: past about five seconds the viewer has finished with the page
  * and the trailer lands as an interruption rather than as the next thing.
  */
-const val DEFAULT_TRAILER_DELAY_SECONDS = 3
+const val DEFAULT_TRAILER_DELAY_SECONDS = 0
 /** How often a foregrounded app asks whether the plugin document moved somewhere else. */
 /** How often the app asks whether the account's plugins or settings have changed elsewhere. */
 private const val ACCOUNT_WATCH_INTERVAL_MS = 15_000L
@@ -11645,6 +11666,10 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     seasonTabStyle?.let(appSettingsStore::saveSeasonTabStyle)
     episodeLayout?.let(appSettingsStore::saveEpisodeLayout)
     preferences.heroTrailerAutoplay?.let(appSettingsStore::saveHeroTrailerAutoplay)
+    preferences.heroTrailersEnabled?.let(appSettingsStore::saveHeroTrailersEnabled)
+    preferences.trailerSourceOrder?.let(appSettingsStore::saveTrailerSourceOrder)
+    preferences.trailerBrightness?.let(appSettingsStore::saveTrailerBrightness)
+    preferences.continueTrailerInDetails?.let(appSettingsStore::saveContinueTrailerInDetails)
     preferences.heroTrailerWifiOnly?.let(appSettingsStore::saveHeroTrailerWifiOnly)
     preferences.heroTrailerResolution?.let(appSettingsStore::saveHeroTrailerResolution)
     preferences.heroTrailerDelaySeconds?.let(appSettingsStore::saveHeroTrailerDelaySeconds)
@@ -11798,6 +11823,10 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         seasonTabStyle = seasonTabStyle ?: uiState.seasonTabStyle,
         episodeLayout = episodeLayout ?: uiState.episodeLayout,
         heroTrailerAutoplay = preferences.heroTrailerAutoplay ?: uiState.heroTrailerAutoplay,
+        heroTrailersEnabled = preferences.heroTrailersEnabled ?: uiState.heroTrailersEnabled,
+        trailerSourceOrder = preferences.trailerSourceOrder ?: uiState.trailerSourceOrder,
+        trailerBrightness = preferences.trailerBrightness?.coerceIn(40, 100) ?: uiState.trailerBrightness,
+        continueTrailerInDetails = preferences.continueTrailerInDetails ?: uiState.continueTrailerInDetails,
         heroTrailerWifiOnly = preferences.heroTrailerWifiOnly ?: uiState.heroTrailerWifiOnly,
         heroTrailerResolution = preferences.heroTrailerResolution?.coerceIn(360, 2160) ?: uiState.heroTrailerResolution,
         detailBackgroundMode = preferences.detailBackgroundMode?.let { mode -> runCatching { BackgroundMode.valueOf(mode) }.getOrNull() } ?: uiState.detailBackgroundMode,
@@ -13090,6 +13119,10 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       seasonTabStyle = uiState.seasonTabStyle.name,
       episodeLayout = uiState.episodeLayout.name,
       heroTrailerAutoplay = uiState.heroTrailerAutoplay,
+      heroTrailersEnabled = uiState.heroTrailersEnabled,
+      trailerSourceOrder = uiState.trailerSourceOrder,
+      trailerBrightness = uiState.trailerBrightness,
+      continueTrailerInDetails = uiState.continueTrailerInDetails,
       heroTrailerWifiOnly = uiState.heroTrailerWifiOnly,
       heroTrailerResolution = uiState.heroTrailerResolution,
       heroTrailerDelaySeconds = uiState.heroTrailerDelaySeconds,
@@ -13330,6 +13363,10 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
     syncCloudPreferences()
   }
   fun setHeroTrailerAutoplay(value: Boolean) { appSettingsStore.saveHeroTrailerAutoplay(value); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(heroTrailerAutoplay = value)); syncCloudPreferences() }
+  fun setHeroTrailersEnabled(value: Boolean) { appSettingsStore.saveHeroTrailersEnabled(value); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(heroTrailersEnabled = value)); syncCloudPreferences() }
+  fun setTrailerSourceOrder(value: String) { appSettingsStore.saveTrailerSourceOrder(value); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(trailerSourceOrder = value)); syncCloudPreferences() }
+  fun setTrailerBrightness(value: Int) { val clamped = value.coerceIn(40, 100); appSettingsStore.saveTrailerBrightness(clamped); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(trailerBrightness = clamped)); syncCloudPreferences() }
+  fun setContinueTrailerInDetails(value: Boolean) { appSettingsStore.saveContinueTrailerInDetails(value); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(continueTrailerInDetails = value)); syncCloudPreferences() }
   fun setHeroTrailerWifiOnly(value: Boolean) { appSettingsStore.saveHeroTrailerWifiOnly(value); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(heroTrailerWifiOnly = value)); syncCloudPreferences() }
   fun setHeroTrailerResolution(value: Int) { appSettingsStore.saveHeroTrailerResolution(value); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(heroTrailerResolution = value)); syncCloudPreferences() }
   fun setHeroTrailerDelaySeconds(value: Int) {
@@ -18047,7 +18084,7 @@ private fun MainScene(
             ) {
               when (tab) {
                 MainTab.Home -> browseStateHolder.SaveableStateProvider("tab_home") {
-              HomeTab(uiState = uiState, scrollToTopSignal = homeScrollToTopSignal, onReload = { viewModel.loadHome(force = true) }, onOpen = { item -> if (item.type == "network") viewModel.setNetworkBrowseItem(item) else { openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) } }, onPlayContinueWatching = { item -> if (!viewModel.resumeContinueWatching(item, onUnavailable = { openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) })) { openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) } }, onViewAll = { row -> if (row.id == MEDIA_HUB_ROW_ID) viewModel.setMediaHubOpen(true) else if (row.id == "continue") selectedTab = if (combinedLibraryVisible) MainTab.Library else MainTab.Continue else if (row.id == "watchlist") selectedTab = if (combinedLibraryVisible) MainTab.Library else MainTab.Watchlist else viewModel.setBrowseRow(when (row.id) { "m3u_playlists_live" -> row.copy(items = uiState.m3uChannels); "m3u_playlists_vod" -> row.copy(items = uiState.m3uVodItems); else -> fullSectionRow(uiState, row) }) }, onToggleWatchlist = viewModel::toggleWatchlist, onMarkWatched = viewModel::markWatched, onMarkEarlierEpisodesWatched = viewModel::markEarlierEpisodesWatched, onRestartFromBeginning = { item -> viewModel.restartFromBeginning(item); openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) }, onRemoveFromContinueWatching = viewModel::removeFromContinueWatching, onResolveHeroTitleLogos = viewModel::resolveHomeHeroTitleLogos, onResolveAddonRatings = viewModel::resolveAddonCatalogRatings, onToggleFavourite = viewModel::toggleFavouriteChannel, onEnableAddon = { addon -> viewModel.toggleAddon(addon, true) }, onOpenAddons = { viewModel.clearBrowseNavigation(); if (selectedTab != MainTab.Settings) previousTab = selectedTab; selectedTab = MainTab.Settings; settingsStackRaw = SettingsRoute.Addons.name }, handoffDevices = uiState.handoffDevices, onRefreshHandoffDevices = viewModel::refreshHandoffDevices, onHandoffLive = viewModel::handoffLiveChannel, onHandoffContinueWatching = viewModel::handoffContinueWatching)
+              HomeTab(uiState = uiState, scrollToTopSignal = homeScrollToTopSignal, onReload = { viewModel.loadHome(force = true) }, onOpen = { item -> if (item.type == "network") viewModel.setNetworkBrowseItem(item) else { openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) } }, onPlayContinueWatching = { item -> if (!viewModel.resumeContinueWatching(item, onUnavailable = { openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) })) { openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) } }, onViewAll = { row -> if (row.id == MEDIA_HUB_ROW_ID) viewModel.setMediaHubOpen(true) else if (row.id == "continue") selectedTab = if (combinedLibraryVisible) MainTab.Library else MainTab.Continue else if (row.id == "watchlist") selectedTab = if (combinedLibraryVisible) MainTab.Library else MainTab.Watchlist else viewModel.setBrowseRow(when (row.id) { "m3u_playlists_live" -> row.copy(items = uiState.m3uChannels); "m3u_playlists_vod" -> row.copy(items = uiState.m3uVodItems); else -> fullSectionRow(uiState, row) }) }, onToggleWatchlist = viewModel::toggleWatchlist, onMarkWatched = viewModel::markWatched, onMarkEarlierEpisodesWatched = viewModel::markEarlierEpisodesWatched, onRestartFromBeginning = { item -> viewModel.restartFromBeginning(item); openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) }, onRemoveFromContinueWatching = viewModel::removeFromContinueWatching, onResolveHeroTitleLogos = viewModel::resolveHomeHeroTitleLogos, onResolveAddonRatings = viewModel::resolveAddonCatalogRatings, onToggleFavourite = viewModel::toggleFavouriteChannel, onEnableAddon = { addon -> viewModel.toggleAddon(addon, true) }, onOpenAddons = { viewModel.clearBrowseNavigation(); if (selectedTab != MainTab.Settings) previousTab = selectedTab; selectedTab = MainTab.Settings; settingsStackRaw = SettingsRoute.Addons.name }, handoffDevices = uiState.handoffDevices, onRefreshHandoffDevices = viewModel::refreshHandoffDevices, onHandoffLive = viewModel::handoffLiveChannel, onHandoffContinueWatching = viewModel::handoffContinueWatching, onTrailerMutedChange = viewModel::setHeroTrailerMuted)
             }
             MainTab.Search -> browseStateHolder.SaveableStateProvider("tab_search") {
               SearchTab(uiState = uiState, ownerKey = watchedOwnerKey(uiState.session, uiState.activeProfileId), onSearch = viewModel::search, onOpen = { item -> openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) }, onToggleWatchlist = viewModel::toggleWatchlist, onMarkWatched = viewModel::markWatched)
@@ -18565,7 +18602,7 @@ private fun mixedHeroItems(sections: List<MediaSection>, continueWatching: List<
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () -> Unit, onOpen: (MediaItem) -> Unit, onPlayContinueWatching: (MediaItem) -> Unit, onViewAll: (HomeRow) -> Unit, onToggleWatchlist: (MediaItem) -> Unit, onMarkWatched: (MediaItem) -> Unit, onMarkEarlierEpisodesWatched: (MediaItem) -> Unit, onRestartFromBeginning: (MediaItem) -> Unit, onRemoveFromContinueWatching: (MediaItem) -> Unit = {}, onResolveHeroTitleLogos: (List<MediaItem>) -> Unit, onResolveAddonRatings: (List<MediaItem>) -> Unit = {}, onToggleFavourite: (MediaItem) -> Unit = {}, onEnableAddon: (InstalledAddon) -> Unit = {}, onOpenAddons: () -> Unit = {}, handoffDevices: List<LinkedTvDevice> = emptyList(), onRefreshHandoffDevices: () -> Unit = {}, onHandoffLive: suspend (MediaItem, LinkedTvDevice) -> Result<PlaybackHandoffReceipt> = { _, _ -> Result.failure(IllegalStateException("Handoff is unavailable.")) }, onHandoffContinueWatching: suspend (MediaItem, LinkedTvDevice) -> Result<PlaybackHandoffReceipt> = { _, _ -> Result.failure(IllegalStateException("Handoff is unavailable.")) }) {
+private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () -> Unit, onOpen: (MediaItem) -> Unit, onPlayContinueWatching: (MediaItem) -> Unit, onViewAll: (HomeRow) -> Unit, onToggleWatchlist: (MediaItem) -> Unit, onMarkWatched: (MediaItem) -> Unit, onMarkEarlierEpisodesWatched: (MediaItem) -> Unit, onRestartFromBeginning: (MediaItem) -> Unit, onRemoveFromContinueWatching: (MediaItem) -> Unit = {}, onResolveHeroTitleLogos: (List<MediaItem>) -> Unit, onResolveAddonRatings: (List<MediaItem>) -> Unit = {}, onToggleFavourite: (MediaItem) -> Unit = {}, onEnableAddon: (InstalledAddon) -> Unit = {}, onOpenAddons: () -> Unit = {}, handoffDevices: List<LinkedTvDevice> = emptyList(), onRefreshHandoffDevices: () -> Unit = {}, onHandoffLive: suspend (MediaItem, LinkedTvDevice) -> Result<PlaybackHandoffReceipt> = { _, _ -> Result.failure(IllegalStateException("Handoff is unavailable.")) }, onHandoffContinueWatching: suspend (MediaItem, LinkedTvDevice) -> Result<PlaybackHandoffReceipt> = { _, _ -> Result.failure(IllegalStateException("Handoff is unavailable.")) }, onTrailerMutedChange: (Boolean) -> Unit = {}) {
   val continueWatching = remember(uiState.traktContinueWatching, uiState.localContinueWatching, uiState.nextUpItems, uiState.playbackProgressRecords, uiState.favouriteChannels, uiState.m3uChannels, uiState.mediaServerContinueInStreamDek) { combinedContinueWatching(uiState) }
   val expectsCatalogRows = remember(uiState.homeCatalogRows) { uiState.homeCatalogRows.any { it.enabled } }
   if (uiState.homeLoading && uiState.homeSections.isEmpty() && (expectsCatalogRows || continueWatching.isEmpty())) {
@@ -18643,8 +18680,12 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
     }
   }
 
-  LaunchedEffect(heroItems.size, pagerState.settledPage, heroAtTop) {
+  var heroTrailerPlaying by remember { mutableStateOf(false) }
+  LaunchedEffect(heroItems.size, pagerState.settledPage, heroAtTop, heroTrailerPlaying) {
     if (heroItems.size <= 1) return@LaunchedEffect
+    // A playing hero trailer holds the carousel: the page turns when the trailer ends or fails,
+    // not underneath it. The effect restarts on that change and the usual wait runs from there.
+    if (heroTrailerPlaying) return@LaunchedEffect
     if (!heroAtTop) {
       // LazyColumn can dispose the HorizontalPager while an automatic or dot-selected animation is
       // between pages. PagerState survives that disposal, including its fractional offset, which
@@ -18894,6 +18935,16 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
             watchlistItems = uiState.mergedWatchlist,
             showSynopsis = uiState.showHeroSynopsis,
             hardEdge = uiState.heroHardEdge,
+            heroAtTop = heroAtTop,
+            trailerEnabled = uiState.heroTrailersEnabled && uiState.heroTrailerAutoplay,
+            trailerWifiOnly = uiState.heroTrailerWifiOnly,
+            trailerResolution = uiState.heroTrailerResolution,
+            trailerDelaySeconds = uiState.heroTrailerDelaySeconds,
+            trailerMuted = uiState.heroTrailerMuted,
+            onTrailerMutedChange = onTrailerMutedChange,
+            trailerSourceOrder = uiState.trailerSourceOrder,
+            trailerBrightness = uiState.trailerBrightness,
+            onTrailerPlayingChange = { heroTrailerPlaying = it },
             scrollOffset = { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else 0 },
             modifier = Modifier.fillMaxWidth(),
           )
@@ -19330,6 +19381,16 @@ private fun HomeHeroCarousel(
   watchlistItems: List<MediaItem> = emptyList(),
   showSynopsis: Boolean,
   hardEdge: Boolean = true,
+  heroAtTop: Boolean = true,
+  trailerEnabled: Boolean = false,
+  trailerWifiOnly: Boolean = true,
+  trailerResolution: Int = 2160,
+  trailerDelaySeconds: Int = 0,
+  trailerMuted: Boolean = false,
+  onTrailerMutedChange: (Boolean) -> Unit = {},
+  trailerSourceOrder: String = "TMDB",
+  trailerBrightness: Int = 100,
+  onTrailerPlayingChange: (Boolean) -> Unit = {},
   scrollOffset: () -> Int,
   modifier: Modifier = Modifier,
 ) {
@@ -19364,11 +19425,77 @@ private fun HomeHeroCarousel(
       }
     }
 
+    // Home hero trailer: only the settled title, only at the top of Home, never mid-swipe and
+    // never for a neighbour page. The detail fetch and the KinoCheck lookup run behind the
+    // artwork; a miss or a failure simply leaves the artwork and the carousel as they were.
+    val settledItem = items[homeHeroItemIndex(pagerState.settledPage, items.size)]
+    val settledKey = heroTrailerMediaKey(settledItem.type, settledItem.id)
+    val trailerNetworkAllowed = rememberTitleTrailerNetworkAllowed(trailerWifiOnly)
+    val trailerGate = trailerEnabled && heroAtTop && trailerNetworkAllowed &&
+      !pagerState.isScrollInProgress &&
+      settledItem.type.lowercase() in setOf("movie", "tv", "series") &&
+      settledItem.id.all { it.isDigit() }
+    val heroDetailState by produceState<Pair<MediaDetail?, Boolean>>(null to false, settledKey, trailerEnabled) {
+      if (!trailerEnabled) {
+        value = null to true
+        return@produceState
+      }
+      val detail = StreamDekApiClient()
+        .fetchDetails(settledItem.type, settledItem.id, settledItem.title, settledItem.year)
+        .getOrNull()
+      value = detail to true
+    }
+    val heroDetail = heroDetailState.first
+    val kinocheckTrailer = rememberKinocheckTrailer(settledItem.id, settledItem.type, enabled = trailerEnabled)
+    var trailerReleased by remember(settledKey) { mutableStateOf(false) }
+    var trailerReady by remember(settledKey) { mutableStateOf(false) }
+    var trailerFailed by remember(settledKey) { mutableStateOf(false) }
+    var trailerEnded by remember(settledKey) { mutableStateOf(false) }
+    LaunchedEffect(settledKey, trailerGate) {
+      if (!trailerGate) {
+        trailerReleased = false
+        return@LaunchedEffect
+      }
+      delay(trailerDelaySeconds.coerceIn(0, MAX_TRAILER_DELAY_SECONDS) * 1_000L)
+      trailerReleased = true
+    }
+    var previousSettledKey by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(settledKey) {
+      val previous = previousSettledKey
+      if (previous != null && previous != settledKey) HeroTrailerContinuation.clear(previous)
+      previousSettledKey = settledKey
+    }
+    val heroTrailerUrl = heroDetail?.trailerUrl?.takeIf { it.isNotBlank() }
+      ?: kinocheckTrailer.url
+      ?: heroDetail?.trailerCandidateUrls()?.firstOrNull()
+    val showHeroTrailer = trailerGate && trailerReleased && heroDetailState.second &&
+      kinocheckTrailer.complete && !heroTrailerUrl.isNullOrBlank() && !trailerFailed && !trailerEnded
+    LaunchedEffect(showHeroTrailer, trailerReady, settledKey) {
+      onTrailerPlayingChange(showHeroTrailer && trailerReady)
+      if (showHeroTrailer && trailerReady) HeroTrailerContinuation.start(settledKey)
+    }
+    DisposableEffect(Unit) {
+      onDispose { onTrailerPlayingChange(false) }
+    }
+
     Box(modifier = Modifier.fillMaxWidth().height(heroHeight + heroDotsLaneHeight)) {
       HorizontalPager(
         state = pagerState,
         modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(heroHeight).graphicsLayer { alpha = 0.01f },
-      ) { Box(modifier = Modifier.fillMaxSize()) }
+      ) { page ->
+        Box(
+          modifier = Modifier.fillMaxSize().then(
+            if (page == pagerState.settledPage && showHeroTrailer) {
+              Modifier.clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+              ) { onTrailerMutedChange(!trailerMuted) }
+            } else {
+              Modifier
+            },
+          ),
+        )
+      }
 
       Box(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(heroHeight).clip(RectangleShape)) {
         // The artwork stack, dissolved rather than covered.
@@ -19490,6 +19617,72 @@ private fun HomeHeroCarousel(
           )
 
         }
+        }
+
+        if (showHeroTrailer) {
+          key(settledKey) {
+            TrailerPlaybackView(
+              url = heroTrailerUrl.orEmpty(),
+              // Offset, not a graphics layer: the video is a platform surface and transforming
+              // one while the list scrolls can take RenderThread down on some GPUs.
+              modifier = Modifier.fillMaxSize().offset { IntOffset(0, (scrollOffset() * 0.46f).roundToInt()) },
+              autoPlay = true,
+              muted = trailerMuted,
+              maxHeight = trailerResolution,
+              alternateUrls = heroDetail?.trailerCandidateUrls().orEmpty(),
+              preferredUrl = kinocheckTrailer.url,
+              preferredLookupComplete = true,
+              preferredFirst = trailerSourceOrder.equals("KinoCheck", ignoreCase = true),
+              brightness = trailerBrightness,
+              backdropUrl = settledItem.backdrop ?: settledItem.poster,
+              onReadyChanged = { trailerReady = it },
+              onLoadFailed = {
+                trailerFailed = true
+                trailerReady = false
+                HeroTrailerContinuation.clear(settledKey)
+              },
+              onEnded = {
+                trailerEnded = true
+                trailerReady = false
+                HeroTrailerContinuation.clear(settledKey)
+              },
+            )
+          }
+          Box(
+            modifier = Modifier
+              .align(Alignment.BottomCenter)
+              .fillMaxWidth()
+              .height(260.dp)
+              .background(
+                Brush.verticalGradient(
+                  colorStops = arrayOf(
+                    0.00f to Color.Transparent,
+                    0.55f to Color.Black.copy(alpha = if (lightMode) 0.30f else 0.42f),
+                    0.85f to Color.Black.copy(alpha = if (lightMode) 0.62f else 0.88f),
+                    1.00f to if (lightMode && hardEdge) Color.Black.copy(alpha = 0.72f) else MaterialTheme.colorScheme.background,
+                  ),
+                ),
+              ),
+          )
+          if (trailerReady) {
+            IconButton(
+              onClick = { onTrailerMutedChange(!trailerMuted) },
+              modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 54.dp, end = 16.dp)
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.35f)),
+            ) {
+              Icon(
+                imageVector = if (trailerMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                contentDescription = if (trailerMuted) "Unmute trailer" else "Mute trailer",
+                tint = Color.White,
+                modifier = Modifier.size(20.dp),
+              )
+            }
+          }
         }
 
         Column(
@@ -22602,14 +22795,45 @@ private fun SearchTab(uiState: AppUiState, ownerKey: String, onSearch: (String) 
     }
   }
 
+  // Page ahead of the end, not at it: waiting until nothing can scroll further means the next
+  // page is always fetched while the viewer is already looking at the gap. Four rows of warning
+  // lets the fetch land behind the scroll instead of in front of it.
   LaunchedEffect(listState, query, discoverPage, discoverTotalPages, discoverLoading, discoverLoadingMore, discoverItems.size, discoverRequestedPage) {
-    snapshotFlow { listState.canScrollForward }
-      .collect { canScrollForward ->
-        if (canScrollForward) return@collect
-        if (query.isNotBlank() || discoverLoading || discoverLoadingMore || discoverPage >= discoverTotalPages || discoverItems.isEmpty()) return@collect
-        val nextPage = discoverPage + 1
-        if (discoverRequestedPage == nextPage) return@collect
-        loadDiscover(nextPage, append = true)
+    snapshotFlow {
+      val info = listState.layoutInfo
+      val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+      info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 4
+    }.collect { nearEnd ->
+      if (!nearEnd) return@collect
+      if (query.isNotBlank() || discoverLoading || discoverLoadingMore || discoverPage >= discoverTotalPages || discoverItems.isEmpty()) return@collect
+      val nextPage = discoverPage + 1
+      if (discoverRequestedPage == nextPage) return@collect
+      loadDiscover(nextPage, append = true)
+    }
+  }
+
+  // Artwork prefetch for Discover's long list: enqueue the next rows' posters into Coil at the
+  // cards' own cache keys, so a fast scroll meets pictures that are already decoded instead of
+  // placeholders. Bounded and de-duplicated; only ever ahead of what is on screen.
+  val discoverPrefetched = remember { mutableSetOf<String>() }
+  LaunchedEffect(listState, discoverItems, gridColumns) {
+    snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
+      .collect { lastVisibleRow ->
+        val lastRow = lastVisibleRow ?: return@collect
+        val start = ((lastRow + 2) * gridColumns).coerceAtMost(discoverItems.size)
+        val end = (start + gridColumns * 4).coerceAtMost(discoverItems.size)
+        for (i in start until end) {
+          val url = discoverItems.getOrNull(i)?.poster?.takeIf { it.isNotBlank() } ?: continue
+          if (discoverPrefetched.add(url)) {
+            searchContext.imageLoader.enqueue(
+              ImageRequest.Builder(searchContext)
+                .data(url)
+                .memoryCacheKey(url)
+                .diskCacheKey(url)
+                .build(),
+            )
+          }
+        }
       }
   }
 
@@ -24127,6 +24351,42 @@ internal fun SettingsDivider() {
   )
 }
 @Composable
+private fun TrailerBrightnessSlider(percent: Int, onPercentChange: (Int) -> Unit) {
+  Column(
+    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(stringResource(R.string.settings_trailer_brightness), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.onSurface)
+        Text(
+          stringResource(R.string.settings_trailer_brightness_description),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+        )
+      }
+      Text(
+        AppFormats.percent(LocalAppLanguage.current, percent / 100.0),
+        color = MaterialTheme.colorScheme.primary,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.Black,
+      )
+    }
+    androidx.compose.material3.Slider(
+      value = percent.toFloat(),
+      onValueChange = { onPercentChange((it + 0.5f).toInt().coerceIn(40, 100)) },
+      valueRange = 40f..100f,
+      steps = 11,
+      colors = androidx.compose.material3.SliderDefaults.colors(
+        thumbColor = MaterialTheme.colorScheme.primary,
+        activeTrackColor = MaterialTheme.colorScheme.primary,
+        inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
+      ),
+    )
+  }
+}
+
+@Composable
 private fun AmbientTintSlider(percent: Int, enabled: Boolean, surface: String, onPercentChange: (Int) -> Unit) {
   Column(
     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -24593,6 +24853,10 @@ private fun SettingsTab(
   val onShowStreamsListChange = playerSettingsViewModel::setShowStreamsList
   val onPreferMediaServerSourceChange = playerSettingsViewModel::setPreferMediaServerSource
   val onHeroTrailerAutoplayChange = playerSettingsViewModel::setHeroTrailerAutoplay
+  val onHeroTrailersEnabledChange = playerSettingsViewModel::setHeroTrailersEnabled
+  val onTrailerSourceOrderChange = playerSettingsViewModel::setTrailerSourceOrder
+  val onTrailerBrightnessChange = playerSettingsViewModel::setTrailerBrightness
+  val onContinueTrailerInDetailsChange = playerSettingsViewModel::setContinueTrailerInDetails
   val onHeroTrailerWifiOnlyChange = playerSettingsViewModel::setHeroTrailerWifiOnly
   val onHeroTrailerResolutionChange = playerSettingsViewModel::setHeroTrailerResolution
   val onHeroTrailerDelaySecondsChange = playerSettingsViewModel::setHeroTrailerDelaySeconds
@@ -25072,6 +25336,12 @@ private fun SettingsTab(
                 playerSettingsViewModel::setShowDownloadsInLibrary,
                 enabled = uiState.libraryNavigationLayout == LibraryNavigationLayout.Combined,
               )
+              SettingsDivider()
+              NavigationLayoutPreview(
+                showLabels = uiState.showNavLabels,
+                behaviour = uiState.navigationBehaviour,
+                libraryLayout = uiState.libraryNavigationLayout,
+              )
             }
           }
         }
@@ -25448,56 +25718,7 @@ private fun SettingsTab(
           }
           item {
             SettingsSection(stringResource(R.string.settings_m_trailers)) {
-              SettingsSwitchRow("TRL", Color(0xFF22C55E), stringResource(R.string.settings_m_play_trailers_automatically), stringResource(R.string.settings_m_play_a_trailer_at_the_top_of), uiState.heroTrailerAutoplay, onHeroTrailerAutoplayChange)
-              SettingsDivider()
-              SettingsSwitchRow(
-                "WIFI",
-                Color(0xFF38BDF8),
-                stringResource(R.string.settings_trailer_wifi_only),
-                stringResource(R.string.settings_trailer_wifi_only_description),
-                uiState.heroTrailerWifiOnly,
-                onHeroTrailerWifiOnlyChange,
-              )
-              SettingsDivider()
-              SettingsChoiceRow("HD", Color(0xFF38BDF8), stringResource(R.string.settings_row_trailer_quality), stringResource(R.string.settings_m_choose_the_best_video_quality_trailers_may), listOf("360p", "720p", "1080p", "2160p"), stringResource(R.string.settings_value_resolution, uiState.heroTrailerResolution)) { selected -> onHeroTrailerResolutionChange(selected.removeSuffix("p").toInt()) }
-              // The wait belongs to the viewer rather than to the page. Same value the television
-              // and the portal read, so choosing it once settles it everywhere.
-              SettingsChoiceRow(
-                "WAIT",
-                Color(0xFFF59E0B),
-                stringResource(R.string.settings_row_trailer_start_delay),
-                stringResource(R.string.settings_m_how_long_a_title_page_is_left),
-                (0..MAX_TRAILER_DELAY_SECONDS).map { it.toString() },
-                uiState.heroTrailerDelaySeconds.coerceIn(0, MAX_TRAILER_DELAY_SECONDS).toString(),
-                choice = SettingsChoice.TrailerStartDelay,
-              ) { selected ->
-                onHeroTrailerDelaySecondsChange(trailerDelaySecondsFrom(selected))
-              }
-              SettingsDivider()
-              // Trailers come from a source that decides for itself whether the caller looks like a
-              // browser, and it keeps that judgement in cookies and site storage the player leaves
-              // behind. Once that state sours, trailers stop playing until it is thrown away —
-              // clearing the app's cache does not reach it, and clearing app data takes everything
-              // else with it. Hence a scheduled clear of the trailer's own state.
-              SettingsChoiceRow(
-                "TC",
-                Color(0xFFF97316),
-                stringResource(R.string.settings_row_clear_trailer_cache),
-                stringResource(R.string.settings_m_trailers_can_stop_playing_when_the_stored),
-                trailerCacheClearChoices.map { it.toString() },
-                uiState.trailerCacheClearHours.toString(),
-                choice = SettingsChoice.TrailerCacheClear,
-              ) { selected ->
-                selected.toIntOrNull()?.let(onTrailerCacheClearHoursChange)
-              }
-              SettingsDivider()
-              SettingsNavRow(
-                "NOW",
-                Color(0xFFEF4444),
-                stringResource(R.string.settings_m_clear_trailer_cache_now),
-                trailerCacheStatusLabel(uiState.trailerCacheSizeBytes, uiState.trailerCacheLastClearedAt),
-                onClick = onClearTrailerCacheNow,
-              )
+              SettingsNavRow("TRL", Color(0xFF22C55E), stringResource(R.string.settings_dest_trailers), stringResource(R.string.settings_route_trailers_subtitle), onClick = { onRouteChange(SettingsRoute.Trailers) })
             }
           }
           item {
@@ -25567,6 +25788,73 @@ private fun SettingsTab(
               skipShortSources = uiState.skipShortSources,
               onSkipShortSourcesChange = onSkipShortSourcesChange,
             )
+          }
+        }
+        SettingsRoute.Trailers -> {
+          item {
+            SettingsSection(stringResource(R.string.settings_m_trailers)) {
+              SettingsSwitchRow("TRL", Color(0xFF22C55E), stringResource(R.string.settings_m_play_trailers_automatically), stringResource(R.string.settings_m_play_a_trailer_at_the_top_of), uiState.heroTrailerAutoplay, onHeroTrailerAutoplayChange)
+              SettingsDivider()
+              SettingsSwitchRow(
+                "WIFI",
+                Color(0xFF38BDF8),
+                stringResource(R.string.settings_trailer_wifi_only),
+                stringResource(R.string.settings_trailer_wifi_only_description),
+                uiState.heroTrailerWifiOnly,
+                onHeroTrailerWifiOnlyChange,
+              )
+              SettingsDivider()
+              SettingsChoiceRow("HD", Color(0xFF38BDF8), stringResource(R.string.settings_row_trailer_quality), stringResource(R.string.settings_m_choose_the_best_video_quality_trailers_may), listOf("360p", "720p", "1080p", "2160p"), stringResource(R.string.settings_value_resolution, uiState.heroTrailerResolution)) { selected -> onHeroTrailerResolutionChange(selected.removeSuffix("p").toInt()) }
+              // The wait belongs to the viewer rather than to the page. Same value the television
+              // and the portal read, so choosing it once settles it everywhere.
+              SettingsChoiceRow(
+                "WAIT",
+                Color(0xFFF59E0B),
+                stringResource(R.string.settings_row_trailer_start_delay),
+                stringResource(R.string.settings_m_how_long_a_title_page_is_left),
+                (0..MAX_TRAILER_DELAY_SECONDS).map { it.toString() },
+                uiState.heroTrailerDelaySeconds.coerceIn(0, MAX_TRAILER_DELAY_SECONDS).toString(),
+                choice = SettingsChoice.TrailerStartDelay,
+              ) { selected ->
+                onHeroTrailerDelaySecondsChange(trailerDelaySecondsFrom(selected))
+              }
+              SettingsDivider()
+              // Trailers come from a source that decides for itself whether the caller looks like a
+              // browser, and it keeps that judgement in cookies and site storage the player leaves
+              // behind. Once that state sours, trailers stop playing until it is thrown away —
+              // clearing the app's cache does not reach it, and clearing app data takes everything
+              // else with it. Hence a scheduled clear of the trailer's own state.
+              SettingsChoiceRow(
+                "TC",
+                Color(0xFFF97316),
+                stringResource(R.string.settings_row_clear_trailer_cache),
+                stringResource(R.string.settings_m_trailers_can_stop_playing_when_the_stored),
+                trailerCacheClearChoices.map { it.toString() },
+                uiState.trailerCacheClearHours.toString(),
+                choice = SettingsChoice.TrailerCacheClear,
+              ) { selected ->
+                selected.toIntOrNull()?.let(onTrailerCacheClearHoursChange)
+              }
+              SettingsDivider()
+              SettingsNavRow(
+                "NOW",
+                Color(0xFFEF4444),
+                stringResource(R.string.settings_m_clear_trailer_cache_now),
+                trailerCacheStatusLabel(uiState.trailerCacheSizeBytes, uiState.trailerCacheLastClearedAt),
+                onClick = onClearTrailerCacheNow,
+              )
+            }
+          }
+          item {
+            SettingsSection(stringResource(R.string.settings_m_hero_trailers)) {
+              SettingsSwitchRow("HERO", Color(0xFF22C55E), stringResource(R.string.settings_m_enable_hero_trailers), stringResource(R.string.settings_m_enable_hero_trailers_description), uiState.heroTrailersEnabled, onHeroTrailersEnabledChange)
+              SettingsDivider()
+              SettingsSwitchRow("CONT", Color(0xFF38BDF8), stringResource(R.string.settings_m_continue_trailer), stringResource(R.string.settings_m_continue_trailer_description), uiState.continueTrailerInDetails, onContinueTrailerInDetailsChange)
+              SettingsDivider()
+              SettingsChoiceRow("SRC", Color(0xFFA78BFA), stringResource(R.string.settings_m_trailer_source_order), stringResource(R.string.settings_m_trailer_source_order_description), listOf("TMDB", "KinoCheck"), uiState.trailerSourceOrder) { onTrailerSourceOrderChange(it) }
+              SettingsDivider()
+              TrailerBrightnessSlider(percent = uiState.trailerBrightness, onPercentChange = onTrailerBrightnessChange)
+            }
           }
         }
         SettingsRoute.Player -> {
@@ -27136,6 +27424,99 @@ private fun NavigationBehaviourRow(selected: NavigationBehaviour, onSelected: (N
     optionLabel = { name -> labels[name] ?: name },
     onSelected = { name -> onSelected(NavigationBehaviour.valueOf(name)) },
   )
+}
+
+/**
+ * The navigation bar as the current choices draw it, at the bar's own sizes.
+ *
+ * Expanded height/corner/icon sizes and the collapsed width are the floating bar's real numbers
+ * (58/46dp, 28/23dp, 20/23dp, 40dp narrower), so the preview cannot claim something the bar does
+ * not do. A collapsing behaviour shows both states; an expanded one shows the single state it
+ * keeps. Labels follow the switch and disappear in the collapsed state, as they do on the bar.
+ */
+@Composable
+private fun NavigationLayoutPreview(
+  showLabels: Boolean,
+  behaviour: NavigationBehaviour,
+  libraryLayout: LibraryNavigationLayout,
+) {
+  val tabs = if (libraryLayout == LibraryNavigationLayout.Combined) {
+    listOf(
+      MainTab.Home to StreamDekNavIcons.HomeFilled,
+      MainTab.Search to StreamDekNavIcons.SearchOutline,
+      MainTab.Library to StreamDekNavIcons.LibraryOutline,
+      MainTab.Settings to StreamDekNavIcons.SettingsOutline,
+    )
+  } else {
+    listOf(
+      MainTab.Home to StreamDekNavIcons.HomeFilled,
+      MainTab.Search to StreamDekNavIcons.SearchOutline,
+      MainTab.Continue to StreamDekNavIcons.ContinueOutline,
+      MainTab.Watchlist to StreamDekNavIcons.WatchlistOutline,
+      MainTab.Settings to StreamDekNavIcons.SettingsOutline,
+    )
+  }
+  @Composable
+  fun PreviewBar(expanded: Boolean) {
+    val labelsNow = showLabels && expanded
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+      val barWidth = if (expanded) maxWidth else (maxWidth - 40.dp).coerceAtLeast(minOf(maxWidth, 224.dp))
+      Row(
+        modifier = Modifier
+          .width(barWidth)
+          .height(if (labelsNow) 58.dp else 46.dp)
+          .clip(RoundedCornerShape(if (labelsNow) 28.dp else 23.dp))
+          .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+          .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f), RoundedCornerShape(if (labelsNow) 28.dp else 23.dp))
+          .padding(horizontal = 6.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        tabs.forEachIndexed { index, (tab, icon) ->
+          Column(
+            modifier = Modifier
+              .weight(1f)
+              .clip(RoundedCornerShape(if (labelsNow) 22.dp else 18.dp))
+              .background(
+                if (index == 0) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f) else Color.Transparent,
+              )
+              .padding(vertical = if (labelsNow) 6.dp else 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            Icon(
+              icon,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (index == 0) 1f else 0.62f),
+              modifier = Modifier.size(if (labelsNow) 20.dp else 23.dp),
+            )
+            if (labelsNow) {
+              Text(
+                stringResource(tab.labelRes),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (index == 0) FontWeight.Bold else FontWeight.Normal,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (index == 0) 1f else 0.62f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+  Column(
+    modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    PreviewBar(expanded = true)
+    if (behaviour.collapses) PreviewBar(expanded = false)
+    Text(
+      stringResource(behaviour.descriptionRes),
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+    )
+  }
 }
 
 /**
@@ -31609,13 +31990,24 @@ private fun DetailScreen(
   // Measuring it from content still matters at every setting: at zero the trailer starts as soon as
   // there is a page, which is the earliest that is not simply competing with the page being built.
   val trailerNetworkAllowed = rememberTitleTrailerNetworkAllowed(uiState.heroTrailerWifiOnly)
+  // Continue Trailer in Media Details: the hero trailer for this very title is already playing,
+  // so the title page picks it up with the same sound, no start delay and no second network gate.
+  val heroContinuationMs = remember(detail.id, detail.type, uiState.continueTrailerInDetails) {
+    if (uiState.continueTrailerInDetails) {
+      HeroTrailerContinuation.elapsedMsFor(heroTrailerMediaKey(detail.type, detail.id))
+    } else {
+      null
+    }
+  }
   var trailerReleased by remember(detail.id) { mutableStateOf(false) }
-  LaunchedEffect(detail.id, uiState.detailLoading) {
+  LaunchedEffect(detail.id, uiState.detailLoading, heroContinuationMs) {
     if (uiState.detailLoading) {
       trailerReleased = false
       return@LaunchedEffect
     }
-    delay(uiState.heroTrailerDelaySeconds.coerceIn(0, MAX_TRAILER_DELAY_SECONDS) * 1_000L)
+    if (heroContinuationMs == null) {
+      delay(uiState.heroTrailerDelaySeconds.coerceIn(0, MAX_TRAILER_DELAY_SECONDS) * 1_000L)
+    }
     trailerReleased = true
   }
   val listState = rememberLazyListState()
@@ -31731,10 +32123,13 @@ private fun DetailScreen(
           metadataLine = metadataLine,
           style = uiState.detailPageStyle,
           scrollOffset = { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else 0 },
-          autoPlayTrailer = uiState.heroTrailerAutoplay && trailerNetworkAllowed && trailerReleased && episodePage == null && !uiState.detailIsLive,
+          autoPlayTrailer = ((uiState.heroTrailerAutoplay && trailerNetworkAllowed) || heroContinuationMs != null) && trailerReleased && episodePage == null && !uiState.detailIsLive,
           trailerResolution = uiState.heroTrailerResolution,
           trailerMuted = uiState.heroTrailerMuted,
           onTrailerMutedChange = onTrailerMutedChange,
+          trailerBrightness = uiState.trailerBrightness,
+          trailerSourceOrder = uiState.trailerSourceOrder,
+          trailerStartPositionMs = heroContinuationMs ?: 0L,
           // Same condition as autoPlayTrailer above, minus the delay having elapsed.
           trailerAutoplayPending = uiState.heroTrailerAutoplay && trailerNetworkAllowed && !trailerReleased && episodePage == null && !uiState.detailIsLive,
           hazeState = detailHazeState,
@@ -32265,6 +32660,8 @@ private fun DetailScreen(
         alternateUrls = detail.trailerCandidateUrls(),
         preferredUrl = kinocheckTrailer.url,
         preferredLookupComplete = kinocheckTrailer.complete,
+        preferredFirst = uiState.trailerSourceOrder.equals("KinoCheck", ignoreCase = true),
+        brightness = uiState.trailerBrightness,
         onDismiss = { trailerPopupUrl = null },
         onOpenExternal = { openTrailer(context, url) },
       )
@@ -32359,14 +32756,59 @@ private fun MediaDetail.trailerCandidateUrls(): List<String> =
  * a genuine KinoCheck miss immediately releases the existing metadata fallback. It is a composable
  * because three screens raise trailers and they should all ask the same question.
  */
+private fun heroTrailerMediaKey(type: String, id: String): String {
+  val normalised = when (type.lowercase()) {
+    "series", "tv" -> "tv"
+    else -> type.lowercase()
+  }
+  return "$normalised:$id"
+}
+
+/**
+ * The home hero trailer that is playing right now, so opening that title can continue it.
+ *
+ * Only the identity and when it became ready are kept: the title page re-resolves the same
+ * trailer and seeks to roughly the elapsed position on the native path. The embed path cannot
+ * seek, so there it simply starts the same trailer with the same sound and no delay.
+ */
+private object HeroTrailerContinuation {
+  var mediaKey: String? = null
+  var readyAtElapsedMs: Long = 0L
+
+  fun start(mediaKey: String) {
+    this.mediaKey = mediaKey
+    readyAtElapsedMs = android.os.SystemClock.elapsedRealtime()
+  }
+
+  fun clear(mediaKey: String) {
+    if (this.mediaKey == mediaKey) {
+      this.mediaKey = null
+      readyAtElapsedMs = 0L
+    }
+  }
+
+  fun elapsedMsFor(mediaKey: String): Long? {
+    if (this.mediaKey != mediaKey || readyAtElapsedMs <= 0L) return null
+    return (android.os.SystemClock.elapsedRealtime() - readyAtElapsedMs).coerceAtLeast(0L)
+  }
+}
+
 private data class KinocheckTrailerLookup(val url: String? = null, val complete: Boolean = false)
 
 @Composable
-private fun rememberKinocheckTrailer(detail: MediaDetail): KinocheckTrailerLookup {
+private fun rememberKinocheckTrailer(detail: MediaDetail): KinocheckTrailerLookup =
+  rememberKinocheckTrailer(detail.id, detail.type)
+
+@Composable
+private fun rememberKinocheckTrailer(mediaId: String, mediaType: String, enabled: Boolean = true): KinocheckTrailerLookup {
   val context = LocalContext.current
   val resetToken = TrailerResetSignal.current()
-  val lookup by produceState(KinocheckTrailerLookup(), detail.id, detail.type, resetToken) {
-    val key = kinocheckTrailerKey(detail.id, detail.type, context)
+  val lookup by produceState(KinocheckTrailerLookup(), mediaId, mediaType, resetToken, enabled) {
+    if (!enabled) {
+      value = KinocheckTrailerLookup(complete = true)
+      return@produceState
+    }
+    val key = kinocheckTrailerKey(mediaId, mediaType, context)
     value = KinocheckTrailerLookup(
       url = key?.let { "https://www.youtube.com/watch?v=$it" },
       complete = true,
@@ -32386,7 +32828,7 @@ private fun trailerEmbedUrl(url: String, autoPlay: Boolean, muted: Boolean): Str
   val autoplayFlag = if (autoPlay) 1 else 0
   val muteFlag = if (muted) 1 else 0
   youtubeTrailerKey(url)?.let { key ->
-    return "https://www.youtube.com/embed/$key?autoplay=$autoplayFlag&mute=$muteFlag&playsinline=1&controls=0&disablekb=1&fs=0&iv_load_policy=3&rel=0&modestbranding=1&enablejsapi=1&origin=https%3A%2F%2Fstreamdek.com"
+    return "https://www.youtube.com/embed/$key?autoplay=$autoplayFlag&mute=$muteFlag&playsinline=1&controls=0&disablekb=1&fs=0&iv_load_policy=3&cc_load_policy=0&rel=0&modestbranding=1&enablejsapi=1&origin=https%3A%2F%2Fstreamdek.com"
   }
   vimeoTrailerKey(url)?.let { key ->
     return "https://player.vimeo.com/video/$key?autoplay=$autoplayFlag&muted=$muteFlag&title=0&byline=0&portrait=0"
@@ -32433,6 +32875,7 @@ private fun trailerEmbedHtml(url: String, autoPlay: Boolean, muted: Boolean): St
                   disablekb: 1,
                   fs: 0,
                   iv_load_policy: 3,
+                  cc_load_policy: 0,
                   rel: 0,
                   playsinline: 1,
                   modestbranding: 1,
@@ -32440,6 +32883,8 @@ private fun trailerEmbedHtml(url: String, autoPlay: Boolean, muted: Boolean): St
                 },
                 events: {
                   onReady: function(event) {
+                    try { event.target.unloadModule('captions'); } catch (e) {}
+                    try { event.target.unloadModule('cc'); } catch (e) {}
                     if ($muteFlag === 1) event.target.mute(); else event.target.unMute();
                     if ($autoplayFlag === 1) event.target.playVideo();
                     streamdekState = 'READY';
@@ -32472,7 +32917,7 @@ private fun trailerEmbedHtml(url: String, autoPlay: Boolean, muted: Boolean): St
   """.trimIndent()
 }
 @Composable
-private fun TrailerDialog(title: String, url: String, backdropUrl: String?, maxHeight: Int = 720, alternateUrls: List<String> = emptyList(), preferredUrl: String? = null, preferredLookupComplete: Boolean = true, onDismiss: () -> Unit, onOpenExternal: () -> Unit) {
+private fun TrailerDialog(title: String, url: String, backdropUrl: String?, maxHeight: Int = 720, alternateUrls: List<String> = emptyList(), preferredUrl: String? = null, preferredLookupComplete: Boolean = true, preferredFirst: Boolean = true, brightness: Int = 100, onDismiss: () -> Unit, onOpenExternal: () -> Unit) {
   var trailerReady by remember(url) { mutableStateOf(false) }
   var trailerFailed by remember(url) { mutableStateOf(false) }
   Dialog(
@@ -32510,6 +32955,9 @@ private fun TrailerDialog(title: String, url: String, backdropUrl: String?, maxH
             alternateUrls = alternateUrls,
             preferredUrl = preferredUrl,
             preferredLookupComplete = preferredLookupComplete,
+            preferredFirst = preferredFirst,
+            brightness = brightness,
+            backdropUrl = backdropUrl,
             onReadyChanged = { ready -> trailerReady = ready; if (ready) trailerFailed = false },
             onLoadFailed = { trailerFailed = true },
             onEnded = onDismiss,
@@ -32533,6 +32981,14 @@ private fun TrailerDialog(title: String, url: String, backdropUrl: String?, maxH
   }
 }
 
+/**
+ * A trailer with the viewer's brightness applied and its letterbox filled from the artwork.
+ *
+ * Brightness is a plain black veil over the picture (40-100%): it works the same over the native
+ * surface, the embed and the Vimeo path, none of which expose a brightness control of their own.
+ * The fill sits behind the video — a blurred, darkened copy of the backdrop — so a trailer that
+ * does not fill its frame melts into soft artwork instead of hard black bars.
+ */
 @Composable
 private fun TrailerPlaybackView(
   url: String,
@@ -32542,10 +32998,64 @@ private fun TrailerPlaybackView(
   maxHeight: Int = 720,
   preferWebEmbed: Boolean = false,
   alternateUrls: List<String> = emptyList(),
-  /** KinoCheck's pick, tried ahead of the metadata service's list. See [resolveTrailerPlaybackSource]. */
+  preferredUrl: String? = null,
+  preferredLookupComplete: Boolean = true,
+  /** True when KinoCheck leads (Trailer Source Order); false when metadata leads. */
+  preferredFirst: Boolean = true,
+  brightness: Int = 100,
+  backdropUrl: String? = null,
+  /** Continue a hero trailer from roughly where it had reached. Native path only. */
+  startPositionMs: Long = 0L,
+  onReadyChanged: (Boolean) -> Unit = {},
+  onLoadFailed: () -> Unit = {},
+  onEnded: () -> Unit = {},
+) {
+  Box(modifier = modifier) {
+    if (!backdropUrl.isNullOrBlank()) {
+      AsyncImage(
+        model = backdropUrl,
+        contentDescription = null,
+        modifier = Modifier.fillMaxSize().blur(28.dp),
+        contentScale = ContentScale.Crop,
+      )
+      Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f)))
+    }
+    TrailerPlaybackViewInner(
+      url = url,
+      modifier = Modifier.fillMaxSize(),
+      autoPlay = autoPlay,
+      muted = muted,
+      maxHeight = maxHeight,
+      preferWebEmbed = preferWebEmbed,
+      alternateUrls = alternateUrls,
+      preferredUrl = preferredUrl,
+      preferredLookupComplete = preferredLookupComplete,
+      preferredFirst = preferredFirst,
+      startPositionMs = startPositionMs,
+      onReadyChanged = onReadyChanged,
+      onLoadFailed = onLoadFailed,
+      onEnded = onEnded,
+    )
+    val veil = (1f - brightness.coerceIn(40, 100) / 100f).coerceIn(0f, 0.6f)
+    if (veil > 0f) Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = veil)))
+  }
+}
+
+@Composable
+private fun TrailerPlaybackViewInner(
+  url: String,
+  modifier: Modifier = Modifier,
+  autoPlay: Boolean = true,
+  muted: Boolean = true,
+  maxHeight: Int = 720,
+  preferWebEmbed: Boolean = false,
+  alternateUrls: List<String> = emptyList(),
+  /** KinoCheck's pick. Whether it leads is [preferredFirst]. See [resolveTrailerPlaybackSource]. */
   preferredUrl: String? = null,
   /** False while KinoCheck is still being asked, so metadata cannot win merely by answering first. */
   preferredLookupComplete: Boolean = true,
+  preferredFirst: Boolean = true,
+  startPositionMs: Long = 0L,
   onReadyChanged: (Boolean) -> Unit = {},
   onLoadFailed: () -> Unit = {},
   onEnded: () -> Unit = {},
@@ -32560,7 +33070,7 @@ private fun TrailerPlaybackView(
   var resolution by remember(url, maxHeight, trailerResetToken) { mutableStateOf<TrailerPlaybackResolution?>(null) }
   var resolved by remember(url, maxHeight, trailerResetToken) { mutableStateOf(false) }
 
-  if (preferredLookupComplete && preferredUrl == null && !isYoutubeTrailer && isVimeoTrailer && preferWebEmbed) {
+  if (preferredLookupComplete && (preferredUrl == null || !preferredFirst) && !isYoutubeTrailer && isVimeoTrailer && preferWebEmbed) {
     LaunchedEffect(url, autoPlay, muted) { onReadyChanged(false) }
     TrailerWebView(
       url = url,
@@ -32585,7 +33095,7 @@ private fun TrailerPlaybackView(
 
   // Wait for the KinoCheck lookup to finish before resolving anything else. Keying on both the
   // result and completion state also re-runs cleanly after trailer cache resets.
-  LaunchedEffect(url, maxHeight, nativeRetryKey, preferredUrl, preferredLookupComplete) {
+  LaunchedEffect(url, maxHeight, nativeRetryKey, preferredUrl, preferredLookupComplete, preferredFirst) {
     onReadyChanged(false)
     resolved = false
     if (!preferredLookupComplete) return@LaunchedEffect
@@ -32602,7 +33112,7 @@ private fun TrailerPlaybackView(
     // Nothing here needs a signed-in identity: both clients in use are anonymous by design. Passing
     // null means putting a client back in that list cannot re-arm that trap by accident.
     val youtubeCookies: String? = null
-    resolution = resolveTrailerPlaybackSource(url, maxHeight, youtubeCookies, alternateUrls, preferredUrl)
+    resolution = resolveTrailerPlaybackSource(url, maxHeight, youtubeCookies, alternateUrls, preferredUrl, preferredFirst)
     resolved = true
   }
 
@@ -32622,7 +33132,13 @@ private fun TrailerPlaybackView(
     // a promo sting, and the one video actually marked as the trailer was never seen. The embed is
     // the path that survives the bot wall, which makes it exactly the path that most needs to be
     // pointed at the right video.
-    val embedUrl = preferredUrl?.trim()?.takeIf { youtubeTrailerKey(it) != null } ?: url
+    val embedUrl = if (preferredFirst) {
+      preferredUrl?.trim()?.takeIf { youtubeTrailerKey(it) != null } ?: url
+    } else {
+      url.takeIf { youtubeTrailerKey(it) != null }
+        ?: preferredUrl?.trim()?.takeIf { youtubeTrailerKey(it) != null }
+        ?: url
+    }
     TrailerWebView(
       url = embedUrl,
       modifier = modifier,
@@ -32656,7 +33172,7 @@ private fun TrailerPlaybackView(
     kind = source.kind,
     requestHeaders = source.requestHeaders,
     maxHeight = source.height ?: maxHeight,
-    startPositionMs = source.startPositionMs,
+    startPositionMs = maxOf(source.startPositionMs, startPositionMs),
     endTrimMs = source.endTrimMs,
     onReady = { onReadyChanged(true) },
     onError = {
@@ -32704,7 +33220,8 @@ private val trailerViewportScript = """
         .ytp-chrome-top, .ytp-chrome-bottom, .ytp-gradient-top, .ytp-gradient-bottom,
         .ytp-title, .ytp-watermark, .ytp-pause-overlay, .ytp-cued-thumbnail-overlay,
         .ytp-ce-element, .ytp-endscreen-content, .ytp-show-cards-title, .ytp-cards-button,
-        .ytp-player-content, .ytp-spinner, .ytp-bezel {
+        .ytp-player-content, .ytp-spinner, .ytp-bezel,
+        .ytp-caption-window-container, .caption-window, .ytp-caption-segment {
           display: none !important;
           opacity: 0 !important;
           pointer-events: none !important;
@@ -33110,6 +33627,9 @@ private fun ClassicDetailHero(
   /** A part-watched movie: the Resume button can flip to Restart Movie. */
   canRestartMovie: Boolean = false,
   onRestartMovie: () -> Unit = {},
+  trailerBrightness: Int = 100,
+  trailerSourceOrder: String = "TMDB",
+  trailerStartPositionMs: Long = 0L,
 ) {
   BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
     val artworkHeight = (maxWidth * 1.18f).coerceIn(440.dp, 670.dp)
@@ -33120,7 +33640,6 @@ private fun ClassicDetailHero(
     val background = pageBackground ?: MaterialTheme.colorScheme.background
     val lightDetail = background.luminance() > 0.5f
 
-    val trailerControlContent = if (lightDetail) MaterialTheme.colorScheme.onSurface else Color.White
     var overviewCanExpand by remember(overview) { mutableStateOf(false) }
     var titleLogoFailed by remember(detail.id, detail.titleLogo) { mutableStateOf(false) }
     var trailerPlaying by rememberSaveable(detail.id, "classicTrailer") { mutableStateOf(autoPlayTrailer && !detail.trailerUrl.isNullOrBlank()) }
@@ -33205,6 +33724,10 @@ private fun ClassicDetailHero(
                 alternateUrls = detail.trailerCandidateUrls(),
                 preferredUrl = kinocheckTrailer.url,
                 preferredLookupComplete = kinocheckTrailer.complete,
+                preferredFirst = trailerSourceOrder.equals("KinoCheck", ignoreCase = true),
+                brightness = trailerBrightness,
+                backdropUrl = backdrop,
+                startPositionMs = trailerStartPositionMs,
                 onReadyChanged = { trailerReady = it },
                 onLoadFailed = { trailerFailed = true; trailerPlaying = false; trailerAutoplayUsed = true },
                 onEnded = { trailerPlaying = false; trailerReady = false; trailerAutoplayUsed = true },
@@ -33338,7 +33861,7 @@ private fun ClassicDetailHero(
                     trailerAutoplayUsed = true
                   },
                 ) {
-                  Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.a11y_stop_trailer), tint = trailerControlContent)
+                  Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.a11y_stop_trailer), tint = Color.White)
                 }
               }
             }
@@ -33500,6 +34023,9 @@ private fun DetailHero(
   /** A part-watched movie: the Resume button can flip to Restart Movie. */
   canRestartMovie: Boolean = false,
   onRestartMovie: () -> Unit = {},
+  trailerBrightness: Int = 100,
+  trailerSourceOrder: String = "TMDB",
+  trailerStartPositionMs: Long = 0L,
 ) {
   if (style == DetailPageStyle.Classic) {
     ClassicDetailHero(
@@ -33511,6 +34037,9 @@ private fun DetailHero(
       adaptiveArtwork = adaptiveArtwork,
       canRestartMovie = canRestartMovie,
       onRestartMovie = onRestartMovie,
+      trailerBrightness = trailerBrightness,
+      trailerSourceOrder = trailerSourceOrder,
+      trailerStartPositionMs = trailerStartPositionMs,
     )
     return
   }
@@ -33524,7 +34053,6 @@ private fun DetailHero(
     val lightDetail = background.luminance() > 0.5f
 
     val detailForeground = MaterialTheme.colorScheme.onBackground
-    val trailerControlContent = if (lightDetail) MaterialTheme.colorScheme.onSurface else Color.White
     var overviewCanExpand by remember(overview) { mutableStateOf(false) }
     var titleLogoFailed by remember(detail.id, detail.titleLogo) { mutableStateOf(false) }
     var trailerReady by remember(detail.id, detail.trailerUrl) { mutableStateOf(false) }
@@ -33616,6 +34144,10 @@ private fun DetailHero(
               alternateUrls = detail.trailerCandidateUrls(),
               preferredUrl = kinocheckTrailer.url,
               preferredLookupComplete = kinocheckTrailer.complete,
+              preferredFirst = trailerSourceOrder.equals("KinoCheck", ignoreCase = true),
+              brightness = trailerBrightness,
+              backdropUrl = backdrop,
+              startPositionMs = trailerStartPositionMs,
               onReadyChanged = { trailerReady = it },
               onLoadFailed = { trailerFailed = true; trailerPlaying = false; trailerAutoplayUsed = true },
               onEnded = { trailerPlaying = false; trailerReady = false; trailerAutoplayUsed = true },
@@ -33684,7 +34216,7 @@ private fun DetailHero(
                 showEdgeGradient = false,
               ) {
                 IconButton(onClick = { trailerPlaying = false; trailerReady = false; trailerAutoplayUsed = true }) {
-                  Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.a11y_stop_trailer), tint = trailerControlContent)
+                  Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.a11y_stop_trailer), tint = Color.White)
                 }
               }
             }

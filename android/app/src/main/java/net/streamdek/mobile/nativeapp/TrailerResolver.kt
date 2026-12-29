@@ -121,6 +121,8 @@ suspend fun resolveTrailerPlaybackSource(
    * trimmed, or not at all.
    */
   preferredUrl: String? = null,
+  /** True when the curated pick leads; false when metadata leads and the curated pick is fallback. */
+  preferredFirst: Boolean = true,
   /**
    * Whether a Short may be played when it is the only thing a title has.
    *
@@ -157,34 +159,38 @@ suspend fun resolveTrailerPlaybackSource(
       }
     }
 
-    // KinoCheck first, with its own ceiling so a blocked YouTube client cannot consume the entire
-    // resolve window and prevent the existing metadata path from acting as fallback.
-    val preferredResolution = withTimeoutOrNull(KINOCHECK_PRIORITY_TIMEOUT_MS) {
-      trailerClientLadder.forEach { client ->
-        attemptPreferred(listOf(client))?.let { return@withTimeoutOrNull it }
+    suspend fun attemptPreferredWithCeiling(): TrailerPlaybackResolution? =
+      withTimeoutOrNull(KINOCHECK_PRIORITY_TIMEOUT_MS) {
+        trailerClientLadder.forEach { client ->
+          attemptPreferred(listOf(client))?.let { return@withTimeoutOrNull it }
+        }
+        null
       }
-      null
-    }
-    if (preferredResolution != null) return@withTimeoutOrNull preferredResolution
 
-    // A trailer served as a plain file needs no ranking or client ladder and is the first fallback.
-    if (trimmed.isNotBlank() && isNativePlayableTrailerUrl(trimmed)) {
-      return@withTimeoutOrNull TrailerPlaybackResolution(source = TrailerPlaybackSource(trimmed))
-    }
-    if (preferredKey == null && candidateKeys.isEmpty()) return@withTimeoutOrNull TrailerPlaybackResolution()
-
-    // Then the existing ranked search, one client at a time all the way down. Running time tells a
-    // two-minute trailer from a fifteen-second ticket advert, and no marketing language changes
-    // that — see [trailerCandidateScore]. Each client gets a full pass over the candidates before
-    // the next one is tried, so a title whose videos are all walled on the first client is still
-    // ranked properly on the second rather than falling through on its first refusal.
-    if (candidateKeys.isNotEmpty()) {
+    suspend fun attemptMetadata(): TrailerPlaybackResolution? {
+      // A trailer served as a plain file needs no ranking or client ladder.
+      if (trimmed.isNotBlank() && isNativePlayableTrailerUrl(trimmed)) {
+        return TrailerPlaybackResolution(source = TrailerPlaybackSource(trimmed))
+      }
+      if (candidateKeys.isEmpty()) return null
+      // Ranked search, one client at a time all the way down. Running time tells a two-minute
+      // trailer from a fifteen-second ticket advert; each client gets a full pass before the next.
       trailerClientLadder.forEach { client ->
         val resolved = resolveTrailerCandidates(candidateKeys, cap, youtubeCookies, listOf(client), allowShortForm)
         loginRequired = loginRequired || resolved.youtubeLoginRequired
-        if (resolved.source != null) return@withTimeoutOrNull resolved
+        if (resolved.source != null) return resolved
       }
+      return null
     }
+
+    // Source order decides who leads; the other side remains the fallback either way. The curated
+    // attempt keeps its own ceiling so a blocked client cannot consume the whole resolve window.
+    val ordered = if (preferredFirst) {
+      attemptPreferredWithCeiling() ?: attemptMetadata()
+    } else {
+      attemptMetadata() ?: attemptPreferredWithCeiling()
+    }
+    if (ordered != null) return@withTimeoutOrNull ordered
 
     TrailerPlaybackResolution(youtubeLoginRequired = loginRequired)
   } ?: TrailerPlaybackResolution()
