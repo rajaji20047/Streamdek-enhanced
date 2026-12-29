@@ -133,6 +133,47 @@ internal class PremiumizeClient(private val apiKey: String) : DebridProviderClie
     return toLink(file) ?: throw IllegalStateException("Premiumize: unrestrict returned no link")
   }
 
+  override val supportsCloudBrowse: Boolean = true
+
+  override suspend fun listCloud(folderId: String?): List<DebridCloudItem> {
+    val query = if (folderId.isNullOrBlank()) emptyMap() else mapOf("id" to folderId)
+    val data = DebridHttp.json(request("/folder/list", query).get().build())
+    if (data.optString("status") != "success") throw IllegalStateException("Premiumize: could not list your cloud")
+    val items = data.optJSONArray("content")?.objects().orEmpty().map { entry ->
+      val isFolder = entry.optString("type") == "folder"
+      DebridCloudItem(
+        id = entry.optString("id"),
+        name = entry.optString("name"),
+        size = entry.optLong("size"),
+        isFolder = isFolder,
+        addedAtMs = entry.optLong("created_at") * 1_000L,
+        link = if (isFolder) null else entry.optString("stream_link").ifBlank { entry.optString("link") }.ifBlank { null },
+      )
+    }
+    if (!folderId.isNullOrBlank()) return items
+    // Transfers still arriving sit above the folders, so an in-progress fetch is visible
+    // instead of looking like it vanished.
+    val arriving = runCatching {
+      DebridHttp.json(request("/transfer/list").get().build())
+        .optJSONArray("transfers")?.objects().orEmpty()
+        .filter { it.optString("status") != "finished" }
+        .map { transfer ->
+          DebridCloudItem(
+            id = "transfer:" + transfer.optString("id"),
+            name = transfer.optString("name"),
+            isFolder = false,
+            status = if (transfer.optString("status") == "error") DebridTorrentStatus.Error else DebridTorrentStatus.Downloading,
+            progress = ((transfer.optDouble("progress", 0.0)) * 100).toInt(),
+          )
+        }
+    }.getOrDefault(emptyList())
+    return arriving + items
+  }
+
+  override suspend fun resolveCloudItem(item: DebridCloudItem, folderId: String?): DebridStreamLink =
+    item.link?.takeIf { it.isNotBlank() }?.let { DebridStreamLink(it, item.name, item.size) }
+      ?: throw IllegalStateException("Premiumize: this file has no stream link")
+
   // ── Helpers ───────────────────────────────────────────────────────────────────────────────
 
   private fun toLink(entry: JSONObject): DebridStreamLink? {

@@ -44,10 +44,14 @@ class DebridManager private constructor(private val providers: List<DebridProvid
      */
     private val cooldownUntil = mutableMapOf<String, Long>()
 
-    /** Builds from what this device has stored, honouring priority and skipping disabled ones. */
+    /**
+     * Builds from what this device has stored, honouring priority and skipping disabled ones.
+     * Cloud-Manager-only services are skipped here: this manager is the playback/source-check
+     * path, and that toggle exists precisely to keep a service out of it.
+     */
     fun fromStoredKeys(context: Context): DebridManager {
       val clients = DebridKeyStore.load(context)
-        .filter { it.enabled && it.apiKey.isNotBlank() }
+        .filter { it.enabled && !it.cloudOnly && it.apiKey.isNotBlank() }
         .sortedBy { it.priority }
         .mapNotNull { stored ->
           if (stored.provider == "real-debrid" && stored.refreshToken != null) {
@@ -83,6 +87,17 @@ class DebridManager private constructor(private val providers: List<DebridProvid
       }
       DebridKeyStore.save(context, updated)
       return renewed.accessToken
+    }
+
+    /** One service's client for Cloud Manager, cloud-only services included. */
+    fun cloudClient(context: Context, provider: String): DebridProviderClient? {
+      val stored = DebridKeyStore.load(context).firstOrNull { it.provider == provider && it.apiKey.isNotBlank() }
+        ?: return null
+      return if (stored.provider == "real-debrid" && stored.refreshToken != null) {
+        RealDebridClient(stored.apiKey) { renewRealDebrid(context, stored) }
+      } else {
+        build(stored.provider, stored.apiKey)
+      }
     }
 
     fun build(provider: String, apiKey: String): DebridProviderClient? = when (provider) {

@@ -1228,6 +1228,40 @@ fun NativePlayerScreen(
     if (liveStalled) retryOrFailoverLiveFeed()
   }
 
+  // Stall recovery for films and episodes: a source that freezes mid-playback first gets one
+  // in-place reconnect (a fresh connection to the same link, position kept), and only if it is
+  // still frozen after that does the next ranked source get offered. Reloading on the first
+  // buffering blip would restart healthy streams; waiting forever leaves a frozen picture.
+  var stallReconnects by remember(session.url) { mutableIntStateOf(0) }
+  LaunchedEffect(session.url, session.isLive, isPaused, hasLoaded, midPlaybackStalled, error) {
+    if (session.isLive || isPaused || !hasLoaded || !midPlaybackStalled || !error.isNullOrBlank()) {
+      return@LaunchedEffect
+    }
+    delay(12_000L)
+    if (!midPlaybackStalled || isPaused || !error.isNullOrBlank()) return@LaunchedEffect
+    if (stallReconnects < 1) {
+      stallReconnects += 1
+      android.util.Log.w("StreamDekPlayer", "mid-playback stall; reconnecting in place")
+      InAppLogger.warn("Player/Playback", "mid-playback stall; reconnecting in place")
+      activeReload()
+      activeSetPaused(false)
+      delay(15_000L)
+      if (!midPlaybackStalled || isPaused || !error.isNullOrBlank()) return@LaunchedEffect
+    }
+    if (smartSwitchCandidate == null) {
+      session.currentStream?.let { current ->
+        val key = playerStreamIdentity(current)
+        if (key !in failedSourceKeys) failedSourceKeys.add(key)
+      }
+      val next = nextUntriedPlaybackSource(availableStreams, session.currentStream, failedSourceKeys.toSet())
+      if (next != null) {
+        smartSwitchCandidate = next
+      } else {
+        error = "Playback stopped and could not be restored automatically. Try again or choose another source."
+      }
+    }
+  }
+
 
   // A live source that connects but never produces a picture raises no error at all, so nothing
   // above would ever move on from it. Past the start window, the next source is tried. Restarted by
@@ -3480,16 +3514,23 @@ private fun PlayerStreamInfo(
     // what they are on this account — an add-on, a plugin out of a named collection, or a file
     // already here. Two providers with the same name can be different things entirely.
     streamOriginLabel(stream, stringResource(R.string.stream_origin_addon))?.let { add(stringResource(R.string.player_info_installed_as) to it) }
-    add(stringResource(R.string.player_info_delivery) to stringResource(transport.labelRes))
+    // Delivery is who actually serves the bytes, which is not always the source that listed
+    // them: a verified cached file arrives direct from the premium service holding it.
+    val cachedBy = stream?.cachedBy.orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    add(
+      stringResource(R.string.player_info_delivery) to if (cachedBy.isNotEmpty()) {
+        "⚡" + cachedBy.joinToString(", ") + " · " + stringResource(transport.labelRes)
+      } else {
+        stringResource(transport.labelRes)
+      },
+    )
     session.sizeLabel?.takeIf { it.isNotBlank() }?.let { add(stringResource(R.string.player_info_size) to it) }
     session.qualityLabel?.takeIf { it.isNotBlank() }?.let { add(stringResource(R.string.player_quality) to it) }
     stream?.filename?.takeIf { it.isNotBlank() }?.let { add(stringResource(R.string.player_info_file) to it) }
-    if (session.isLive) {
-      add(
-        stringResource(R.string.player_info_route) to
-          stringResource(if (session.isProxied) R.string.player_info_route_proxied else R.string.player_info_route_direct),
-      )
-    }
+    add(
+      stringResource(R.string.player_info_route) to
+        stringResource(if (session.isProxied) R.string.player_info_route_proxied else R.string.player_info_route_direct),
+    )
   }
   val playbackRows = buildList {
     formatTransferRate(stats?.bytesPerSecond)?.let { add(stringResource(R.string.player_info_speed) to it) }

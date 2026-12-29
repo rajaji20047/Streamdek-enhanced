@@ -586,6 +586,8 @@ data class DebridAccount(
   val enabled: Boolean,
   val priority: Int,
   val username: String?,
+  /** Cloud Manager only: skipped when checking sources or starting playback elsewhere. */
+  val cloudOnly: Boolean = false,
 )
 
 /**

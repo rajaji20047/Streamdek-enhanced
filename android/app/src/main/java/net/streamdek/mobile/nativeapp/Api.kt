@@ -3389,6 +3389,21 @@ class StreamDekApiClient(context: Context? = null) {
     }
   }
 
+  suspend fun setDebridAccountCloudOnly(session: AuthSession, provider: String, cloudOnly: Boolean): Result<Unit> =
+    withContext(Dispatchers.IO) {
+      runCatching {
+        val payload = JSONObject().put("cloudOnly", cloudOnly)
+        val response = execute(
+          Request.Builder()
+            .url("$apiBaseUrl/debrid/accounts/${encodeQuery(provider)}")
+            .patch(payload.toString().toRequestBody(jsonMediaType))
+            .headers(authHeaders(session))
+            .build(),
+        )
+        ensureOk(response, "Failed to update Cloud Manager only")
+      }
+    }
+
   suspend fun setDebridAccountEnabled(session: AuthSession, provider: String, enabled: Boolean): Result<Unit> =
     withContext(Dispatchers.IO) {
       runCatching {
@@ -5716,6 +5731,7 @@ private fun parseStreamRequestHeaders(behaviorHints: JSONObject?, directHeaders:
     enabled = json.optBoolean("enabled"),
     priority = json.optInt("priority"),
     username = json.optString("username").ifBlank { null },
+    cloudOnly = json.optBoolean("cloudOnly") || json.optBoolean("cloud_manager_only"),
   )
 
 private fun parseTraktItem(json: JSONObject): TraktItem =

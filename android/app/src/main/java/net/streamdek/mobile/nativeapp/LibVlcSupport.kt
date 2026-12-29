@@ -168,7 +168,10 @@ internal fun libVlcNetworkCachingMs(url: String, live: Boolean): Int {
     onThisDeviceOrNetwork -> 800
     // A live feed has no past to refill from; a little more rides out an uneven segment.
     live -> 1_500
-    else -> 1_500
+    // The same forward-buffer choice Media3 and mpv honour, capped at ten seconds: VLC treats
+    // network caching as start latency, so the full film buffer would delay every start and
+    // seek by that much instead of filling behind playback.
+    else -> (PlaybackCodecOptions.forwardBufferSeconds.coerceIn(2, 10)) * 1_000
   }
 }
 

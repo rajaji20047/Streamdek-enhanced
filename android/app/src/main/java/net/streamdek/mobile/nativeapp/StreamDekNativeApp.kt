@@ -834,6 +834,7 @@ internal enum class SettingsRoute(@StringRes val titleRes: Int, @StringRes val s
   Plugins(R.string.settings_m_plugins, R.string.settings_route_plugins_subtitle),
   M3uPlaylists(R.string.settings_m_playlists, R.string.settings_route_playlists_subtitle),
   Debrid(R.string.settings_m_premium_services, R.string.settings_route_debrid_subtitle),
+  CloudManager(R.string.settings_cloud_manager, R.string.settings_cloud_manager_description),
   PeerToPeer(R.string.settings_m_peer_to_peer, R.string.settings_route_peer_to_peer_subtitle),
   // Connections — other services and devices.
   ContentServices(R.string.settings_dest_content_services, R.string.settings_route_content_services_subtitle),
@@ -4667,7 +4668,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         .filter { it.source.repoUrl in repos }
         .mapTo(hashSetOf()) { cloudStreamAddonId(it) }
     } else emptySet()
-    val hasDebrid = uiState.debridAccounts.any { it.enabled }
+    val hasDebrid = uiState.debridAccounts.any { it.enabled && !it.cloudOnly }
     val preferredQuality = uiState.preferredQuality
     val maxFileSizeGb = uiState.maxFileSizeGb
     val filters = uiState.streamFilters.let {
@@ -8148,7 +8149,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     val session = uiState.session
     // Device keys mark streams without an account, the same as playback resolves without one.
     val deviceDebrid = deviceDebrid()
-    if (deviceDebrid == null && (session == null || uiState.debridAccounts.none { it.enabled })) return
+    if (deviceDebrid == null && (session == null || uiState.debridAccounts.none { it.enabled && !it.cloudOnly })) return
     // Streams fetched through StreamDek's servers already carry their markers.
     val hashes = uiState.availableStreams
       .filter { it.cachedBy.isEmpty() }
@@ -8584,7 +8585,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     // signed out with keys on the device still plays; only the server path needs the session.
     val deviceDebrid = deviceDebrid()
     val session = uiState.session
-    if (deviceDebrid != null || (session != null && uiState.debridAccounts.any { it.enabled })) {
+    if (deviceDebrid != null || (session != null && uiState.debridAccounts.any { it.enabled && !it.cloudOnly })) {
       // Streaming directly means this device talks to its own premium services, so the provider
       // sees the viewer's address rather than one StreamDek server address shared by everyone.
       // The server path exists only when this account explicitly enabled Server-Side Streaming.
@@ -10491,7 +10492,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   /** The connected services as this device holds them, for when the keys are not in the cloud. */
   private fun localDebridAccounts(): List<DebridAccount> =
     DebridKeyStore.load(getApplication()).map { key ->
-      DebridAccount(provider = key.provider, enabled = key.enabled, priority = key.priority, username = key.username)
+      DebridAccount(provider = key.provider, enabled = key.enabled, priority = key.priority, username = key.username, cloudOnly = key.cloudOnly)
     }
 
   private fun applyLocalDebridKeys(keys: List<DebridKeyStore.StoredKey>): Boolean {
@@ -10971,6 +10972,105 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         },
       )
     }
+  }
+
+  /** Cloud Manager only, per service. Device store first; account copy when syncing. */
+  fun setDebridAccountCloudOnly(provider: String, cloudOnly: Boolean) {
+    val stored = DebridKeyStore.load(getApplication()).map { key ->
+      if (key.provider == provider) key.copy(cloudOnly = cloudOnly) else key
+    }
+    val savedLocally = DebridKeyStore.save(getApplication(), stored)
+    deviceDebridManager = null
+    uiState = uiState.copy(
+      debridAccounts = uiState.debridAccounts.map { account ->
+        if (account.provider == provider) account.copy(cloudOnly = cloudOnly) else account
+      },
+    )
+    val session = debridSyncSession()
+    if (session == null) {
+      showDebridNotice(
+        if (savedLocally) {
+          "${debridProviderLabel(provider)} ${if (cloudOnly) "is now Cloud Manager only" else "is back in source checks"}.${debridDeviceOnlySuffix()}"
+        } else {
+          "Premium-service keys could not be saved on this device."
+        },
+        isError = !savedLocally,
+        loading = false,
+      )
+      return
+    }
+    launchWork(
+      onStart = {},
+      block = { apiClient.setDebridAccountCloudOnly(session, provider, cloudOnly) },
+      onSuccess = {
+        showDebridNotice(
+          "${debridProviderLabel(provider)} ${if (cloudOnly) "is now Cloud Manager only" else "is back in source checks"}.",
+          loading = false,
+        )
+      },
+      // The device copy already holds the choice and playback reads it, so a server refusal
+      // only means other devices will not see it yet — say that, do not flip the switch back.
+      onFailure = { message ->
+        showDebridNotice(
+          "Saved on this device. Your StreamDek account did not accept it yet: $message",
+          isError = true,
+          loading = false,
+        )
+      },
+    )
+  }
+
+  /** Plays one Cloud Manager file through the regular player. */
+  fun playCloudFile(providerLabel: String, filename: String, url: String, sizeBytes: Long) {
+    uiState = uiState.copy(
+      returnToDetailAfterPlayer = false,
+      playerReturnDetail = null,
+      playerSession = PlayerSession(
+        holdToSpeedEnabled = uiState.holdToSpeedEnabled,
+        holdToSpeedMultiplier = uiState.holdToSpeedMultiplier,
+        swipeToSeekEnabled = uiState.swipeToSeekEnabled,
+        doubleTapSeekEnabled = uiState.doubleTapSeekEnabled,
+        doubleTapSeekSeconds = uiState.doubleTapSeekSeconds,
+        doubleTapPlayPauseEnabled = uiState.doubleTapPlayPauseEnabled,
+        showPlayerControlLabels = uiState.showPlayerControlLabels,
+        playerControlLayout = uiState.playerControlLayout,
+        fullscreenStatusBar = uiState.fullscreenStatusBar,
+        playerTitleDisplay = uiState.playerTitleDisplay,
+        favoriteSourceKeys = uiState.favoriteSourceKeys,
+        levelGesturesEnabled = uiState.playerLevelGesturesEnabled,
+        url = url,
+        title = filename,
+        subtitle = providerLabel,
+        sourceLabel = providerLabel,
+        sizeLabel = if (sizeBytes > 0) formatBytesLabel(sizeBytes) else null,
+        mediaId = "cloud:" + url.hashCode().toUInt().toString(16),
+        mediaType = "movie",
+        isLive = false,
+        pictureInPictureEnabled = uiState.pictureInPictureEnabled,
+        decoderMode = uiState.decoderMode,
+        renderSurface = uiState.renderSurface,
+        playerEngine = uiState.playerEngine,
+        skipShortSources = false,
+        showContentAdvisories = false,
+      ),
+    )
+  }
+
+  /** Downloads one Cloud Manager file into the regular downloads list. */
+  fun downloadCloudFile(providerLabel: String, filename: String, url: String, sizeBytes: Long) {
+    StreamDekDownloads.startDownload(
+      id = "cloud:" + url.hashCode().toUInt().toString(16),
+      url = url,
+      media = DownloadMedia(
+        mediaId = "cloud:" + url.hashCode().toUInt().toString(16),
+        mediaType = "movie",
+        title = filename,
+      ),
+      mimeType = StreamDekDownloads.inferMimeType(url, filename),
+      downloadOwner = uiState.activeProfileId,
+    )
+    uiState = uiState.copy(infoMessage = "Downloading $filename from $providerLabel")
+    refreshDownloads()
   }
 
   fun moveDebridAccount(provider: String, delta: Int) {
@@ -25195,6 +25295,8 @@ private fun SettingsTab(
           SettingsDivider()
           SettingsNavRow("DB", Color(0xFF8B5CF6), stringResource(R.string.settings_m_premium_services), if (uiState.debridAccounts.any { it.enabled }) stringResource(R.string.debrid_connected_services) else stringResource(R.string.settings_state_off), onClick = { onRouteChange(SettingsRoute.Debrid) })
           SettingsDivider()
+          SettingsNavRow("CLD", Color(0xFF38BDF8), stringResource(R.string.settings_cloud_manager), stringResource(R.string.settings_cloud_manager_description), onClick = { onRouteChange(SettingsRoute.CloudManager) })
+          SettingsDivider()
           SettingsNavRow("P2P", Color(0xFF94A3B8), stringResource(R.string.settings_m_peer_to_peer), if (uiState.peerStreamSettings.enabled) stringResource(R.string.settings_summary_p2p_on, uiState.peerStreamStatus.cacheSizeGb) else stringResource(R.string.settings_state_off), onClick = { onRouteChange(SettingsRoute.PeerToPeer) })
         }
       }
@@ -26105,7 +26207,14 @@ private fun SettingsTab(
             actions = contentServiceActions,
           )
         }
-        SettingsRoute.Debrid -> item { DebridSettingsSummary(uiState, onRefreshDebrid, onAddDebrid, onRemoveDebrid, onSetDebridEnabled, onMoveDebrid, onSetDebridCloudSync, onPremiumizeSignIn, onRealDebridSignIn, onDismissDebridSignIn, onDismissDebridNotice) }
+        SettingsRoute.Debrid -> item { DebridSettingsSummary(uiState, onRefreshDebrid, onAddDebrid, onRemoveDebrid, onSetDebridEnabled, playerSettingsViewModel::setDebridAccountCloudOnly, onMoveDebrid, onSetDebridCloudSync, onPremiumizeSignIn, onRealDebridSignIn, onDismissDebridSignIn, onDismissDebridNotice) }
+        SettingsRoute.CloudManager -> item {
+          CloudManagerSettings(
+            accounts = uiState.debridAccounts,
+            onPlayCloudFile = playerSettingsViewModel::playCloudFile,
+            onDownloadCloudFile = playerSettingsViewModel::downloadCloudFile,
+          )
+        }
         SettingsRoute.SyncServices -> {
           item { SyncServicesSettingsSummary(uiState, onRouteChange, onRefreshSyncServices, onPrimarySyncServiceChange) }
           item {
@@ -30845,7 +30954,7 @@ private fun AddonsSettingsSummary(uiState: AppUiState, onRefreshAddons: () -> Un
 }
 
 @Composable
-private fun DebridServiceCard(providerLabel: String, account: DebridAccount, index: Int, total: Int, orderNumber: Int, isActive: Boolean, onRemoveDebrid: (String) -> Unit, onSetDebridEnabled: (String, Boolean) -> Unit, onMoveDebrid: (String, Int) -> Unit) {
+private fun DebridServiceCard(providerLabel: String, account: DebridAccount, index: Int, total: Int, orderNumber: Int, isActive: Boolean, onRemoveDebrid: (String) -> Unit, onSetDebridEnabled: (String, Boolean) -> Unit, onSetDebridCloudOnly: (String, Boolean) -> Unit, onMoveDebrid: (String, Int) -> Unit) {
   Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = StreamDekRadius.panelShape) {
     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
       Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -30854,6 +30963,7 @@ private fun DebridServiceCard(providerLabel: String, account: DebridAccount, ind
           Text(providerLabel, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
           val resolverStatus = when {
             !account.enabled -> "Disabled"
+            account.cloudOnly -> "Cloud Manager only"
             isActive -> "First priority"
             else -> "Backup"
           }
@@ -30864,6 +30974,13 @@ private fun DebridServiceCard(providerLabel: String, account: DebridAccount, ind
           checked = account.enabled,
           onCheckedChange = { onSetDebridEnabled(account.provider, it) },
         )
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+          Text(stringResource(R.string.debrid_cloud_only), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+          Text(stringResource(R.string.debrid_cloud_only_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f))
+        }
+        Switch(checked = account.cloudOnly, onCheckedChange = { onSetDebridCloudOnly(account.provider, it) })
       }
       Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedButton(onClick = { onMoveDebrid(account.provider, -1) }, enabled = index > 0, shape = StreamDekRadius.pill) { Text(stringResource(R.string.action_move_up)) }
@@ -30997,7 +31114,7 @@ private fun DebridSignInCard(prompt: DebridSignInPrompt, onDismiss: () -> Unit) 
 }
 
 @Composable
-private fun DebridSettingsSummary(uiState: AppUiState, onRefreshDebrid: () -> Unit, onAddDebrid: (String, String) -> Unit, onRemoveDebrid: (String) -> Unit, onSetDebridEnabled: (String, Boolean) -> Unit, onMoveDebrid: (String, Int) -> Unit, onSetDebridCloudSync: (Boolean) -> Unit, onPremiumizeSignIn: (() -> Unit)? = null, onRealDebridSignIn: (() -> Unit)? = null, onDismissDebridSignIn: (() -> Unit)? = null, onDismissDebridNotice: () -> Unit) {
+private fun DebridSettingsSummary(uiState: AppUiState, onRefreshDebrid: () -> Unit, onAddDebrid: (String, String) -> Unit, onRemoveDebrid: (String) -> Unit, onSetDebridEnabled: (String, Boolean) -> Unit, onSetDebridCloudOnly: (String, Boolean) -> Unit, onMoveDebrid: (String, Int) -> Unit, onSetDebridCloudSync: (Boolean) -> Unit, onPremiumizeSignIn: (() -> Unit)? = null, onRealDebridSignIn: (() -> Unit)? = null, onDismissDebridSignIn: (() -> Unit)? = null, onDismissDebridNotice: () -> Unit) {
   val providerOptions = DebridProviderOptions
   var selectedProvider by rememberSaveable { mutableStateOf(providerOptions.first().first) }
   var apiKey by rememberSaveable(selectedProvider) { mutableStateOf("") }
@@ -31108,7 +31225,7 @@ private fun DebridSettingsSummary(uiState: AppUiState, onRefreshDebrid: () -> Un
       accounts.forEachIndexed { index, account ->
         if (account.enabled) enabledCount++
         val label = debridProviderLabel(account.provider)
-        DebridServiceCard(providerLabel = label, account = account, index = index, total = accounts.size, orderNumber = if (account.enabled) enabledCount else index + 1, isActive = account.provider == activeProvider, onRemoveDebrid = onRemoveDebrid, onSetDebridEnabled = onSetDebridEnabled, onMoveDebrid = onMoveDebrid)
+        DebridServiceCard(providerLabel = label, account = account, index = index, total = accounts.size, orderNumber = if (account.enabled && !account.cloudOnly) enabledCount else index + 1, isActive = account.provider == activeProvider && !account.cloudOnly, onRemoveDebrid = onRemoveDebrid, onSetDebridEnabled = onSetDebridEnabled, onSetDebridCloudOnly = onSetDebridCloudOnly, onMoveDebrid = onMoveDebrid)
       }
     }
   }
@@ -35728,7 +35845,9 @@ private fun StreamResultCard(
                 .padding(horizontal = 9.dp, vertical = 4.dp),
             ) {
               Text(
-                stringResource(R.string.streams_ready_provider, debridProviderLabel(provider)),
+                // Verified-match badge: this service already holds the file, so it starts
+                // direct instead of fetching. The lightning mark is that promise at a glance.
+                "⚡" + debridProviderLabel(provider),
                 color = MaterialTheme.colorScheme.surface,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Black,

@@ -55,6 +55,8 @@ internal object DebridKeyStore {
     val refreshToken: String? = null,
     val oauthClientId: String? = null,
     val oauthClientSecret: String? = null,
+    /** Cloud Manager only: browse/play in Cloud Manager, skipped for source checks/playback. */
+    val cloudOnly: Boolean = false,
   )
 
   /**
@@ -76,6 +78,7 @@ internal object DebridKeyStore {
         key.refreshToken.orEmpty(),
         key.oauthClientId.orEmpty(),
         key.oauthClientSecret.orEmpty(),
+        if (key.cloudOnly) "1" else "0",
       ).joinToString("\t")
     }
     val prefs = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
@@ -113,6 +116,7 @@ internal object DebridKeyStore {
         refreshToken = parts.getOrNull(5)?.takeIf { it.isNotBlank() },
         oauthClientId = parts.getOrNull(6)?.takeIf { it.isNotBlank() },
         oauthClientSecret = parts.getOrNull(7)?.takeIf { it.isNotBlank() },
+        cloudOnly = parts.getOrNull(8) == "1",
       )
     }.sortedBy { it.priority }.toList()
   }

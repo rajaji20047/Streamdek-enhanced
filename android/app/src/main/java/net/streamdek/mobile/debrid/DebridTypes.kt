@@ -33,6 +33,20 @@ data class DebridStreamLink(
 
 data class DebridValidation(val valid: Boolean, val username: String? = null, val premium: Boolean? = null)
 
+/** One entry in a service's cloud: a folder to open, or a file ready to play/download. */
+data class DebridCloudItem(
+  val id: String,
+  val name: String,
+  val size: Long = 0L,
+  val isFolder: Boolean = false,
+  val status: DebridTorrentStatus = DebridTorrentStatus.Cached,
+  val progress: Int = 100,
+  /** Epoch millis when the service says it arrived, 0 when it does not say. */
+  val addedAtMs: Long = 0L,
+  /** Direct link when the listing already carries one; otherwise resolved on demand. */
+  val link: String? = null,
+)
+
 /**
  * Why one provider could not serve a source.
  *
@@ -98,6 +112,21 @@ interface DebridProviderClient {
   suspend fun getStreamLinks(torrentId: String, fileIds: List<String> = emptyList()): List<DebridStreamLink>
 
   suspend fun unrestrictLink(url: String): DebridStreamLink
+
+  /** Whether Cloud Manager can browse this service. The four official services can. */
+  val supportsCloudBrowse: Boolean get() = false
+
+  /**
+   * One level of the service's cloud. [folderId] null is the root: torrents/transfers as
+   * folders, plus any loose files the service lists there. Opening a folder lists its files.
+   */
+  suspend fun listCloud(folderId: String? = null): List<DebridCloudItem> =
+    throw IllegalStateException("This service does not offer cloud browsing")
+
+  /** A playable/downloadable link for one cloud file. */
+  suspend fun resolveCloudItem(item: DebridCloudItem, folderId: String? = null): DebridStreamLink =
+    item.link?.takeIf { it.isNotBlank() }?.let { DebridStreamLink(it, item.name, item.size) }
+      ?: throw IllegalStateException("No playable link for this file")
 }
 
 /** Providers the app can talk to, and what to call them. Mirrors SUPPORTED_DEBRID_PROVIDERS. */

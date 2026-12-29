@@ -169,6 +169,58 @@ internal class RealDebridClient(
     )
   }
 
+  override val supportsCloudBrowse: Boolean = true
+
+  override suspend fun listCloud(folderId: String?): List<DebridCloudItem> {
+    if (folderId != null) {
+      val info = authorized { DebridHttp.json(request("/torrents/info/$folderId").get().build()) }
+      val links = info.optJSONArray("links")?.strings().orEmpty()
+      return info.optJSONArray("files")?.objects().orEmpty()
+        .filter { it.optInt("selected") == 1 }
+        .mapIndexed { index, file ->
+          val path = file.optString("path")
+          DebridCloudItem(
+            id = file.optString("id"),
+            name = path.substringAfterLast('/').ifBlank { path },
+            size = file.optLong("bytes"),
+            status = mapStatus(info.optString("status")),
+            progress = info.optInt("progress"),
+            link = links.getOrNull(index),
+          )
+        }
+    }
+    val items = mutableListOf<DebridCloudItem>()
+    for (page in 1..LIBRARY_MAX_PAGES) {
+      val entries = authorized {
+        DebridHttp.jsonArray(
+          request("/torrents", mapOf("page" to page.toString(), "limit" to LIBRARY_PAGE_SIZE.toString())).get().build(),
+        )
+      }.objects()
+      entries.forEach { entry ->
+        items += DebridCloudItem(
+          id = entry.optString("id"),
+          name = entry.optString("filename"),
+          size = entry.optLong("bytes"),
+          isFolder = true,
+          status = mapStatus(entry.optString("status")),
+          progress = entry.optInt("progress"),
+          addedAtMs = parseIsoMs(entry.optString("added")),
+        )
+      }
+      if (entries.size < LIBRARY_PAGE_SIZE) break
+    }
+    return items
+  }
+
+  override suspend fun resolveCloudItem(item: DebridCloudItem, folderId: String?): DebridStreamLink {
+    val link = item.link?.takeIf { it.isNotBlank() }
+      ?: throw IllegalStateException("Real-Debrid: this file has no link yet")
+    return unrestrictLink(link)
+  }
+
+  private fun parseIsoMs(value: String): Long =
+    runCatching { java.time.Instant.parse(value).toEpochMilli() }.getOrDefault(0L)
+
   // ── Helpers ───────────────────────────────────────────────────────────────────────────────
 
   private fun mapTorrentInfo(data: JSONObject): DebridTorrentInfo {

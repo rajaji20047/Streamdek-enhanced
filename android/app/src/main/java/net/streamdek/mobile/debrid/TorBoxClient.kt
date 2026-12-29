@@ -118,6 +118,45 @@ internal class TorBoxClient(private val apiKey: String) : DebridProviderClient {
   override suspend fun unrestrictLink(url: String): DebridStreamLink =
     throw IllegalStateException("TorBox does not support hoster link unrestricting")
 
+  override val supportsCloudBrowse: Boolean = true
+
+  override suspend fun listCloud(folderId: String?): List<DebridCloudItem> {
+    if (folderId != null) {
+      val info = getTorrentInfo(folderId)
+      return info.files.map { file ->
+        DebridCloudItem(id = file.id, name = file.name, size = file.size, status = info.status, progress = info.progress)
+      }
+    }
+    val data = DebridHttp.json(request("/torrents/mylist", mapOf("bypass_cache" to "true")).get().build())
+    if (!data.optBoolean("success")) throw IllegalStateException("TorBox: could not list your cloud")
+    return data.optJSONArray("data")?.objects().orEmpty().map { torrent ->
+      DebridCloudItem(
+        id = torrent.optString("id"),
+        name = torrent.optString("name"),
+        size = torrent.optLong("size"),
+        isFolder = true,
+        status = mapStatus(torrent.optString("download_state")),
+        progress = (torrent.optDouble("progress", 0.0) * 100).toInt(),
+        addedAtMs = runCatching {
+          java.time.Instant.parse(torrent.optString("created_at")).toEpochMilli()
+        }.getOrDefault(0L),
+      )
+    }
+  }
+
+  override suspend fun resolveCloudItem(item: DebridCloudItem, folderId: String?): DebridStreamLink {
+    val torrentId = folderId ?: throw IllegalStateException("TorBox: open the folder first")
+    val data = DebridHttp.json(
+      request(
+        "/torrents/requestdl",
+        mapOf("token" to apiKey, "torrent_id" to torrentId, "file_id" to item.id, "zip_link" to "false"),
+      ).get().build(),
+    )
+    val url = data.optString("data")
+    if (!data.optBoolean("success") || url.isBlank()) throw IllegalStateException("TorBox: no download link returned")
+    return DebridStreamLink(url = url, filename = item.name, filesize = item.size)
+  }
+
   // ── Helpers ───────────────────────────────────────────────────────────────────────────────
 
   private fun mapStatus(state: String): DebridTorrentStatus {

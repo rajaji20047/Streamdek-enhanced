@@ -114,6 +114,42 @@ internal class AllDebridClient(private val apiKey: String) : DebridProviderClien
     )
   }
 
+  override val supportsCloudBrowse: Boolean = true
+
+  override suspend fun listCloud(folderId: String?): List<DebridCloudItem> {
+    if (folderId != null) {
+      val data = DebridHttp.json(request("/magnet/status", mapOf("id" to folderId)).get().build())
+      val magnet = data.optJSONObject("data")?.optJSONObject("magnets")
+      return magnet?.optJSONArray("links")?.objects().orEmpty().mapIndexed { index, link ->
+        DebridCloudItem(
+          id = index.toString(),
+          name = link.optString("filename").ifBlank { index.toString() },
+          size = link.optLong("size"),
+          status = mapStatus(magnet?.optInt("statusCode", -1) ?: -1),
+          link = link.optString("link").ifBlank { null },
+        )
+      }
+    }
+    val data = DebridHttp.json(request("/magnet/status", base = STATUS_BASE).get().build())
+    val magnets = data.optJSONObject("data")?.optJSONArray("magnets")?.objects().orEmpty()
+    return magnets.map { magnet ->
+      DebridCloudItem(
+        id = magnet.optString("id"),
+        name = magnet.optString("filename"),
+        size = magnet.optLong("size"),
+        isFolder = true,
+        status = mapStatus(magnet.optInt("statusCode", -1)),
+        progress = if (magnet.optBoolean("downloaded")) 100 else magnet.optInt("downloaded").coerceIn(0, 100),
+      )
+    }
+  }
+
+  override suspend fun resolveCloudItem(item: DebridCloudItem, folderId: String?): DebridStreamLink {
+    val link = item.link?.takeIf { it.isNotBlank() }
+      ?: throw IllegalStateException("AllDebrid: this file has no link yet")
+    return unrestrictLink(link)
+  }
+
   // ── Helpers ───────────────────────────────────────────────────────────────────────────────
 
   private fun mapTorrentInfo(magnet: JSONObject?, torrentId: String): DebridTorrentInfo {
