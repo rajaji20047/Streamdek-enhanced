@@ -39,6 +39,7 @@ internal fun settingsRouteKeywords(route: SettingsRoute): String = when (route) 
   SettingsRoute.Plugins -> "plugin source provider repository javascript cloudstream cs3 extension collection scraper"
   SettingsRoute.M3uPlaylists -> "m3u m3u8 iptv playlist url link xtream provider channels live vod refresh import"
   SettingsRoute.Debrid -> "debrid premium services real-debrid real debrid alldebrid premiumize torbox debrid-link deepbrid torrent cache cloud manager only"
+  SettingsRoute.Collections -> "collections folders groups import export share home rows"
   SettingsRoute.CloudManager -> "cloud manager browse files real-debrid torbox alldebrid premiumize download play cloud"
   SettingsRoute.ContentServices -> "content services tmdb mdblist introdb theintrodb api key keys metadata artwork posters ratings timing intro recap credits outro enrichment own key personal key device only save to streamdek account credential"
   SettingsRoute.PeerToPeer -> "peer to peer p2p torrent magnet seed cache storage engine background service"

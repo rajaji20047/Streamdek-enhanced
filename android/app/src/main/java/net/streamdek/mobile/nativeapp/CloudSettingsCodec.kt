@@ -147,6 +147,7 @@ internal fun cloudPreferencesPayload(preferences: CloudPlaybackPreferences): JSO
         .put("heroTrailersEnabled", preferences.heroTrailersEnabled)
         .put("trailerSourceOrder", preferences.trailerSourceOrder)
         .put("trailerBrightness", preferences.trailerBrightness)
+        .put("collectionsJson", preferences.collectionsJson)
         .put("continueTrailerInDetails", preferences.continueTrailerInDetails)
         .put("heroTrailerWifiOnly", preferences.heroTrailerWifiOnly)
         .put("heroTrailerResolution", preferences.heroTrailerResolution)
@@ -346,6 +347,7 @@ internal fun parseCloudSettings(accountPreferences: JSONObject, profilePreferenc
     heroTrailersEnabled = optionalBoolean(platform, "heroTrailersEnabled") ?: optionalBoolean(detail, "heroTrailersEnabled"),
     trailerSourceOrder = optionalString(platform, "trailerSourceOrder") ?: optionalString(detail, "trailerSourceOrder"),
     trailerBrightness = optionalInt(platform, "trailerBrightness") ?: optionalInt(detail, "trailerBrightness"),
+    collectionsJson = optionalString(platform, "collectionsJson") ?: optionalString(detail, "collectionsJson"),
     continueTrailerInDetails = optionalBoolean(platform, "continueTrailerInDetails") ?: optionalBoolean(detail, "continueTrailerInDetails"),
     heroTrailerWifiOnly = optionalBoolean(platform, "heroTrailerWifiOnly") ?: optionalBoolean(detail, "heroTrailerWifiOnly"),
     trailerCacheClearHours = optionalInt(detail, "trailerCacheClearHours"),

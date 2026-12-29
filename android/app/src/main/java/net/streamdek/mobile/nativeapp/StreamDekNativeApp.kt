@@ -835,6 +835,7 @@ internal enum class SettingsRoute(@StringRes val titleRes: Int, @StringRes val s
   M3uPlaylists(R.string.settings_m_playlists, R.string.settings_route_playlists_subtitle),
   Debrid(R.string.settings_m_premium_services, R.string.settings_route_debrid_subtitle),
   CloudManager(R.string.settings_cloud_manager, R.string.settings_cloud_manager_description),
+  Collections(R.string.collections_title, R.string.settings_route_collections_subtitle),
   PeerToPeer(R.string.settings_m_peer_to_peer, R.string.settings_route_peer_to_peer_subtitle),
   // Connections — other services and devices.
   ContentServices(R.string.settings_dest_content_services, R.string.settings_route_content_services_subtitle),
@@ -1461,6 +1462,8 @@ private data class AppUiState(
   val downloads: List<DownloadEntry> = emptyList(),
   val debridLoading: Boolean = false,
   val debridAccounts: List<DebridAccount> = emptyList(),
+  val userCollections: List<UserCollection> = emptyList(),
+  val stagedCollectionImport: String? = null,
   val debridNoticeMessage: String? = null,
   val debridNoticeIsError: Boolean = false,
   val traktLoading: Boolean = false,
@@ -11073,6 +11076,113 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     refreshDownloads()
   }
 
+  // ── Collections ──────────────────────────────────────────────────────────────────────────
+
+  fun refreshCollections() {
+    val loaded = CollectionsStore.load(getApplication(), uiState.activeProfileId)
+    if (loaded != uiState.userCollections) {
+      uiState = uiState.copy(userCollections = loaded)
+    }
+  }
+
+  private fun saveCollections(collections: List<UserCollection>) {
+    CollectionsStore.save(getApplication(), uiState.activeProfileId, collections)
+    uiState = uiState.copy(userCollections = collections)
+    syncCloudPreferences()
+  }
+
+  fun createCollection(name: String, emoji: String) {
+    if (name.isBlank()) return
+    saveCollections(uiState.userCollections + UserCollection(name = name.trim(), emoji = emoji.trim()))
+  }
+
+  fun renameCollection(id: String, name: String, emoji: String, description: String) {
+    saveCollections(
+      uiState.userCollections.map {
+        if (it.id == id) it.copy(name = name.trim(), emoji = emoji.trim(), description = description.trim()) else it
+      },
+    )
+  }
+
+  fun deleteCollection(id: String) {
+    saveCollections(uiState.userCollections.filterNot { it.id == id })
+  }
+
+  fun setCollectionShowOnHome(id: String, show: Boolean) {
+    saveCollections(uiState.userCollections.map { if (it.id == id) it.copy(showOnHome = show) else it })
+  }
+
+  fun removeCollectionItem(collectionId: String, item: CollectionItem) {
+    saveCollections(
+      uiState.userCollections.map { collection ->
+        if (collection.id != collectionId) collection
+        else collection.copy(items = collection.items.filterNot { it.type == item.type && it.id == item.id })
+      },
+    )
+  }
+
+  fun addDetailToCollection(collectionId: String) {
+    val detail = uiState.detail ?: return
+    val item = CollectionItem.from(detail)
+    var added = false
+    val updated = uiState.userCollections.map { collection ->
+      if (collection.id != collectionId) {
+        collection
+      } else if (collection.items.any { it.type == item.type && it.id == item.id }) {
+        collection
+      } else {
+        added = true
+        collection.copy(items = collection.items + item)
+      }
+    }
+    saveCollections(updated)
+    val name = updated.firstOrNull { it.id == collectionId }?.displayName.orEmpty()
+    uiState = uiState.copy(
+      infoMessage = if (added) "Added to $name" else "Already in $name",
+    )
+  }
+
+  fun createCollectionWithDetail(name: String) {
+    if (name.isBlank()) return
+    val detail = uiState.detail
+    val collection = UserCollection(
+      name = name.trim(),
+      items = detail?.let { listOf(CollectionItem.from(it)) }.orEmpty(),
+    )
+    saveCollections(uiState.userCollections + collection)
+    uiState = uiState.copy(infoMessage = "Added to ${collection.displayName}")
+  }
+
+  fun importCollections(raw: String): Int {
+    val incoming = CollectionsCodec.decode(raw)
+    if (incoming.isEmpty()) return 0
+    val merged = uiState.userCollections.toMutableList()
+    incoming.forEach { collection ->
+      val existingIndex = merged.indexOfFirst { it.id == collection.id || it.name.equals(collection.name, ignoreCase = true) }
+      if (existingIndex >= 0) {
+        val existing = merged[existingIndex]
+        val items = (existing.items + collection.items).distinctBy { it.type + ":" + it.id }
+        merged[existingIndex] = existing.copy(items = items)
+      } else {
+        merged += collection
+      }
+    }
+    saveCollections(merged)
+    return incoming.size
+  }
+
+  fun stageCollectionImport(data: String) {
+    uiState = uiState.copy(stagedCollectionImport = data)
+  }
+
+  fun consumeStagedCollectionImport() {
+    uiState = uiState.copy(stagedCollectionImport = null)
+  }
+
+  fun openCollectionTitle(item: MediaItem) {
+    loadDetail(item.type, item.id, item)
+  }
+
   fun moveDebridAccount(provider: String, delta: Int) {
     val session = debridSyncSession() ?: run {
       val stored = DebridKeyStore.load(getApplication()).toMutableList()
@@ -11769,6 +11879,14 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     preferences.heroTrailersEnabled?.let(appSettingsStore::saveHeroTrailersEnabled)
     preferences.trailerSourceOrder?.let(appSettingsStore::saveTrailerSourceOrder)
     preferences.trailerBrightness?.let(appSettingsStore::saveTrailerBrightness)
+    preferences.collectionsJson?.let { json ->
+      val incoming = CollectionsCodec.decode(json)
+      if (incoming.isNotEmpty()) {
+        val merged = (incoming + uiState.userCollections.filter { local -> incoming.none { it.id == local.id } })
+        CollectionsStore.save(getApplication(), uiState.activeProfileId, merged)
+        uiState = uiState.copy(userCollections = merged)
+      }
+    }
     preferences.continueTrailerInDetails?.let(appSettingsStore::saveContinueTrailerInDetails)
     preferences.heroTrailerWifiOnly?.let(appSettingsStore::saveHeroTrailerWifiOnly)
     preferences.heroTrailerResolution?.let(appSettingsStore::saveHeroTrailerResolution)
@@ -13222,6 +13340,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       heroTrailersEnabled = uiState.heroTrailersEnabled,
       trailerSourceOrder = uiState.trailerSourceOrder,
       trailerBrightness = uiState.trailerBrightness,
+      collectionsJson = CollectionsCodec.encode(uiState.userCollections),
       continueTrailerInDetails = uiState.continueTrailerInDetails,
       heroTrailerWifiOnly = uiState.heroTrailerWifiOnly,
       heroTrailerResolution = uiState.heroTrailerResolution,
@@ -16083,6 +16202,8 @@ fun StreamDekNativeApp(
   onEpisodeNotificationConsumed: () -> Unit = {},
   pendingTvLinkCode: String? = null,
   onTvLinkCodeConsumed: () -> Unit = {},
+  pendingDeepLink: StreamDekDeepLink? = null,
+  onDeepLinkConsumed: () -> Unit = {},
 ) {
   val application = androidx.compose.ui.platform.LocalContext.current.applicationContext as Application
   // The very instance StreamDekNativeAppContent goes on to resolve: viewModel() is keyed on the
@@ -16099,6 +16220,8 @@ fun StreamDekNativeApp(
       onEpisodeNotificationConsumed = onEpisodeNotificationConsumed,
       pendingTvLinkCode = pendingTvLinkCode,
       onTvLinkCodeConsumed = onTvLinkCodeConsumed,
+      pendingDeepLink = pendingDeepLink,
+      onDeepLinkConsumed = onDeepLinkConsumed,
     )
   }
 }
@@ -16114,6 +16237,8 @@ private fun StreamDekNativeAppContent(
   onEpisodeNotificationConsumed: () -> Unit = {},
   pendingTvLinkCode: String? = null,
   onTvLinkCodeConsumed: () -> Unit = {},
+  pendingDeepLink: StreamDekDeepLink? = null,
+  onDeepLinkConsumed: () -> Unit = {},
 ) {
   val context = androidx.compose.ui.platform.LocalContext.current.applicationContext as Application
   val viewModel = viewModel<NativeAppViewModel>(factory = NativeAppViewModelFactory(context))
@@ -16384,7 +16509,7 @@ private fun StreamDekNativeAppContent(
                 }
               }
               else -> rootStateHolder.SaveableStateProvider("main_scene") {
-                MainScene(viewModel, pendingSetupDestination, onSetupDestinationConsumed, pendingAddonManifestUrl, onAddonManifestConsumed, pendingEpisodeNotification, onEpisodeNotificationConsumed, pendingTvLinkCode, onTvLinkCodeConsumed)
+                MainScene(viewModel, pendingSetupDestination, onSetupDestinationConsumed, pendingAddonManifestUrl, onAddonManifestConsumed, pendingEpisodeNotification, onEpisodeNotificationConsumed, pendingTvLinkCode, onTvLinkCodeConsumed, pendingDeepLink, onDeepLinkConsumed)
               }
           }
           // Sits above the scene rather than inside it so it reads the same over the launch screen,
@@ -17368,6 +17493,8 @@ private fun MainScene(
   onEpisodeNotificationConsumed: () -> Unit,
   pendingTvLinkCode: String? = null,
   onTvLinkCodeConsumed: () -> Unit = {},
+  pendingDeepLink: StreamDekDeepLink? = null,
+  onDeepLinkConsumed: () -> Unit = {},
 ) {
   val launchContext = androidx.compose.ui.platform.LocalContext.current
   val uiState = viewModel.uiState
@@ -17456,6 +17583,38 @@ private fun MainScene(
     openDetail = "tv" to target.mediaId
     viewModel.loadDetail("tv", target.mediaId, fallback)
     onEpisodeNotificationConsumed()
+  }
+  LaunchedEffect(uiState.activeProfileId) {
+    viewModel.refreshCollections()
+  }
+  // Deep links wait out sign-in/profile like notifications do, then open exactly what was
+  // linked — a title page (never auto-play), a search, or a collection import to review.
+  LaunchedEffect(pendingDeepLink, uiState.booting, uiState.activeProfileId, uiState.showProfilePicker, uiState.profileTransitioning) {
+    val link = pendingDeepLink ?: return@LaunchedEffect
+    if (uiState.booting || uiState.activeProfileId == null || uiState.showProfilePicker || uiState.profileTransitioning) return@LaunchedEffect
+    when (link) {
+      is StreamDekDeepLink.Title -> {
+        val fallback = MediaItem(
+          id = link.id, type = link.type, title = "", year = null, poster = null,
+          backdrop = null, rating = null, description = "",
+          resumeSeasonNumber = link.season, resumeEpisodeNumber = link.episode,
+        )
+        openDetail = link.type to link.id
+        viewModel.loadDetail(link.type, link.id, fallback)
+      }
+      is StreamDekDeepLink.Search -> {
+        openDetail = null
+        selectedTab = MainTab.Search
+        viewModel.search(link.query)
+      }
+      is StreamDekDeepLink.CollectionImport -> {
+        openDetail = null
+        selectedTab = MainTab.Settings
+        settingsStackRaw = SettingsRoute.Collections.name
+        viewModel.stageCollectionImport(link.data)
+      }
+    }
+    onDeepLinkConsumed()
   }
   val browseRow = uiState.browseRow
   val networkBrowse = uiState.networkBrowseItem
@@ -18313,6 +18472,8 @@ private fun MainScene(
           },
           onLoadStreams = viewModel::loadStreamsForCurrentDetail,
           onShowAllResolutionsOnce = viewModel::showAllResolutionsOnce,
+          onAddDetailToCollection = viewModel::addDetailToCollection,
+          onCreateCollectionWithDetail = viewModel::createCollectionWithDetail,
           onShowUnknownBitrateOnce = viewModel::showUnknownBitrateOnce,
           onDetailTabChange = viewModel::setDetailSelectedTab,
           onPlayStream = { stream, episode -> viewModel.playStream(stream, episode) },
@@ -18839,7 +19000,7 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
   val liveFavouritesTitle = stringResource(R.string.home_row_live_favourites)
   val playlistLiveTitle = stringResource(R.string.home_row_playlist_live)
   val playlistVodTitle = stringResource(R.string.home_row_playlist_vod)
-  val rows = remember(uiState.homeSections, continueWatching, recommendations, trending, uiState.mergedWatchlist, uiState.favouriteChannels, uiState.m3uChannels, uiState.m3uVodItems, uiState.addonCatalogRatings, uiState.ratingsEnabled, uiState.newEpisodeItems, uiState.showNewEpisodesRow, uiState.defaultAppCatalogsEnabled, uiState.homeCatalogRows, uiState.homeRows.mode, uiState.homeRows.sourceOrder, continueWatchingTitle, newEpisodesTitle, liveFavouritesTitle, playlistLiveTitle, playlistVodTitle) {
+  val rows = remember(uiState.homeSections, continueWatching, recommendations, trending, uiState.mergedWatchlist, uiState.favouriteChannels, uiState.m3uChannels, uiState.m3uVodItems, uiState.addonCatalogRatings, uiState.ratingsEnabled, uiState.newEpisodeItems, uiState.showNewEpisodesRow, uiState.defaultAppCatalogsEnabled, uiState.homeCatalogRows, uiState.homeRows.mode, uiState.homeRows.sourceOrder, uiState.userCollections, continueWatchingTitle, newEpisodesTitle, liveFavouritesTitle, playlistLiveTitle, playlistVodTitle) {
     buildList {
       if (continueWatching.isNotEmpty()) add(HomeRow("continue", continueWatchingTitle, continueWatching))
       // Straight after Continue Watching, as on the television: both answer "what should I put on
@@ -18909,6 +19070,18 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
       addAll(leadingRows.sortedBy { LEADING_HOME_CATALOG_IDS.indexOf(it.id) })
       addAll(liveRows)
       networksRow?.let(::add)
+      // The viewer's own folders, above the catalogues: they put these together by hand.
+      uiState.userCollections
+        .filter { it.showOnHome && it.items.isNotEmpty() }
+        .forEach { collection ->
+          add(
+            HomeRow(
+              id = "collection:" + collection.id,
+              title = collection.displayName,
+              items = collection.items.map { it.toMediaItem() },
+            ),
+          )
+        }
       addAll(laterRows)
     }.map { row -> row.copy(items = row.items.distinctBy(::mediaCollectionKey)) }
   }
@@ -25297,6 +25470,8 @@ private fun SettingsTab(
           SettingsDivider()
           SettingsNavRow("CLD", Color(0xFF38BDF8), stringResource(R.string.settings_cloud_manager), stringResource(R.string.settings_cloud_manager_description), onClick = { onRouteChange(SettingsRoute.CloudManager) })
           SettingsDivider()
+          SettingsNavRow("COL", Color(0xFFF59E0B), stringResource(R.string.collections_title), stringResource(R.string.settings_route_collections_subtitle), onClick = { onRouteChange(SettingsRoute.Collections) })
+          SettingsDivider()
           SettingsNavRow("P2P", Color(0xFF94A3B8), stringResource(R.string.settings_m_peer_to_peer), if (uiState.peerStreamSettings.enabled) stringResource(R.string.settings_summary_p2p_on, uiState.peerStreamStatus.cacheSizeGb) else stringResource(R.string.settings_state_off), onClick = { onRouteChange(SettingsRoute.PeerToPeer) })
         }
       }
@@ -26213,6 +26388,20 @@ private fun SettingsTab(
             accounts = uiState.debridAccounts,
             onPlayCloudFile = playerSettingsViewModel::playCloudFile,
             onDownloadCloudFile = playerSettingsViewModel::downloadCloudFile,
+          )
+        }
+        SettingsRoute.Collections -> item {
+          CollectionsSettings(
+            collections = uiState.userCollections,
+            stagedImport = uiState.stagedCollectionImport,
+            onStagedImportConsumed = playerSettingsViewModel::consumeStagedCollectionImport,
+            onCreate = playerSettingsViewModel::createCollection,
+            onRename = playerSettingsViewModel::renameCollection,
+            onDelete = playerSettingsViewModel::deleteCollection,
+            onSetShowOnHome = playerSettingsViewModel::setCollectionShowOnHome,
+            onRemoveItem = playerSettingsViewModel::removeCollectionItem,
+            onImport = playerSettingsViewModel::importCollections,
+            onOpenTitle = { item -> playerSettingsViewModel.openCollectionTitle(item) },
           )
         }
         SettingsRoute.SyncServices -> {
@@ -31933,6 +32122,8 @@ private fun DetailScreen(
   /** The picker's one-off stream-filter overrides. */
   onShowAllResolutionsOnce: () -> Unit = {},
   onShowUnknownBitrateOnce: () -> Unit = {},
+  onAddDetailToCollection: (String) -> Unit = {},
+  onCreateCollectionWithDetail: (String) -> Unit = {},
   /** Autoplay is on but its start delay has not elapsed yet. */
   trailerAutoplayPending: Boolean = false,
 ) {
@@ -32092,6 +32283,22 @@ private fun DetailScreen(
   val overview = if (uiState.detailIsLive) "" else detail.description.ifBlank { "No synopsis available." }
   var overviewExpanded by rememberSaveable(detail.id, "overview") { mutableStateOf(false) }
   var trailerPopupUrl by rememberSaveable(detail.id, "trailer") { mutableStateOf<String?>(null) }
+  var showAddToCollection by rememberSaveable(detail.id, "collection") { mutableStateOf(false) }
+  if (showAddToCollection) {
+    AddToCollectionDialog(
+      collections = uiState.userCollections,
+      titleName = detail.title,
+      onDismiss = { showAddToCollection = false },
+      onPick = { collectionId ->
+        onAddDetailToCollection(collectionId)
+        showAddToCollection = false
+      },
+      onCreateAndAdd = { name ->
+        onCreateCollectionWithDetail(name)
+        showAddToCollection = false
+      },
+    )
+  }
   LaunchedEffect(episodePageId) {
     if (episodePageId != null) trailerPopupUrl = null
   }
@@ -32284,6 +32491,7 @@ private fun DetailScreen(
           },
           onEpisodes = { selectedTab = DetailTab.Episodes.name; onDetailTabChange(DetailTab.Episodes.name) },
           onSave = { onToggleWatchlist(watchlistItem) },
+          onAddToCollection = if (uiState.detailIsLive) null else ({ showAddToCollection = true }),
           onToggleFavourite = onToggleFavourite,
           onToggleWatched = { onSetMovieWatched(detail, !movieWatched) },
         )
@@ -33744,6 +33952,7 @@ private fun ClassicDetailHero(
   /** A part-watched movie: the Resume button can flip to Restart Movie. */
   canRestartMovie: Boolean = false,
   onRestartMovie: () -> Unit = {},
+  onAddToCollection: (() -> Unit)? = null,
   trailerBrightness: Int = 100,
   trailerSourceOrder: String = "TMDB",
   trailerStartPositionMs: Long = 0L,
@@ -34071,6 +34280,8 @@ private fun ClassicDetailHero(
           onStreams = onStreams, onEpisodes = onEpisodes, onSave = onSave, onToggleWatched = onToggleWatched,
           showFavouriteAction = showFavouriteAction, isFavourite = isFavourite, onToggleFavourite = onToggleFavourite,
           canRestartMovie = canRestartMovie, onRestartMovie = onRestartMovie,
+          shareTitle = detail.title, shareUrl = streamDekShareUrl(detail.type, detail.id),
+          onAddToCollection = onAddToCollection,
         )
         if (overview.isNotBlank()) {
           Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -34140,6 +34351,7 @@ private fun DetailHero(
   /** A part-watched movie: the Resume button can flip to Restart Movie. */
   canRestartMovie: Boolean = false,
   onRestartMovie: () -> Unit = {},
+  onAddToCollection: (() -> Unit)? = null,
   trailerBrightness: Int = 100,
   trailerSourceOrder: String = "TMDB",
   trailerStartPositionMs: Long = 0L,
@@ -34154,6 +34366,7 @@ private fun DetailHero(
       adaptiveArtwork = adaptiveArtwork,
       canRestartMovie = canRestartMovie,
       onRestartMovie = onRestartMovie,
+      onAddToCollection = onAddToCollection,
       trailerBrightness = trailerBrightness,
       trailerSourceOrder = trailerSourceOrder,
       trailerStartPositionMs = trailerStartPositionMs,
@@ -34451,6 +34664,8 @@ private fun DetailHero(
           onToggleFavourite = onToggleFavourite,
           canRestartMovie = canRestartMovie,
           onRestartMovie = onRestartMovie,
+          shareTitle = detail.title, shareUrl = streamDekShareUrl(detail.type, detail.id),
+          onAddToCollection = onAddToCollection,
           modifier = Modifier.padding(top = if (lightDetail && style == DetailPageStyle.Centered) 10.dp else 0.dp),
           actionSpacing = if (lightDetail && style == DetailPageStyle.Centered) 19.dp else 24.dp,
         )
@@ -34533,7 +34748,11 @@ private fun StreamDekDetailActions(
   onToggleFavourite: () -> Unit = {},
   canRestartMovie: Boolean = false,
   onRestartMovie: () -> Unit = {},
+  shareTitle: String? = null,
+  shareUrl: String? = null,
+  onAddToCollection: (() -> Unit)? = null,
 ) {
+  val shareContext = LocalContext.current
   val foreground = MaterialTheme.colorScheme.onBackground
   val background = MaterialTheme.colorScheme.background
   val lightMode = background.luminance() > 0.5f
@@ -34679,6 +34898,26 @@ private fun StreamDekDetailActions(
           DetailIconOnlyPill(if (isFavourite) stringResource(R.string.detail_favourited) else stringResource(R.string.action_favourite), isFavourite, onToggleFavourite) {
             Icon(if (isFavourite) Icons.Rounded.Star else Icons.Rounded.StarBorder, contentDescription = null, modifier = Modifier.size(19.dp))
           }
+        }
+        if (onAddToCollection != null) {
+          DetailIconOnlyPill("Collection", false, onAddToCollection) {
+            Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(19.dp))
+          }
+        }
+        if (!shareUrl.isNullOrBlank()) {
+          DetailIconOnlyPill("Share", false, {
+            val send = Intent(Intent.ACTION_SEND).apply {
+              type = "text/plain"
+              putExtra(Intent.EXTRA_SUBJECT, shareTitle.orEmpty())
+              putExtra(
+                Intent.EXTRA_TEXT,
+                listOfNotNull(shareTitle?.takeIf { it.isNotBlank() }, shareUrl).joinToString("\n"),
+              )
+            }
+            runCatching {
+              shareContext.startActivity(Intent.createChooser(send, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+          }) { Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(19.dp)) }
         }
         if (showWatchedAction) {
           DetailIconOnlyPill(if (watched) "Watched" else "Seen", watched, onToggleWatched) {

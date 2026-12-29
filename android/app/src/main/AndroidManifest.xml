@@ -59,6 +59,18 @@
         <data android:host="streamdek.net"/>
         <data android:path="/link-tv"/>
       </intent-filter>
+      <!-- Share/deep links: a title, a search, or an imported collection. -->
+      <intent-filter android:autoVerify="true">
+        <action android:name="android.intent.action.VIEW"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <category android:name="android.intent.category.BROWSABLE"/>
+        <data android:scheme="https"/>
+        <data android:host="www.streamdek.net"/>
+        <data android:host="streamdek.net"/>
+        <data android:pathPrefix="/watch/"/>
+        <data android:path="/search"/>
+        <data android:path="/collection"/>
+      </intent-filter>
     </activity>
     <activity android:name=".nativeapp.CloudStreamSettingsActivity" android:exported="false" android:theme="@style/Theme.StreamDek.PluginSettings" android:configChanges="orientation|screenSize|keyboardHidden" />
     <service

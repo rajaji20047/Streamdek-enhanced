@@ -365,6 +365,7 @@ data class CloudPlaybackPreferences(
   val heroTrailersEnabled: Boolean? = null,
   val trailerSourceOrder: String? = null,
   val trailerBrightness: Int? = null,
+  val collectionsJson: String? = null,
   val continueTrailerInDetails: Boolean? = null,
   val heroTrailerWifiOnly: Boolean? = null,
   val heroTrailerResolution: Int? = null,

@@ -24,6 +24,8 @@ import net.streamdek.mobile.nativeapp.localizedAppContext
 import net.streamdek.mobile.nativeapp.themedAppContext
 import net.streamdek.mobile.nativeapp.EpisodeNotificationSystem
 import net.streamdek.mobile.nativeapp.EpisodeNotificationTarget
+import net.streamdek.mobile.nativeapp.StreamDekDeepLink
+import net.streamdek.mobile.nativeapp.parseStreamDekDeepLink
 
 class MainActivity : ComponentActivity() {
   override fun attachBaseContext(newBase: Context) {
@@ -38,6 +40,8 @@ class MainActivity : ComponentActivity() {
   private val pendingEpisodeNotification = mutableStateOf<EpisodeNotificationTarget?>(null)
   /** A television's pairing code from its QR link, waiting to be reviewed and approved. */
   private val pendingTvLinkCode = mutableStateOf<String?>(null)
+  /** A title/search/collection deep link, waiting for the app to be past sign-in/profile. */
+  private val pendingDeepLink = mutableStateOf<StreamDekDeepLink?>(null)
 
   companion object {
     @JvmStatic
@@ -151,6 +155,8 @@ class MainActivity : ComponentActivity() {
           onEpisodeNotificationConsumed = { pendingEpisodeNotification.value = null },
           pendingTvLinkCode = pendingTvLinkCode.value,
           onTvLinkCodeConsumed = { pendingTvLinkCode.value = null },
+          pendingDeepLink = pendingDeepLink.value,
+          onDeepLinkConsumed = { pendingDeepLink.value = null },
         )
       }
     }
@@ -175,6 +181,10 @@ class MainActivity : ComponentActivity() {
     val link = intent.dataString ?: return
     net.streamdek.mobile.nativeapp.parseTvLinkCode(link)?.let { code ->
       pendingTvLinkCode.value = code
+      return
+    }
+    parseStreamDekDeepLink(link)?.let { deepLink ->
+      pendingDeepLink.value = deepLink
       return
     }
     normalizeSetupDestination(link)?.let { destination ->

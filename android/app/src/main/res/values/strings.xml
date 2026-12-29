@@ -3099,4 +3099,12 @@
     <string name="cloud_problem_unsupported">This service does not offer cloud browsing.</string>
     <string name="cloud_stat_storage">In your cloud</string>
     <string name="cloud_stat_arriving">Arriving</string>
+    <string name="collections_title">Collections</string>
+    <string name="collections_none_title">No collections yet</string>
+    <string name="collections_none_detail">Group catalogs, movies and series into folders of your own, or import a collection somebody shared.</string>
+    <string name="collections_create">Create collection</string>
+    <string name="collections_import">Import</string>
+    <string name="collections_import_detail">Paste a collection link or JSON somebody shared with you.</string>
+    <string name="collections_show_on_home">Show on Home</string>
+    <string name="settings_route_collections_subtitle">Folders of titles you group yourself.</string>
 </resources>
