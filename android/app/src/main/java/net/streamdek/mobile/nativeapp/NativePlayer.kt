@@ -1217,7 +1217,32 @@ fun NativePlayerScreen(
     }
   }
 
+  val shortSourceTryingNextMessage = stringResource(R.string.stream_filter_short_trying_next)
+  val shortSourceNoAlternativeMessage = stringResource(R.string.stream_filter_short_no_alternative)
   val playerLoadCallback: (Double, Int, Int) -> Unit = { loadedDuration, width, height ->
+    // A movie or episode source that opens as a clip under three minutes is not the title — it
+    // is a debrid status video or a trailer standing in for it. Move on to the next untried
+    // source at the same resume point instead of playing it. A title whose own runtime is that
+    // short is left alone, as are live channels and playlist items.
+    if (
+      session.skipShortSources && !session.isLive && !session.isVod &&
+      loadedDuration > 0.0 && loadedDuration < 180.0 &&
+      (session.runtimeMinutes == null || session.runtimeMinutes >= 3)
+    ) {
+      session.currentStream?.let { current ->
+        val key = playerStreamIdentity(current)
+        if (key !in failedSourceKeys) failedSourceKeys.add(key)
+      }
+      val nextSource = nextUntriedPlaybackSource(availableStreams, session.currentStream, failedSourceKeys.toSet())
+      android.util.Log.w("StreamDekPlayer", "short source (${loadedDuration.toInt()}s) for ${session.mediaType}:${session.mediaId}; ${if (nextSource != null) "trying another stream" else "no alternative"}")
+      InAppLogger.warn("Player/Playback", "short source ${loadedDuration.toInt()}s skipped")
+      if (nextSource != null) {
+        error = shortSourceTryingNextMessage
+        onSelectStream(nextSource, session.resumePercent)
+      } else {
+        error = shortSourceNoAlternativeMessage
+      }
+    }
     hasLoaded = true
     loadedVideoWidth = width
     loadedVideoHeight = height

@@ -457,6 +457,7 @@ data class CloudPlaybackPreferences(
   val timingProviderFallbackEnabled: Boolean? = null,
   val showStreamsList: Boolean? = null,
   val rememberLastSource: Boolean? = null,
+  val skipShortSources: Boolean? = null,
   val preferMediaServerSource: Boolean? = null,
   val mediaServerProvidersWithOtherSources: List<String>? = null,
   val blurUnwatchedEpisodes: Boolean? = null,
@@ -686,6 +687,8 @@ data class PlayerSession(
   /** True when this session plays a retained (Fast Resume) URL. Official 2.2.10 tracks it so a
    * failed retained link is refreshed instead of being retried dead. */
   val retainedUrlUsed: Boolean = false,
+  /** Skip movie/episode sources under three minutes; see the Streams setting. */
+  val skipShortSources: Boolean = true,
   val currentStream: AddonStream? = null,
   val imdbId: String? = null,
   val tmdbId: Int? = null,

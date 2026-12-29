@@ -122,6 +122,7 @@ internal fun cloudPreferencesPayload(preferences: CloudPlaybackPreferences): JSO
   val streams = JSONObject()
     .put("showStreamsList", preferences.showStreamsList)
     .put("rememberLastSource", preferences.rememberLastSource)
+    .put("skipShortSources", preferences.skipShortSources)
     .put("mediaServerProvidersWithOtherSources", preferences.mediaServerProvidersWithOtherSources?.let(::JSONArray))
     .put("preferMediaServerSource", preferences.preferMediaServerSource)
     .put("favoriteSourceKeys", preferences.favoriteSourceKeys?.let(::JSONArray))
@@ -420,6 +421,7 @@ internal fun parseCloudSettings(accountPreferences: JSONObject, profilePreferenc
     timingProviderFallbackEnabled = optionalBoolean(playback, "timingProviderFallbackEnabled"),
     showStreamsList = optionalBoolean(streams, "showStreamsList"),
     rememberLastSource = optionalBoolean(streams, "rememberLastSource"),
+    skipShortSources = optionalBoolean(streams, "skipShortSources"),
     preferMediaServerSource = optionalBoolean(streams, "preferMediaServerSource"),
     mediaServerProvidersWithOtherSources = optionalStringList(streams, "mediaServerProvidersWithOtherSources"),
     favoriteSourceKeys = optionalStringList(streams, "favoriteSourceKeys"),

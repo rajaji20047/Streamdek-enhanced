@@ -35,6 +35,10 @@
     <string name="movie_restart">Restart Movie</string>
     <string name="movie_show_restart">Show Restart Movie</string>
     <string name="movie_show_resume">Show Resume</string>
+    <string name="stream_filter_skip_short">Skip sources under 3 minutes</string>
+    <string name="stream_filter_skip_short_description">Skip short movie and episode sources, such as a debrid status video.</string>
+    <string name="stream_filter_short_trying_next">Short source skipped. Trying another stream…</string>
+    <string name="stream_filter_short_no_alternative">This source opened a short clip. Choose another source to continue.</string>
     <string name="action_restart">Restart</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_close">Close</string>

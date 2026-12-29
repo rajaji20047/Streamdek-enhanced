@@ -1086,6 +1086,8 @@ private data class PlaybackUiSettings(
   /** How much add-ons are asked for: "preferred", "all" or "off". */
   val addonSubtitleLoading: String = ADDON_SUBTITLE_LOADING_ALL,
   val rememberLastSource: Boolean = true,
+  /** Skip movie/episode sources under three minutes — debrid status clips and the like. */
+  val skipShortSources: Boolean = true,
   /** Player touch gestures. Device-local: they describe this screen, not the account. */
   val holdToSpeedEnabled: Boolean = true,
   val holdToSpeedMultiplier: Float = 2f,
@@ -1589,6 +1591,7 @@ private data class AppUiState(
   val showOnlyPreferredSubtitleLanguages: Boolean get() = playbackSettings.showOnlyPreferredSubtitleLanguages
   val addonSubtitleLoading: String get() = playbackSettings.addonSubtitleLoading
   val rememberLastSource: Boolean get() = playbackSettings.rememberLastSource
+  val skipShortSources: Boolean get() = playbackSettings.skipShortSources
   val holdToSpeedEnabled: Boolean get() = playbackSettings.holdToSpeedEnabled
   val holdToSpeedMultiplier: Float get() = playbackSettings.holdToSpeedMultiplier
   val swipeToSeekEnabled: Boolean get() = playbackSettings.swipeToSeekEnabled
@@ -2356,6 +2359,7 @@ private class AppSettingsStore(
       dv7HevcFallback = prefs.getBoolean("dv7_hevc_fallback", true),
       tunneledPlayback = prefs.getBoolean("tunneled_playback", false),
       rememberLastSource = profilePrefs.getBoolean("remember_last_source", true),
+      skipShortSources = profilePrefs.getBoolean("skip_short_sources", true),
       holdToSpeedEnabled = prefs.getBoolean("hold_to_speed_enabled", true),
       holdToSpeedMultiplier = prefs.getFloat("hold_to_speed_multiplier", 2f),
       swipeToSeekEnabled = prefs.getBoolean("swipe_to_seek_enabled", true),
@@ -2584,6 +2588,7 @@ private class AppSettingsStore(
   fun saveLiveFavouriteDrawerCards(value: Boolean) { profilePrefs.edit().putBoolean("live_favourite_drawer_cards", value).apply() }
   fun saveFavoriteSourceKeys(value: Set<String>) { profilePrefs.edit().putStringSet("favorite_source_keys", value).apply() }
   fun saveRememberLastSource(value: Boolean) { profilePrefs.edit().putBoolean("remember_last_source", value).apply() }
+  fun saveSkipShortSources(value: Boolean) { profilePrefs.edit().putBoolean("skip_short_sources", value).apply() }
   fun saveSyncOnCellular(value: Boolean) { prefs.edit().putBoolean("sync_on_cellular", value).apply() }
   fun saveHoldToSpeedEnabled(value: Boolean) { prefs.edit().putBoolean("hold_to_speed_enabled", value).apply() }
   fun saveHoldToSpeedMultiplier(value: Float) { prefs.edit().putFloat("hold_to_speed_multiplier", value).apply() }
@@ -11589,6 +11594,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     preferences.mediaServerProvidersWithOtherSources?.toSet()?.let(appSettingsStore::saveMediaServerProvidersWithOtherSources)
     preferences.preferMediaServerSource?.let(appSettingsStore::savePreferMediaServerSource)
     preferences.rememberLastSource?.let(appSettingsStore::saveRememberLastSource)
+    preferences.skipShortSources?.let(appSettingsStore::saveSkipShortSources)
     preferences.favoriteSourceKeys?.map(String::trim)?.filter(String::isNotBlank)?.take(250)?.toSet()?.let(appSettingsStore::saveFavoriteSourceKeys)
     preferences.blurUnwatchedEpisodes?.let(appSettingsStore::saveBlurUnwatchedEpisodes)
     preferences.fusionBadgesEnabled?.let(appSettingsStore::saveFusionBadges)
@@ -11651,6 +11657,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         timingProvider = preferences.timingProvider?.takeIf { it in setOf("introdb", "theintrodb") } ?: uiState.timingProvider,
         timingProviderFallbackEnabled = preferences.timingProviderFallbackEnabled ?: uiState.timingProviderFallbackEnabled,
         rememberLastSource = preferences.rememberLastSource ?: uiState.rememberLastSource,
+        skipShortSources = preferences.skipShortSources ?: uiState.skipShortSources,
       ),
       appearanceSettings = uiState.appearanceSettings.copy(
         appAppearance = appAppearance ?: uiState.appAppearance,
@@ -13051,6 +13058,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       mediaServerProvidersWithOtherSources = uiState.mediaServerProvidersWithOtherSources.toList(),
       preferMediaServerSource = uiState.preferMediaServerSource,
       rememberLastSource = uiState.rememberLastSource,
+      skipShortSources = uiState.skipShortSources,
       favoriteSourceKeys = uiState.favoriteSourceKeys.sorted(),
       blurUnwatchedEpisodes = uiState.blurUnwatchedEpisodes,
       fusionBadgesEnabled = uiState.fusionBadgesEnabled,
@@ -13260,6 +13268,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
   }
   fun setLiveFavouriteDrawerCards(value: Boolean) { appSettingsStore.saveLiveFavouriteDrawerCards(value); uiState = uiState.copy(liveFavouriteDrawerCards = value); syncCloudPreferences() }
   fun setRememberLastSource(value: Boolean) { appSettingsStore.saveRememberLastSource(value); uiState = uiState.copy(playbackSettings = uiState.playbackSettings.copy(rememberLastSource = value)); syncCloudPreferences() }
+  fun setSkipShortSources(value: Boolean) { appSettingsStore.saveSkipShortSources(value); uiState = uiState.copy(playbackSettings = uiState.playbackSettings.copy(skipShortSources = value)); syncCloudPreferences() }
   fun toggleFavoriteSource(key: String) {
     if (key.isBlank()) return
     val next = uiState.favoriteSourceKeys.toMutableSet().apply { if (!add(key)) remove(key) }.take(250).toSet()
@@ -15643,6 +15652,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
 
   private fun buildPlayerSession(url: String, detail: MediaDetail, sourceLabel: String?, episode: EpisodeItem?, stream: AddonStream, resumePercent: Double = 0.0, resumePositionSec: Double = 0.0, retainedUrlUsed: Boolean = false): PlayerSession = PlayerSession(
     holdToSpeedEnabled = uiState.holdToSpeedEnabled,
+    skipShortSources = uiState.skipShortSources,
     holdToSpeedMultiplier = uiState.holdToSpeedMultiplier,
     swipeToSeekEnabled = uiState.swipeToSeekEnabled,
     doubleTapSeekEnabled = uiState.doubleTapSeekEnabled,
@@ -24479,6 +24489,7 @@ private fun SettingsTab(
   val onLiveBadgeEnabledChange = playerSettingsViewModel::setLiveBadgeEnabled
   val onLiveFavouriteDrawerCardsChange = playerSettingsViewModel::setLiveFavouriteDrawerCards
   val onRememberLastSourceChange = playerSettingsViewModel::setRememberLastSource
+  val onSkipShortSourcesChange = playerSettingsViewModel::setSkipShortSources
   val onBlurUnwatchedEpisodesChange = playerSettingsViewModel::setBlurUnwatchedEpisodes
   val onRatingsEnabledChange = playerSettingsViewModel::setRatingsEnabled
   val onExternalRatingsEnabledChange = playerSettingsViewModel::setExternalRatingsEnabled
@@ -25388,6 +25399,8 @@ private fun SettingsTab(
               choice = SettingsChoice.MaxFileSize) { onMaxFileSizeChange(it.toInt()) }
               SettingsDivider()
               SettingsSwitchRow("SRC", Color(0xFF6366F1), stringResource(R.string.settings_m_remember_last_source), stringResource(R.string.settings_m_try_the_source_you_used_last_when), uiState.rememberLastSource, onRememberLastSourceChange)
+              SettingsDivider()
+              SettingsSwitchRow("SKP", Color(0xFF14B8A6), stringResource(R.string.stream_filter_skip_short), stringResource(R.string.stream_filter_skip_short_description), uiState.skipShortSources, onSkipShortSourcesChange)
               SettingsDivider()
               SettingsSwitchRow("LST", Color(0xFF22D3EE), stringResource(R.string.settings_m_show_streams_list), stringResource(R.string.settings_m_show_available_streams_on_title_pages_instead), uiState.showStreamsList, onShowStreamsListChange)
             }
