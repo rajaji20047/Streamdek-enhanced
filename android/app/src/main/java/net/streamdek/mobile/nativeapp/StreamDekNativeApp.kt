@@ -9522,8 +9522,8 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     val profileId = uiState.activeProfileId
     // Coalesce: bootstrap and profile-settle both start one within the same second; the
     // second identical fetch only republishes the same list and floods the log.
-    if (addonsRefreshInFlightFor == profileId) return
-    addonsRefreshInFlightFor = profileId
+    if (addonsRefreshInFlightFor == (profileId ?: "")) return
+    addonsRefreshInFlightFor = profileId ?: ""
     // Like reconcileAddons: a mutation (install/uninstall/toggle) that lands while this
     // refresh is in flight makes its answer stale — publishing it would resurrect an
     // add-on the viewer just removed, or drop one just added.
@@ -9560,7 +9560,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         apiClient.fetchAddons(session, profileId)
       },
       onSuccess = { addons ->
-        if (addonsRefreshInFlightFor == profileId) addonsRefreshInFlightFor = null
+        if (addonsRefreshInFlightFor == (profileId ?: "")) addonsRefreshInFlightFor = null
         // A refresh started for a profile that has since changed is stale: its answer must
         // not publish over the current profile's list (see the capture above).
         if (generation == addonMutationGeneration && uiState.activeProfileId == profileId) {
@@ -9573,7 +9573,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         }
       },
       onFailure = { message ->
-        if (addonsRefreshInFlightFor == profileId) addonsRefreshInFlightFor = null
+        if (addonsRefreshInFlightFor == (profileId ?: "")) addonsRefreshInFlightFor = null
         if (generation == addonMutationGeneration && uiState.activeProfileId == profileId) {
           // Even if the backend call fails (e.g. offline), keep showing whatever backend add-ons
           // we already had plus a freshly re-read local add-on list.
