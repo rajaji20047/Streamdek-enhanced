@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The layered mark's plate. The gradient follows the phone's light/dark setting through the
+     -night colour copies, which is how the official icon gets its light and dark forms. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="315"
+        android:endColor="@color/iconBackgroundEnd"
+        android:startColor="@color/iconBackgroundStart"
+        android:type="linear" />
+</shape>

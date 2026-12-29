@@ -1,3 +1,20 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-  <path android:fillColor="#FFFFFFFF" android:pathData="M12,22a2.5,2.5 0,0 0,2.45 -2h-4.9A2.5,2.5 0,0 0,12 22zM19,16v-5a7,7 0,0 0,-5.5 -6.84V3a1.5,1.5 0,0 0,-3 0v1.16A7,7 0,0 0,5 11v5l-2,2v1h18v-1z"/>
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The layered mark as a single-colour silhouette for notifications. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:height="24dp"
+    android:viewportHeight="108"
+    android:viewportWidth="108"
+    android:width="24dp">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M73.42 59.576L74.355 60.116C77.452 61.904 77.452 64.803 74.355 66.592L59.608 75.106C56.511 76.894 51.489 76.894 48.392 75.106L33.645 66.592C30.548 64.803 30.548 61.904 33.645 60.116L34.58 59.576L46.834 66.652C50.792 68.937 57.208 68.937 61.166 66.652Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M73.42 50.222L74.355 50.762C77.452 52.55 77.452 55.45 74.355 57.238L59.608 65.752C56.511 67.54 51.489 67.54 48.392 65.752L33.645 57.238C30.548 55.45 30.548 52.55 33.645 50.762L34.58 50.222L46.834 57.298C50.792 59.583 57.208 59.583 61.166 57.298Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M59.608 32.894L74.355 41.408C77.452 43.197 77.452 46.096 74.355 47.884L59.608 56.398C56.511 58.187 51.489 58.187 48.392 56.398L33.645 47.884C30.548 46.096 30.548 43.197 33.645 41.408L48.392 32.894C51.489 31.106 56.511 31.106 59.608 32.894ZM48.233 41.471C48.233 40.963 48.697 40.492 49.453 40.232C50.21 39.973 51.147 39.962 51.921 40.204L62.061 43.379C62.867 43.631 63.369 44.117 63.369 44.646C63.369 45.175 62.867 45.662 62.061 45.914L51.921 49.088C51.147 49.33 50.21 49.32 49.453 49.06C48.697 48.8 48.233 48.329 48.233 47.821Z" />
 </vector>

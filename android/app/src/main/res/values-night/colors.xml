@@ -6,4 +6,10 @@
   -->
   <color name="splashscreen_background">#000000</color>
   <color name="activityBackground">#000000</color>
+
+  <!-- Dark forms of the launcher icon's plate gradient and top layer. -->
+  <color name="iconBackgroundStart">#FF030A1A</color>
+  <color name="iconBackgroundEnd">#FF07193A</color>
+  <color name="iconLayerTopStart">#FF5CF5E4</color>
+  <color name="iconLayerTopEnd">#FF12C2D6</color>
 </resources>

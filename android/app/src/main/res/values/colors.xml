@@ -17,11 +17,12 @@
   <color name="activityBackground">#F5F4F0</color>
 
   <!--
-    Not theme-aware, deliberately. This is the plate behind the launcher icon's negative space -
-    the play triangle and the swoosh strokes are holes in the mark, and they read as the mark only
-    against something dark. A launcher icon also does not follow the app's theme, so there is no
-    handover to match here.
+    The launcher icon's plate gradient and top layer. The -night copies carry the dark forms,
+    so the icon follows the phone's light/dark setting the way the official one does.
   -->
-  <color name="iconBackground">#0d0d1a</color>
+  <color name="iconBackgroundStart">#FFFFFFFF</color>
+  <color name="iconBackgroundEnd">#FFE3EDF6</color>
+  <color name="iconLayerTopStart">#FF35E3D2</color>
+  <color name="iconLayerTopEnd">#FF0BAEC6</color>
   <color name="colorPrimary">#023c69</color>
 </resources>
