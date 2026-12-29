@@ -1,5 +1,7 @@
 package net.streamdek.mobile.nativeapp
 
+import net.streamdek.mobile.R
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
@@ -31,7 +33,8 @@ internal fun StreamFilterSettingsPage(
         stringResource(R.string.stream_filter_enable),
         stringResource(R.string.stream_filter_settings_description),
         filters.enabled,
-      ) { onFiltersChange(filters.copy(enabled = it)) }
+      onCheckedChange = { onFiltersChange(filters.copy(enabled = it)) },
+      )
     }
 
     SettingsSection(stringResource(R.string.stream_filter_limits)) {
@@ -51,7 +54,8 @@ internal fun StreamFilterSettingsPage(
         stringResource(R.string.stream_filter_hide_unknown),
         stringResource(R.string.stream_filter_hide_unknown_description),
         filters.hideUnknownBitrate,
-      ) { onFiltersChange(filters.copy(hideUnknownBitrate = it)) }
+      onCheckedChange = { onFiltersChange(filters.copy(hideUnknownBitrate = it)) },
+      )
       SettingsDivider()
       SettingsChoiceRow(
         "GB", Color(0xFFF97316),
@@ -72,7 +76,7 @@ internal fun StreamFilterSettingsPage(
           resolutionLabel(resolution),
           stringResource(R.string.stream_filter_allow_resolution),
           allowed,
-        ) { checked ->
+        onCheckedChange = { checked ->
           val next = if (checked) {
             filters.allowedResolutions + resolution
           } else {
@@ -87,6 +91,7 @@ internal fun StreamFilterSettingsPage(
           }
           onFiltersChange(filters.copy(allowedResolutions = next))
         }
+        )
       }
     }
 
@@ -103,7 +108,7 @@ internal fun StreamFilterSettingsPage(
             },
           ),
           format in filters.allowedVideoFormats,
-        ) { checked ->
+        onCheckedChange = { checked ->
           onFiltersChange(
             filters.copy(
               allowedVideoFormats = if (checked) filters.allowedVideoFormats + format else filters.allowedVideoFormats - format,
@@ -112,6 +117,7 @@ internal fun StreamFilterSettingsPage(
             ),
           )
         }
+        )
       }
       if ("remux" !in filters.allowedVideoFormats && "dolbyVision" !in filters.allowedVideoFormats) {
         SettingsDivider()
@@ -134,7 +140,7 @@ internal fun StreamFilterSettingsPage(
             else R.string.stream_filter_permit_description,
           ),
           format in filters.allowedAudioFormats,
-        ) { checked ->
+        onCheckedChange = { checked ->
           onFiltersChange(
             filters.copy(
               allowedAudioFormats = if (checked) filters.allowedAudioFormats + format else filters.allowedAudioFormats - format,
@@ -142,6 +148,7 @@ internal fun StreamFilterSettingsPage(
             ),
           )
         }
+        )
       }
     }
 
@@ -165,13 +172,14 @@ internal fun StreamFilterSettingsPage(
           ),
           format in filters.preferredFormats,
           enabled = allowed,
-        ) { checked ->
+        onCheckedChange = { checked ->
           onFiltersChange(
             filters.copy(
               preferredFormats = if (checked) filters.preferredFormats + format else filters.preferredFormats - format,
             ),
           )
         }
+        )
       }
     }
 
@@ -189,14 +197,16 @@ internal fun StreamFilterSettingsPage(
         stringResource(R.string.stream_filter_rate_switch),
         stringResource(R.string.stream_filter_rate_switch_description),
         filters.switchOnRateLimit,
-      ) { onFiltersChange(filters.copy(switchOnRateLimit = it)) }
+      onCheckedChange = { onFiltersChange(filters.copy(switchOnRateLimit = it)) },
+      )
       SettingsDivider()
       SettingsSwitchRow(
         "TIT", Color(0xFF94A3B8),
         stringResource(R.string.stream_filter_incorrect_title),
         stringResource(R.string.stream_filter_incorrect_title_description),
         filters.allowTitleMismatches,
-      ) { onFiltersChange(filters.copy(allowTitleMismatches = it)) }
+      onCheckedChange = { onFiltersChange(filters.copy(allowTitleMismatches = it)) },
+      )
     }
 
     SettingsSection(stringResource(R.string.stream_filter_title)) {

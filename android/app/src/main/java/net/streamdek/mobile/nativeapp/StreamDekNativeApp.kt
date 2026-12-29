@@ -17640,6 +17640,7 @@ private fun MainScene(
   }
   // Deep links wait out sign-in/profile like notifications do, then open exactly what was
   // linked — a title page (never auto-play), a search, or a collection import to review.
+  var settingsStackRaw by rememberSaveable { mutableStateOf("") }
   LaunchedEffect(pendingDeepLink, uiState.booting, uiState.activeProfileId, uiState.showProfilePicker, uiState.profileTransitioning) {
     val link = pendingDeepLink ?: return@LaunchedEffect
     if (uiState.booting || uiState.activeProfileId == null || uiState.showProfilePicker || uiState.profileTransitioning) return@LaunchedEffect
@@ -17671,7 +17672,6 @@ private fun MainScene(
   val networkBrowse = uiState.networkBrowseItem
   // Settings keeps a history stack so backing out of a nested page returns to the
   // page it was opened from instead of jumping to the settings home.
-  var settingsStackRaw by rememberSaveable { mutableStateOf("") }
   val settingsStack = remember(settingsStackRaw) {
     settingsStackRaw.split('|').filter { it.isNotBlank() }.mapNotNull { name -> runCatching { SettingsRoute.valueOf(name) }.getOrNull() }
   }
