@@ -793,6 +793,41 @@ fun NativePlayerScreen(
   var userPickedAudio by userPickedAudioState
   val userPickedSubtitleState = source.userPickedSubtitle
   var userPickedSubtitle by userPickedSubtitleState
+  // Per-title track memory: a fresh source arrives with untouched track state, so seed it from
+  // what was chosen for this title before — that is what carries the choice across a source
+  // change, the next episode, and a later session. Picks made here are written back as they
+  // change. Live channels have no title to remember against.
+  val trackMemoryContext = LocalContext.current
+  LaunchedEffect(session.mediaType, session.mediaId, session.url) {
+    if (session.isLive || session.mediaId.isBlank()) return@LaunchedEffect
+    if (preferredAudioTrackKey != null || preferredSubtitleTrackKey != null || subtitleDisabledByUser) return@LaunchedEffect
+    val remembered = TitleTrackMemory.load(trackMemoryContext, session.mediaType, session.mediaId)
+    remembered.audioKey?.let { key ->
+      preferredAudioTrackKey = key
+      userPickedAudio = true
+    }
+    when (remembered.subtitleKey) {
+      null -> Unit
+      TitleTrackMemory.SUBTITLES_OFF -> {
+        subtitleDisabledByUser = true
+        userPickedSubtitle = true
+      }
+      else -> {
+        preferredSubtitleTrackKey = remembered.subtitleKey
+        userPickedSubtitle = true
+      }
+    }
+  }
+  LaunchedEffect(preferredAudioTrackKey, preferredSubtitleTrackKey, subtitleDisabledByUser) {
+    if (session.isLive || session.mediaId.isBlank()) return@LaunchedEffect
+    TitleTrackMemory.save(
+      trackMemoryContext,
+      session.mediaType,
+      session.mediaId,
+      audioKey = preferredAudioTrackKey,
+      subtitleKey = if (subtitleDisabledByUser) TitleTrackMemory.SUBTITLES_OFF else preferredSubtitleTrackKey,
+    )
+  }
   var externalSubtitles by source.externalSubtitles
   val selectedExternalSubtitleIdState = source.selectedExternalSubtitleId
   var selectedExternalSubtitleId by selectedExternalSubtitleIdState
