@@ -116,7 +116,7 @@
     <string name="settings_route_trailers_subtitle">Trailer source order, quality, autoplay and start delay for Home and title pages.</string>
     <string name="settings_m_hero_trailers">Home hero trailers</string>
     <string name="settings_m_enable_hero_trailers">Enable Hero Trailers</string>
-    <string name="settings_m_enable_hero_trailers_description">Play the spotlight title's trailer on Home. Tap it to mute or unmute.</string>
+    <string name="settings_m_enable_hero_trailers_description">Play the spotlight title\'s trailer on Home. Tap it to mute or unmute.</string>
     <string name="settings_m_continue_trailer">Continue Trailer in Media Details</string>
     <string name="settings_m_continue_trailer_description">Opening a title whose hero trailer is playing continues the trailer on its page, with the same sound.</string>
     <string name="settings_m_trailer_source_order">Trailer Source Order</string>
