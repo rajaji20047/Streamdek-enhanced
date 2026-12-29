@@ -253,6 +253,13 @@ internal fun CatalogHomeLayoutSettings(
             onMoveHomeCatalogRow(rowId, delta)
           }
         },
+        onSourceEnabledChange = { group, enabled ->
+          val ids = group.rows.map { it.id }.toSet()
+          localRows = localRows.map { current ->
+            if (current.id in ids) current.copy(enabled = enabled) else current
+          }
+          group.rows.forEach { row -> onHomeCatalogRowEnabledChange(row.id, enabled) }
+        },
       )
       HomeRowMode.Mixed -> MixedHomeRowsSection(
         rows = orderedRows,
@@ -318,6 +325,7 @@ private fun GroupedHomeRowsSection(
   onMoveGroup: (String, Int) -> Unit,
   onRowEnabledChange: (String, Boolean) -> Unit,
   onMoveRowWithin: (String, List<String>, Int) -> Unit,
+  onSourceEnabledChange: (HomeRowGroup, Boolean) -> Unit = { _, _ -> },
 ) {
   SettingsSection(stringResource(R.string.settings_m_choose_and_reorder_rows)) {
     Text(
@@ -347,6 +355,14 @@ private fun GroupedHomeRowsSection(
           reorderThresholdPx = reorderThresholdPx,
           dragScrollBy = dragScrollBy,
           onToggle = { onToggleGroup(group.key) },
+          // One switch per source: the whole source on or off Home in a single tap,
+          // without opening it and flipping every row.
+          sourceEnabled = if (group.key == ORPHAN_ROW_GROUP_KEY || group.gatedNoteRes != null) {
+            null
+          } else {
+            group.rows.any { it.enabled }
+          },
+          onSourceEnabledChange = { enabled -> onSourceEnabledChange(group, enabled) },
         )
         if (expanded) {
           val siblingIds = group.rows.map { it.id }
@@ -607,6 +623,8 @@ private fun HomeRowGroupHeader(
   reorderThresholdPx: Float = 0f,
   dragScrollBy: suspend (Float) -> Float = { 0f },
   onToggle: () -> Unit,
+  sourceEnabled: Boolean? = null,
+  onSourceEnabledChange: (Boolean) -> Unit = {},
 ) {
   val gatedOff = gatedNote != null
   val contentAlpha = if (gatedOff) 0.38f else 1f
@@ -676,6 +694,9 @@ private fun HomeRowGroupHeader(
     }
     if (onClear != null) {
       TextButton(onClick = onClear) { Text(stringResource(R.string.action_remove)) }
+    }
+    if (sourceEnabled != null) {
+      Switch(checked = sourceEnabled, onCheckedChange = onSourceEnabledChange)
     }
   }
 }

@@ -751,6 +751,21 @@ fun NativePlayerScreen(
   var playbackStats by source.playbackStats
   val subtitleDelayState = rememberSaveable(session.url) { mutableFloatStateOf(0f) }
   var subtitleDelay by subtitleDelayState
+  val subtitleSyncContext = androidx.compose.ui.platform.LocalContext.current
+  LaunchedEffect(session.mediaType, session.mediaId, session.url) {
+    if (session.isLive || session.mediaId.isBlank()) return@LaunchedEffect
+    val rememberedDelay = TitleTrackMemory.load(subtitleSyncContext, session.mediaType, session.mediaId)
+      .subtitleDelaySeconds
+    if (rememberedDelay != 0f && subtitleDelay == 0f) {
+      subtitleDelay = rememberedDelay
+    }
+    if (subtitleDelay != 0f) activeSetSubtitleDelay(subtitleDelay.toDouble())
+  }
+  LaunchedEffect(subtitleDelay, session.mediaType, session.mediaId) {
+    if (session.isLive || session.mediaId.isBlank()) return@LaunchedEffect
+    delay(600L)
+    TitleTrackMemory.saveSubtitleDelay(subtitleSyncContext, session.mediaType, session.mediaId, subtitleDelay)
+  }
   // Starts from this device's default (Settings > Audio) and is then this video's own: a correction
   // made for one stream is not carried into the next, where it would put a synced one out.
   val audioDelayState = rememberSaveable(session.url) { mutableFloatStateOf(AudioSyncOptions.defaultDelaySeconds.toFloat()) }
@@ -3710,7 +3725,25 @@ private fun trackLabel(track: MpvTrackInfo): String {
       }
     }
   }
-  return listOfNotNull(lang, track.title, track.codec).distinct().joinToString(" · ").ifBlank { "Track ${track.id}" }
+  val format = when (track.codec?.lowercase()) {
+    "ass", "ssa" -> "ASS"
+    "subrip", "srt" -> "SRT"
+    "webvtt", "vtt" -> "WebVTT"
+    "hdmv_pgs_subtitle", "pgs" -> "PGS"
+    "dvd_subtitle", "vobsub" -> "VobSub"
+    "mov_text", "tx3g" -> "TX3G"
+    "dvb_subtitle" -> "DVB"
+    else -> track.codec
+  }
+  val titleLower = track.title.orEmpty().lowercase()
+  val tags = buildList {
+    if ("forced" in titleLower) add("Forced")
+    if ("sdh" in titleLower || "hearing" in titleLower) add("SDH")
+  }
+  val base = listOfNotNull(lang, track.title, format).distinct().joinToString(" · ")
+  val missingTags = tags.filterNot { it.lowercase() in titleLower }
+  return (if (missingTags.isEmpty()) base else base + " · " + missingTags.joinToString(" · "))
+    .ifBlank { "Track ${track.id}" }
 }
 
 /** How many copies of the same language to try before telling the viewer none of them loaded. */

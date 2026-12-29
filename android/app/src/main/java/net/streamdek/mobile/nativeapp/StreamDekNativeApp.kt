@@ -312,6 +312,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -963,6 +964,7 @@ private data class TraktDashboardState(
 private data class AuthFormState(
   val email: String = "",
   val password: String = "",
+  val confirmPassword: String = "",
   val resetCode: String = "",
   val newPassword: String = "",
 )
@@ -17129,6 +17131,8 @@ private fun AuthScene(
         .fillMaxSize()
         .statusBarsPadding()
         .navigationBarsPadding()
+        .imePadding()
+        .verticalScroll(rememberScrollState())
         .padding(horizontal = 28.dp, vertical = if (compact) 12.dp else 18.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.Center,
@@ -17175,10 +17179,11 @@ private fun AuthScene(
         onValueChange = { form = form.copy(email = it); viewModel.rememberAuthEmail(it) },
         placeholder = { InputGuideText(stringResource(R.string.hint_email)) },
         leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null) },
-        modifier = Modifier.fillMaxWidth().then(fieldClip),
+        modifier = Modifier.fillMaxWidth().then(fieldClip)
+          .semantics { contentType = androidx.compose.ui.autofill.ContentType.EmailAddress },
         shape = fieldShape,
         singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = androidx.compose.ui.text.input.ImeAction.Next),
         colors = fieldColors,
       )
 
@@ -17242,6 +17247,37 @@ private fun AuthScene(
         ) { Text(stringResource(R.string.auth_use_different_email)) }
       }
 
+      if (mode == "signup") {
+        Spacer(modifier = Modifier.height(9.dp))
+        OutlinedTextField(
+          value = form.confirmPassword,
+          onValueChange = { form = form.copy(confirmPassword = it) },
+          placeholder = { InputGuideText("Confirm password") },
+          leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
+          visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+          isError = form.confirmPassword.isNotEmpty() && form.confirmPassword != form.password,
+          supportingText = {
+            if (form.confirmPassword.isNotEmpty() && form.confirmPassword != form.password) {
+              Text("Passwords do not match", color = Color(0xFFF87171))
+            }
+          },
+          modifier = Modifier.fillMaxWidth().then(fieldClip)
+            .semantics { contentType = androidx.compose.ui.autofill.ContentType.NewPassword },
+          shape = fieldShape,
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+          colors = fieldColors,
+        )
+        if (form.password.isNotEmpty() && form.password.length < 6) {
+          Text(
+            "Use at least 6 characters",
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            color = Color(0xFFF87171),
+            style = MaterialTheme.typography.bodySmall,
+          )
+        }
+      }
+
       if (mode == "signin") {
         TextButton(
           onClick = { mode = "reset" },
@@ -17273,6 +17309,7 @@ private fun AuthScene(
           } else {
             form.email.isNotBlank()
           }
+          "signup" -> form.email.isNotBlank() && form.password.length >= 6 && form.confirmPassword == form.password
           else -> form.email.isNotBlank() && form.password.isNotBlank()
         },
         modifier = Modifier.fillMaxWidth().height(54.dp),
@@ -31063,6 +31100,24 @@ private fun AddonsSettingsSummary(uiState: AppUiState, onRefreshAddons: () -> Un
   val activeCount = addons.count { it.enabled }
   val catalogCount = addons.sumOf { supportedHomeCatalogCount(it) }
   val context = LocalContext.current
+  // Add-on folders: a local grouping of installed add-ons (Movies, Anime, Live…), kept on
+  // this device. Folders only organise this list; they change nothing about playback.
+  val folderPrefs = remember { context.getSharedPreferences("streamdek_addon_folders", Context.MODE_PRIVATE) }
+  var addonFolders by remember {
+    mutableStateOf(
+      folderPrefs.all.mapValues { it.value?.toString().orEmpty() }.filterValues { it.isNotBlank() },
+    )
+  }
+  var folderFilter by rememberSaveable { mutableStateOf<String?>(null) }
+  var folderEditAddon by remember { mutableStateOf<InstalledAddon?>(null) }
+  var folderEditName by rememberSaveable { mutableStateOf("") }
+  fun setAddonFolder(addonId: String, folder: String?) {
+    val updated = if (folder.isNullOrBlank()) addonFolders - addonId else addonFolders + (addonId to folder.trim())
+    addonFolders = updated
+    folderPrefs.edit().apply {
+      if (folder.isNullOrBlank()) remove(addonId) else putString(addonId, folder.trim())
+    }.apply()
+  }
   val reorderHintPrefs = remember { context.getSharedPreferences(APP_SETTINGS_PREFERENCES, Context.MODE_PRIVATE) }
   var showReorderHint by remember { mutableStateOf(!reorderHintPrefs.getBoolean("addon_reorder_hint_dismissed", false)) }
   Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -31146,7 +31201,34 @@ private fun AddonsSettingsSummary(uiState: AppUiState, onRefreshAddons: () -> Un
           }
         }
       }
-      addons.forEach { addon ->
+      val folderNames = addonFolders.values.distinct().sorted()
+      if (folderNames.isNotEmpty()) {
+        Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          FilterChip(selected = folderFilter == null, onClick = { folderFilter = null }, label = { Text("All") })
+          folderNames.forEach { folder ->
+            FilterChip(
+              selected = folderFilter == folder,
+              onClick = { folderFilter = if (folderFilter == folder) null else folder },
+              label = { Text(folder) },
+            )
+          }
+          FilterChip(
+            selected = folderFilter == "",
+            onClick = { folderFilter = if (folderFilter == "") null else "" },
+            label = { Text("Unfiled") },
+          )
+        }
+      }
+      addons.filter { addon ->
+        when (folderFilter) {
+          null -> true
+          "" -> addonFolders[addon.id].isNullOrBlank()
+          else -> addonFolders[addon.id] == folderFilter
+        }
+      }.forEach { addon ->
         val reorderGroup = addons.filter {
           it.favourite == addon.favourite && LocalAddonManager.isLocalAddonId(it.id) == LocalAddonManager.isLocalAddonId(addon.id)
         }
@@ -31159,9 +31241,66 @@ private fun AddonsSettingsSummary(uiState: AppUiState, onRefreshAddons: () -> Un
             bringIntoView = addon.id == addons.firstOrNull { it.id in highlightedAddonIds }?.id,
             onHighlightShown = onHighlightShown,
           )
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              "Folder: " + (addonFolders[addon.id] ?: "None"),
+              modifier = Modifier.weight(1f),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+            )
+            TextButton(onClick = {
+              folderEditAddon = addon
+              folderEditName = addonFolders[addon.id].orEmpty()
+            }) { Text(if (addonFolders[addon.id] == null) "Add to folder" else "Change folder") }
+          }
         }
       }
     }
+  }
+  folderEditAddon?.let { addon ->
+    AlertDialog(
+      onDismissRequest = { folderEditAddon = null },
+      title = { Text("Add-on folder") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text(
+            addon.manifest.name,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+          )
+          OutlinedTextField(
+            value = folderEditName,
+            onValueChange = { folderEditName = it },
+            label = { Text("Folder name") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+          addonFolders.values.distinct().sorted().forEach { folder ->
+            TextButton(onClick = { folderEditName = folder }) { Text(folder) }
+          }
+        }
+      },
+      confirmButton = {
+        Button(onClick = {
+          setAddonFolder(addon.id, folderEditName)
+          folderEditAddon = null
+        }) { Text("Save") }
+      },
+      dismissButton = {
+        Row {
+          if (addonFolders[addon.id] != null) {
+            TextButton(onClick = {
+              setAddonFolder(addon.id, null)
+              folderEditAddon = null
+            }) { Text("Remove") }
+          }
+          TextButton(onClick = { folderEditAddon = null }) { Text("Cancel") }
+        }
+      },
+    )
   }
 }
 

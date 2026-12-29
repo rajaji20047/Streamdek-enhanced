@@ -26,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -58,7 +59,48 @@ internal fun DebugLogsSettings() {
   }
   val displayed = filtered.takeLast(MAX_DISPLAYED_LOG_LINES)
 
+  val context = LocalContext.current
+  var crashReport by remember { mutableStateOf(CrashReports.read(context)) }
+
   Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    SettingsSection("Crash report") {
+      val report = crashReport
+      if (report == null) {
+        Text(
+          "No crash recorded on this device. If the app ever crashes, the report stays here for you to share — nothing is uploaded automatically.",
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+        )
+      } else {
+        Text(
+          report.lineSequence().take(4).joinToString("\n"),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          TextButton(onClick = {
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+              type = "text/plain"
+              putExtra(android.content.Intent.EXTRA_SUBJECT, "StreamDek crash report")
+              putExtra(android.content.Intent.EXTRA_TEXT, report)
+            }
+            runCatching {
+              context.startActivity(
+                android.content.Intent.createChooser(send, "Share crash report")
+                  .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+              )
+            }
+          }) { Text("Share crash report") }
+          TextButton(onClick = {
+            clipboard.setText(AnnotatedString(report))
+          }) { Text(stringResource(R.string.action_copy)) }
+          TextButton(onClick = {
+            CrashReports.clear(context)
+            crashReport = null
+          }) { Text(stringResource(R.string.debug_logs_clear)) }
+        }
+      }
+    }
     SettingsSection(stringResource(R.string.debug_logs_category)) {
       Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
