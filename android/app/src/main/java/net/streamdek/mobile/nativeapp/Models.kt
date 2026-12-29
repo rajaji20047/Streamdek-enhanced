@@ -459,6 +459,7 @@ data class CloudPlaybackPreferences(
   val rememberLastSource: Boolean? = null,
   val skipShortSources: Boolean? = null,
   val showContentAdvisories: Boolean? = null,
+  val subtitlesInBlackBars: Boolean? = null,
   val preferMediaServerSource: Boolean? = null,
   val mediaServerProvidersWithOtherSources: List<String>? = null,
   val blurUnwatchedEpisodes: Boolean? = null,
@@ -692,6 +693,8 @@ data class PlayerSession(
   val skipShortSources: Boolean = true,
   /** Briefly show the content advisory overlay when playback starts. */
   val showContentAdvisories: Boolean = true,
+  /** On widescreen films, subtitles sit in the bottom black bar. */
+  val subtitlesInBlackBars: Boolean = true,
   /** Age rating for the advisory overlay, when the metadata service knows one. */
   val certification: String? = null,
   val currentStream: AddonStream? = null,
@@ -716,7 +719,7 @@ data class PlayerSession(
    * every new video. Arriving with the session means a viewer's choices survive the next episode.
    */
   val subtitleTextSize: Int = 55,
-  val subtitleVerticalOffset: Int = 92,
+  val subtitleVerticalOffset: Int = 97,
   val subtitleBold: Boolean = false,
   val subtitleTextColor: String = "#FFFFFFFF",
   val subtitleBackgroundColor: String = "#00000000",

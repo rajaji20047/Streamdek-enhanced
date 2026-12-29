@@ -1090,6 +1090,8 @@ private data class PlaybackUiSettings(
   val skipShortSources: Boolean = true,
   /** Briefly show age ratings and content warnings when a title starts. */
   val showContentAdvisories: Boolean = true,
+  /** On widescreen films, put subtitles in the bottom black bar instead of over the picture. */
+  val subtitlesInBlackBars: Boolean = true,
   /** Player touch gestures. Device-local: they describe this screen, not the account. */
   val holdToSpeedEnabled: Boolean = true,
   val holdToSpeedMultiplier: Float = 2f,
@@ -1123,7 +1125,8 @@ private data class PlaybackUiSettings(
    * is the choice from then on, and so the same values can be set from Settings.
    */
   val subtitleTextSize: Int = 55,
-  val subtitleVerticalOffset: Int = 92,
+  /** Percent down the screen; 97 leaves the official 3% bottom margin. */
+  val subtitleVerticalOffset: Int = 97,
   val subtitleBold: Boolean = false,
   val subtitleTextColor: String = "#FFFFFFFF",
   val subtitleBackgroundColor: String = "#00000000",
@@ -1595,6 +1598,7 @@ private data class AppUiState(
   val rememberLastSource: Boolean get() = playbackSettings.rememberLastSource
   val skipShortSources: Boolean get() = playbackSettings.skipShortSources
   val showContentAdvisories: Boolean get() = playbackSettings.showContentAdvisories
+  val subtitlesInBlackBars: Boolean get() = playbackSettings.subtitlesInBlackBars
   val holdToSpeedEnabled: Boolean get() = playbackSettings.holdToSpeedEnabled
   val holdToSpeedMultiplier: Float get() = playbackSettings.holdToSpeedMultiplier
   val swipeToSeekEnabled: Boolean get() = playbackSettings.swipeToSeekEnabled
@@ -2364,6 +2368,7 @@ private class AppSettingsStore(
       rememberLastSource = profilePrefs.getBoolean("remember_last_source", true),
       skipShortSources = profilePrefs.getBoolean("skip_short_sources", true),
       showContentAdvisories = profilePrefs.getBoolean("show_content_advisories", true),
+      subtitlesInBlackBars = profilePrefs.getBoolean("subtitles_in_black_bars", true),
       holdToSpeedEnabled = prefs.getBoolean("hold_to_speed_enabled", true),
       holdToSpeedMultiplier = prefs.getFloat("hold_to_speed_multiplier", 2f),
       swipeToSeekEnabled = prefs.getBoolean("swipe_to_seek_enabled", true),
@@ -2389,7 +2394,7 @@ private class AppSettingsStore(
       preferBingeGroup = profilePrefs.getBoolean("prefer_binge_group", true),
       autoLoadSubtitles = profilePrefs.getBoolean("auto_load_subtitles", true),
       subtitleTextSize = profilePrefs.getInt("subtitle_text_size", 55).coerceIn(SUBTITLE_TEXT_SIZE_RANGE),
-      subtitleVerticalOffset = profilePrefs.getInt("subtitle_vertical_offset", 92).coerceIn(SUBTITLE_OFFSET_RANGE),
+      subtitleVerticalOffset = profilePrefs.getInt("subtitle_vertical_offset", 97).coerceIn(SUBTITLE_OFFSET_RANGE),
       subtitleBold = profilePrefs.getBoolean("subtitle_bold", false),
       subtitleTextColor = profilePrefs.getString("subtitle_text_color", null) ?: "#FFFFFFFF",
       subtitleBackgroundColor = profilePrefs.getString("subtitle_background_color", null) ?: "#00000000",
@@ -2594,6 +2599,7 @@ private class AppSettingsStore(
   fun saveRememberLastSource(value: Boolean) { profilePrefs.edit().putBoolean("remember_last_source", value).apply() }
   fun saveSkipShortSources(value: Boolean) { profilePrefs.edit().putBoolean("skip_short_sources", value).apply() }
   fun saveShowContentAdvisories(value: Boolean) { profilePrefs.edit().putBoolean("show_content_advisories", value).apply() }
+  fun saveSubtitlesInBlackBars(value: Boolean) { profilePrefs.edit().putBoolean("subtitles_in_black_bars", value).apply() }
   fun saveSyncOnCellular(value: Boolean) { prefs.edit().putBoolean("sync_on_cellular", value).apply() }
   fun saveHoldToSpeedEnabled(value: Boolean) { prefs.edit().putBoolean("hold_to_speed_enabled", value).apply() }
   fun saveHoldToSpeedMultiplier(value: Float) { prefs.edit().putFloat("hold_to_speed_multiplier", value).apply() }
@@ -11601,6 +11607,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     preferences.rememberLastSource?.let(appSettingsStore::saveRememberLastSource)
     preferences.skipShortSources?.let(appSettingsStore::saveSkipShortSources)
     preferences.showContentAdvisories?.let(appSettingsStore::saveShowContentAdvisories)
+    preferences.subtitlesInBlackBars?.let(appSettingsStore::saveSubtitlesInBlackBars)
     preferences.favoriteSourceKeys?.map(String::trim)?.filter(String::isNotBlank)?.take(250)?.toSet()?.let(appSettingsStore::saveFavoriteSourceKeys)
     preferences.blurUnwatchedEpisodes?.let(appSettingsStore::saveBlurUnwatchedEpisodes)
     preferences.fusionBadgesEnabled?.let(appSettingsStore::saveFusionBadges)
@@ -11665,6 +11672,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         rememberLastSource = preferences.rememberLastSource ?: uiState.rememberLastSource,
         skipShortSources = preferences.skipShortSources ?: uiState.skipShortSources,
         showContentAdvisories = preferences.showContentAdvisories ?: uiState.showContentAdvisories,
+        subtitlesInBlackBars = preferences.subtitlesInBlackBars ?: uiState.subtitlesInBlackBars,
       ),
       appearanceSettings = uiState.appearanceSettings.copy(
         appAppearance = appAppearance ?: uiState.appAppearance,
@@ -13067,6 +13075,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       rememberLastSource = uiState.rememberLastSource,
       skipShortSources = uiState.skipShortSources,
       showContentAdvisories = uiState.showContentAdvisories,
+      subtitlesInBlackBars = uiState.subtitlesInBlackBars,
       favoriteSourceKeys = uiState.favoriteSourceKeys.sorted(),
       blurUnwatchedEpisodes = uiState.blurUnwatchedEpisodes,
       fusionBadgesEnabled = uiState.fusionBadgesEnabled,
@@ -13278,6 +13287,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
   fun setRememberLastSource(value: Boolean) { appSettingsStore.saveRememberLastSource(value); uiState = uiState.copy(playbackSettings = uiState.playbackSettings.copy(rememberLastSource = value)); syncCloudPreferences() }
   fun setSkipShortSources(value: Boolean) { appSettingsStore.saveSkipShortSources(value); uiState = uiState.copy(playbackSettings = uiState.playbackSettings.copy(skipShortSources = value)); syncCloudPreferences() }
   fun setShowContentAdvisories(value: Boolean) { appSettingsStore.saveShowContentAdvisories(value); uiState = uiState.copy(playbackSettings = uiState.playbackSettings.copy(showContentAdvisories = value)); syncCloudPreferences() }
+  fun setSubtitlesInBlackBars(value: Boolean) { appSettingsStore.saveSubtitlesInBlackBars(value); uiState = uiState.copy(playbackSettings = uiState.playbackSettings.copy(subtitlesInBlackBars = value)); syncCloudPreferences() }
   fun toggleFavoriteSource(key: String) {
     if (key.isBlank()) return
     val next = uiState.favoriteSourceKeys.toMutableSet().apply { if (!add(key)) remove(key) }.take(250).toSet()
@@ -15663,6 +15673,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
     holdToSpeedEnabled = uiState.holdToSpeedEnabled,
     skipShortSources = uiState.skipShortSources,
     showContentAdvisories = uiState.showContentAdvisories,
+    subtitlesInBlackBars = uiState.subtitlesInBlackBars,
     certification = detail.certification,
     holdToSpeedMultiplier = uiState.holdToSpeedMultiplier,
     swipeToSeekEnabled = uiState.swipeToSeekEnabled,
@@ -24485,6 +24496,7 @@ private fun SettingsTab(
   val onPreferredSubtitleLanguageChange = playerSettingsViewModel::setPreferredSubtitleLanguage
   val onSecondarySubtitleLanguageChange = playerSettingsViewModel::setSecondarySubtitleLanguage
   val onUseForcedSubtitlesChange = playerSettingsViewModel::setUseForcedSubtitles
+  val onSubtitlesInBlackBarsChange = playerSettingsViewModel::setSubtitlesInBlackBars
   val onShowOnlyPreferredSubtitleLanguagesChange = playerSettingsViewModel::setShowOnlyPreferredSubtitleLanguages
   val onAddonSubtitleLoadingChange = playerSettingsViewModel::setAddonSubtitleLoading
   val onClearTrailerCacheNow = playerSettingsViewModel::clearTrailerCacheNow
@@ -25039,6 +25051,15 @@ private fun SettingsTab(
                 stringResource(R.string.settings_m_prefer_forced_subtitles_when_audio_matches_the),
                 uiState.useForcedSubtitles,
                 onUseForcedSubtitlesChange,
+              )
+              SettingsDivider()
+              SettingsSwitchRow(
+                "BAR",
+                Color(0xFF94A3B8),
+                stringResource(R.string.player_subtitles_in_bars),
+                stringResource(R.string.player_subtitles_in_bars_hint),
+                uiState.subtitlesInBlackBars,
+                onSubtitlesInBlackBarsChange,
               )
               SettingsDivider()
               SettingsSwitchRow(

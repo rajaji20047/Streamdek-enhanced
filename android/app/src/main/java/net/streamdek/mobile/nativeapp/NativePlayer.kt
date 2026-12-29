@@ -144,6 +144,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -1625,6 +1626,30 @@ fun NativePlayerScreen(
     ActivePlaybackEngine.VLC -> session.renderSurface != "Compatibility" || playerStreamIsHdr
     ActivePlaybackEngine.Media3 -> playerStreamIsHdr
   }
+  // Subtitles lift over the controls while they are up, and on widescreen films they can sit
+  // in the bottom black bar instead of over the picture (official 2.2.12). The viewer's own
+  // position setting is the resting place both adjustments start from.
+  val subtitleConfiguration = LocalConfiguration.current
+  val effectiveSubtitlePosition = run {
+    var position = subtitlePosition
+    if (loadedVideoWidth > 0 && loadedVideoHeight > 0 &&
+      subtitleConfiguration.screenWidthDp > 0 && subtitleConfiguration.screenHeightDp > 0
+    ) {
+      val screenAspect = subtitleConfiguration.screenWidthDp.toFloat() / subtitleConfiguration.screenHeightDp
+      val videoAspect = loadedVideoWidth.toFloat() / loadedVideoHeight
+      if (videoAspect > screenAspect) {
+        // Letterboxed: where the picture's bottom edge falls, as a percent of screen height.
+        val pictureBottom = 50f + (screenAspect / videoAspect) * 50f
+        position = if (session.subtitlesInBlackBars) {
+          ((pictureBottom + 100f) / 2f).toInt().coerceAtMost(97)
+        } else {
+          minOf(position, (pictureBottom - 3f).toInt())
+        }
+      }
+    }
+    if (showControls && !controlsLocked) position = (position - 14).coerceAtLeast(55)
+    position
+  }
   Box(
     modifier = Modifier.fillMaxSize().background(Color.Black)
       .then(if (playerVideoBlurSource) Modifier.glassSource(playerHazeState) else Modifier),
@@ -1640,7 +1665,7 @@ fun NativePlayerScreen(
       subtitleDelay = subtitleDelay,
       audioDelay = audioDelay,
       subtitleSize = subtitleSize,
-      subtitlePosition = subtitlePosition,
+      subtitlePosition = effectiveSubtitlePosition,
       subtitleColor = subtitleColor,
       onLoad = playerLoadCallback,
       onProgress = playerProgressCallback,

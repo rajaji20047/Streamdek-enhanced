@@ -124,6 +124,7 @@ internal fun cloudPreferencesPayload(preferences: CloudPlaybackPreferences): JSO
     .put("rememberLastSource", preferences.rememberLastSource)
     .put("skipShortSources", preferences.skipShortSources)
     .put("showContentAdvisories", preferences.showContentAdvisories)
+    .put("subtitlesInBlackBars", preferences.subtitlesInBlackBars)
     .put("mediaServerProvidersWithOtherSources", preferences.mediaServerProvidersWithOtherSources?.let(::JSONArray))
     .put("preferMediaServerSource", preferences.preferMediaServerSource)
     .put("favoriteSourceKeys", preferences.favoriteSourceKeys?.let(::JSONArray))
@@ -424,6 +425,7 @@ internal fun parseCloudSettings(accountPreferences: JSONObject, profilePreferenc
     rememberLastSource = optionalBoolean(streams, "rememberLastSource"),
     skipShortSources = optionalBoolean(streams, "skipShortSources"),
     showContentAdvisories = optionalBoolean(streams, "showContentAdvisories"),
+    subtitlesInBlackBars = optionalBoolean(streams, "subtitlesInBlackBars"),
     preferMediaServerSource = optionalBoolean(streams, "preferMediaServerSource"),
     mediaServerProvidersWithOtherSources = optionalStringList(streams, "mediaServerProvidersWithOtherSources"),
     favoriteSourceKeys = optionalStringList(streams, "favoriteSourceKeys"),

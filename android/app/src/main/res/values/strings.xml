@@ -52,6 +52,8 @@
     <string name="player_advisory_severe">Severe</string>
     <string name="player_show_opening_advisory">Show content advisories</string>
     <string name="player_show_opening_advisory_description">Briefly show available age ratings and content warnings when a title starts.</string>
+    <string name="player_subtitles_in_bars">Subtitles in black bars</string>
+    <string name="player_subtitles_in_bars_hint">Below the picture on widescreen films</string>
     <string name="action_restart">Restart</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_close">Close</string>
