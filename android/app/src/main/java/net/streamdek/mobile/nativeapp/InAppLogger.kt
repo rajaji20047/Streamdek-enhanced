@@ -53,10 +53,13 @@ object InAppLogger {
 
   fun log(level: Level, tag: String, message: String) {
     if (message.isBlank()) return
-    val trimmed = if (message.length > MAX_LOG_MESSAGE_CHARS) {
-      message.take(MAX_LOG_MESSAGE_CHARS) + "… (+${message.length - MAX_LOG_MESSAGE_CHARS} chars)"
+    // Debrid API keys and access tokens never reach the buffer, so a copied log can be shared
+    // for troubleshooting without handing over the account. Stream addresses stay readable.
+    val safe = redactLogMessage(message)
+    val trimmed = if (safe.length > MAX_LOG_MESSAGE_CHARS) {
+      safe.take(MAX_LOG_MESSAGE_CHARS) + "… (+${safe.length - MAX_LOG_MESSAGE_CHARS} chars)"
     } else {
-      message
+      safe
     }
     val timestamp = timestampFormat.get()?.format(Date()) ?: "--:--:--"
     val category = deriveCategory(tag)
@@ -100,3 +103,21 @@ object InAppLogger {
     }
   }
 }
+
+private val bearerTokenPattern = Regex("(?i)\\b(Bearer|Basic)\\s+[A-Za-z0-9._~+/=-]+")
+private val secretValuePattern = Regex(
+  "(?i)\\b(api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|token|password|passwd|secret)" +
+    "(\"?)\\s*([=:]\\s*)(\"[^\"]*\"|'[^']*'|[^\\s&,;\"']+)",
+)
+
+/**
+ * Masks credential values in a log message: bearer tokens and `name=value` / `"name": "value"`
+ * pairs whose name says the value is a secret. Everything else — hosts, paths, stream
+ * addresses — is left exactly as logged.
+ */
+internal fun redactLogMessage(message: String): String =
+  secretValuePattern.replace(
+    bearerTokenPattern.replace(message) { match -> match.groupValues[1] + " ***" },
+  ) { match ->
+    match.groupValues[1] + match.groupValues[2] + match.groupValues[3] + "***"
+  }
