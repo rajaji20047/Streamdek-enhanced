@@ -340,7 +340,7 @@ class ExoPlaybackView @JvmOverloads constructor(
 
   fun seekTo(positionSeconds: Double) {
     providerProbe.seek((positionSeconds * 1000.0).toLong())
-    exoPlayer?.seekTo((positionSeconds * 1000.0).toLong().coerceAtLeast(0L))
+    exoPlayer?.seekWithMpvRule((positionSeconds * 1000.0).toLong(), "seekTo")
   }
 
   fun setSpeed(speed: Double) {
@@ -864,7 +864,7 @@ class ExoPlaybackView @JvmOverloads constructor(
         setParameters(buildUponParameters().setTunnelingEnabled(true))
       }
     }
-    val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+    val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, androidx.media3.extractor.DefaultExtractorsFactory().withEstimateSeek())
     val drmManager = if (drmLicenseType.equals("clearkey", ignoreCase = true) && drmClearKeys.isNotEmpty()) {
       runCatching { clearKeyDrmSessionManager(drmClearKeys) }
         .onFailure {
