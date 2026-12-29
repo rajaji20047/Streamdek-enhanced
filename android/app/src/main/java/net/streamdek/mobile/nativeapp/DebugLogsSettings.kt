@@ -106,7 +106,7 @@ internal fun DebugLogsSettings() {
     if (tail != null) {
       SettingsSection("Previous session log") {
         Text(
-          tail.lineSequence().takeLast(4).joinToString("\n"),
+          tail.lineSequence().toList().takeLast(4).joinToString("\n"),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
         )
