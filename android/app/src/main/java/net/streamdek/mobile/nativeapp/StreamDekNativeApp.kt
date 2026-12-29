@@ -1411,7 +1411,8 @@ private data class AppUiState(
   val m3uSources: List<M3uPlaylistSource> = emptyList(),
   val m3uChannels: List<MediaItem> = emptyList(),
   val m3uVodItems: List<MediaItem> = emptyList(),
-  val downloadsEnabled: Boolean = false,
+  /** On by default since official 2.2.14, for devices that never changed it. */
+  val downloadsEnabled: Boolean = true,
   /**
    * Two decoder choices held on this device rather than on the account — see
    * [PlaybackCodecOptions] for why they are not synced.
@@ -2312,7 +2313,7 @@ private class AppSettingsStore(
     return state.copy(
     rememberLastProfileAtStartup = prefs.getBoolean("remember_last_profile_at_startup", false),
     showProfilePicker = state.showProfilePicker && !prefs.getBoolean("remember_last_profile_at_startup", false),
-    downloadsEnabled = prefs.getBoolean("downloads_enabled", false),
+    downloadsEnabled = prefs.getBoolean("downloads_enabled", true),
     debridCloudSync = prefs.getBoolean("debrid_cloud_sync", true),
     primarySyncService = normalizedPrimarySyncService(profilePrefs.getString("primary_sync_service", null)),
     liveFavouriteDrawerCards = profilePrefs.getBoolean("live_favourite_drawer_cards", false),

@@ -43,9 +43,9 @@ const val KINOCHECK_START_MS = 3_500L
  * How much of a KinoCheck upload's tail to leave unplayed.
  *
  * Their videos close with a channel outro rather than with the trailer, so the hero would otherwise
- * end on branding. Ten seconds clears it.
+ * end on branding. Eight seconds clears it, as in official 2.2.11.
  */
-const val KINOCHECK_END_TRIM_MS = 10_000L
+const val KINOCHECK_END_TRIM_MS = 8_000L
 
 
 
