@@ -26709,8 +26709,6 @@ internal fun SettingsSubtitle(text: String, collapsedMaxLines: Int = 3) {
   }
 }
 
-private const val KOFI_URL = "https://ko-fi.com/streamdek/goal?g=0"
-
 /**
  * The links at the foot of Settings: the community on one line, centred, and the donation link
  * centred on a line of its own beneath it, so asking for support stays apart from the places to
