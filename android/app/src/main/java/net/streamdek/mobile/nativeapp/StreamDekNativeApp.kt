@@ -1301,8 +1301,10 @@ private data class AppearanceUiSettings(
    */
   val streamDekFormattingEnabled: Boolean = false,
   val showSizeBadges: Boolean = true,
-  val preferredQuality: String = "Auto",
-  val maxFileSizeGb: Int = 0,
+  val preferredQuality: String = "1080p",
+  val maxFileSizeGb: Int = 8,
+  /** Stream filtering, encoded; see StreamFilterSettings. */
+  val streamFilters: String = StreamFilterSettings.DEFAULT.encode(),
   val badgePosition: String = "Bottom",
 )
 
@@ -1701,6 +1703,7 @@ private data class AppUiState(
   val showSizeBadges: Boolean get() = appearanceSettings.showSizeBadges
   val preferredQuality: String get() = appearanceSettings.preferredQuality
   val maxFileSizeGb: Int get() = appearanceSettings.maxFileSizeGb
+  val streamFilters: StreamFilterSettings get() = StreamFilterSettings.decode(appearanceSettings.streamFilters)
   val badgePosition: String get() = appearanceSettings.badgePosition
 
   val navigationBehaviour: NavigationBehaviour
@@ -2506,8 +2509,9 @@ private class AppSettingsStore(
       fusionBadgesEnabled = profilePrefs.getBoolean("fusion_badges", true),
       streamDekFormattingEnabled = profilePrefs.getBoolean("streamdek_stream_formatting", false),
       showSizeBadges = profilePrefs.getBoolean("show_size_badges", true),
-      preferredQuality = profilePrefs.getString("preferred_quality", "Auto") ?: "Auto",
-      maxFileSizeGb = profilePrefs.getInt("max_file_size_gb", 0),
+      preferredQuality = profilePrefs.getString("preferred_quality", "1080p") ?: "1080p",
+      maxFileSizeGb = profilePrefs.getInt("max_file_size_gb", 8),
+      streamFilters = profilePrefs.getString("stream_filters", null) ?: StreamFilterSettings.DEFAULT.encode(),
       badgePosition = profilePrefs.getString("badge_position", "Bottom") ?: "Bottom",
     ),
   )
@@ -2755,6 +2759,7 @@ private class AppSettingsStore(
   fun saveStreamDekFormatting(value: Boolean) { profilePrefs.edit().putBoolean("streamdek_stream_formatting", value).apply() }
   fun saveShowSizeBadges(value: Boolean) { profilePrefs.edit().putBoolean("show_size_badges", value).apply() }
   fun savePreferredQuality(value: String) { profilePrefs.edit().putString("preferred_quality", value).apply() }
+  fun saveStreamFilters(value: String) { profilePrefs.edit().putString("stream_filters", value).apply() }
   fun saveMaxFileSizeGb(value: Int) { profilePrefs.edit().putInt("max_file_size_gb", value).apply() }
   fun saveBadgePosition(value: String) { profilePrefs.edit().putString("badge_position", value).apply() }
   fun saveFusionBadgeUrls(urls: List<String>, activeUrl: String?) {
@@ -4613,6 +4618,10 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     val hasDebrid = uiState.debridAccounts.any { it.enabled }
     val preferredQuality = uiState.preferredQuality
     val maxFileSizeGb = uiState.maxFileSizeGb
+    val filters = uiState.streamFilters
+    val runtimeMinutes = uiState.detail?.runtimeMinutes
+    val preferredAudioLanguage = uiState.preferredAudioLanguage
+    val secondaryAudioLanguage = uiState.secondaryAudioLanguage
     val preferMediaServer = uiState.preferMediaServerSource
     val favouriteAddonIds = uiState.addons.filter { it.favourite }.mapTo(mutableSetOf()) { it.id } + favouriteCloudStreamIds + favouriteSkyStreamIds
     val favouritePluginProviderIds = pluginState.providers.filter { it.repoUrl in favouriteRepos }.mapTo(mutableSetOf()) { it.id }
@@ -4625,6 +4634,10 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         favouriteAddonIds = favouriteAddonIds,
         favouritePluginProviderIds = favouritePluginProviderIds,
         preferMediaServer = preferMediaServer,
+        filters = filters,
+        runtimeMinutes = runtimeMinutes,
+        preferredAudioLanguage = preferredAudioLanguage,
+        secondaryAudioLanguage = secondaryAudioLanguage,
       )
     }
   }
@@ -11614,6 +11627,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     preferences.streamDekFormattingEnabled?.let(appSettingsStore::saveStreamDekFormatting)
     preferences.showSizeBadges?.let(appSettingsStore::saveShowSizeBadges)
     preferences.preferredQuality?.let(appSettingsStore::savePreferredQuality)
+    preferences.streamFilters?.let(appSettingsStore::saveStreamFilters)
     preferences.maxFileSizeGb?.let(appSettingsStore::saveMaxFileSizeGb)
     preferences.badgePosition?.let(appSettingsStore::saveBadgePosition)
     fusionBadgeUrls?.let { appSettingsStore.saveFusionBadgeUrls(it, activeFusionBadgeUrl) }
@@ -11715,6 +11729,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         streamDekFormattingEnabled = preferences.streamDekFormattingEnabled ?: uiState.streamDekFormattingEnabled,
         showSizeBadges = preferences.showSizeBadges ?: uiState.showSizeBadges,
         preferredQuality = preferences.preferredQuality ?: uiState.preferredQuality,
+        streamFilters = preferences.streamFilters ?: uiState.appearanceSettings.streamFilters,
         maxFileSizeGb = preferences.maxFileSizeGb ?: uiState.maxFileSizeGb,
         badgePosition = preferences.badgePosition ?: uiState.badgePosition,
       ),
@@ -13082,6 +13097,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       streamDekFormattingEnabled = uiState.streamDekFormattingEnabled,
       showSizeBadges = uiState.showSizeBadges,
       preferredQuality = uiState.preferredQuality,
+      streamFilters = uiState.appearanceSettings.streamFilters,
       maxFileSizeGb = uiState.maxFileSizeGb,
       badgePosition = uiState.badgePosition,
       fusionBadgeUrls = uiState.fusionBadgeUrls,
@@ -13699,6 +13715,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
   fun setStreamDekFormattingEnabled(value: Boolean) { appSettingsStore.saveStreamDekFormatting(value); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(streamDekFormattingEnabled = value)); syncCloudPreferences() }
   fun setShowSizeBadges(value: Boolean) { appSettingsStore.saveShowSizeBadges(value); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(showSizeBadges = value)); syncCloudPreferences() }
   fun setPreferredQuality(value: String) { appSettingsStore.savePreferredQuality(value); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(preferredQuality = value)); syncCloudPreferences() }
+  fun setStreamFilters(value: StreamFilterSettings) { val encoded = value.encode(); appSettingsStore.saveStreamFilters(encoded); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(streamFilters = encoded)); syncCloudPreferences() }
   fun setMaxFileSizeGb(value: Int) { appSettingsStore.saveMaxFileSizeGb(value); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(maxFileSizeGb = value)); syncCloudPreferences() }
   fun setBadgePosition(value: String) { appSettingsStore.saveBadgePosition(value); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(badgePosition = value)); syncCloudPreferences() }
   fun updatePeerStreamSettings(transform: (PeerStreamSettings) -> PeerStreamSettings) {

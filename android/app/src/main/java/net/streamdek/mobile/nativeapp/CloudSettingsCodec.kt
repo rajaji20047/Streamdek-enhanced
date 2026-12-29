@@ -82,6 +82,7 @@ internal fun cloudPreferencesPayload(preferences: CloudPlaybackPreferences): JSO
     .put("backgroundPlaybackEnabled", preferences.backgroundPlaybackEnabled)
     .put("preferredAudioLanguage", preferences.preferredAudioLanguage)
     .put("preferredQuality", preferences.preferredQuality)
+    .put("streamFilters", preferences.streamFilters)
     .put("maxFileSizeGB", preferences.maxFileSizeGb)
     .put("skipSegmentsEnabled", if (listOf(preferences.skipIntroEnabled, preferences.skipRecapEnabled, preferences.skipEndingEnabled).all { it == null }) null else (preferences.skipIntroEnabled == true || preferences.skipRecapEnabled == true || preferences.skipEndingEnabled == true))
     .put("skipIntroEnabled", preferences.skipIntroEnabled)
@@ -189,6 +190,7 @@ internal fun cloudProfilePreferencesPayload(preferences: CloudPlaybackPreference
     .put("useForcedSubtitles", preferences.useForcedSubtitles)
     .put("subtitleDefaultSource", preferences.subtitleDefaultSource)
     .put("preferredQuality", preferences.preferredQuality)
+    .put("streamFilters", preferences.streamFilters)
     .put("maxFileSizeGB", preferences.maxFileSizeGb)
     .put("skipSegmentsEnabled", if (listOf(preferences.skipIntroEnabled, preferences.skipRecapEnabled, preferences.skipEndingEnabled).all { it == null }) null else (preferences.skipIntroEnabled == true || preferences.skipRecapEnabled == true || preferences.skipEndingEnabled == true))
     .put("skipIntroEnabled", preferences.skipIntroEnabled)
@@ -434,6 +436,7 @@ internal fun parseCloudSettings(accountPreferences: JSONObject, profilePreferenc
     streamDekFormattingEnabled = optionalBoolean(streams, "streamDekFormattingEnabled"),
     showSizeBadges = optionalBoolean(streams, "showSizeBadges"),
     preferredQuality = optionalString(playback, "preferredQuality") ?: optionalString(streams, "preferredQuality"),
+    streamFilters = optionalString(streams, "streamFilters") ?: optionalString(playback, "streamFilters"),
     maxFileSizeGb = optionalInt(playback, "maxFileSizeGB") ?: optionalInt(streams, "maxFileSizeGB"),
     badgePosition = optionalString(streams, "badgePosition"),
     fusionBadgeUrls = optionalStringList(streams, "fusionBadgeUrls"),

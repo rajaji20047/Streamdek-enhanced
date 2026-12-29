@@ -158,6 +158,14 @@ internal fun rankedStreams(
   favouritePluginProviderIds: Set<String> = emptySet(),
   /** "Prefer media server source": server Direct Play and Direct Stream ahead of everything else. */
   preferMediaServer: Boolean = false,
+  /** Stream filtering: eligibility limits plus Auto's format preferences. */
+  filters: StreamFilterSettings = StreamFilterSettings.DEFAULT,
+  /** For estimating bitrate from file size; null leaves bitrate unknown unless reported. */
+  runtimeMinutes: Int? = null,
+  preferredAudioLanguage: String = "en",
+  secondaryAudioLanguage: String = Languages.NONE,
+  /** The picker's one-off override: lift only the resolution allow-list, this once. */
+  showAllResolutionsOnce: Boolean = false,
 ): List<AddonStream> =
   streams
     // Every list that reaches the viewer is ranked here first, whatever produced it, so this is
@@ -167,6 +175,7 @@ internal fun rankedStreams(
       val sizeGiB = streamSizeGiB(stream)
       maxFileSizeGb <= 0 || sizeGiB == null || sizeGiB <= maxFileSizeGb.toDouble()
     }
+    .filter { stream -> streamPassesFilters(stream, filters, runtimeMinutes, showAllResolutionsOnce) }
     // Each stream's keys are worked out once and the sort compares those. A selector inside a
     // comparator runs on every comparison - about n log n of them - and scoring a stream joins,
     // lowercases and size-parses all of its text, so a hundred results cost well over a thousand
@@ -175,7 +184,7 @@ internal fun rankedStreams(
       RankedStream(
         stream = stream,
         favourite = stream.addonId in favouriteAddonIds || stream.addonId.removePrefix("plugin:") in favouritePluginProviderIds,
-        score = streamScore(stream, hasDebrid, preferredQuality, maxFileSizeGb),
+        score = streamScore(stream, hasDebrid, preferredQuality, maxFileSizeGb, filters, preferredAudioLanguage, secondaryAudioLanguage),
         name = stream.title ?: stream.name ?: stream.filename ?: "",
         tier = if (preferMediaServer) sourceTierOf(stream).ordinal else 0,
         serverQuality = if (preferMediaServer && sourceTierOf(stream) != SourceTier.AddonOrPlugin) mediaServerQualityScore(stream, preferredQuality) else 0,
@@ -191,7 +200,15 @@ internal fun rankedStreams(
     )
     .map { it.stream }
 
-internal fun streamScore(stream: AddonStream, hasDebrid: Boolean, preferredQuality: String = "Auto", maxFileSizeGb: Int = 0): Int {
+internal fun streamScore(
+  stream: AddonStream,
+  hasDebrid: Boolean,
+  preferredQuality: String = "Auto",
+  maxFileSizeGb: Int = 0,
+  filters: StreamFilterSettings = StreamFilterSettings.DEFAULT,
+  preferredAudioLanguage: String = "en",
+  secondaryAudioLanguage: String = Languages.NONE,
+): Int {
   val text = listOfNotNull(stream.title, stream.name, stream.filename, stream.description, stream.quality, stream.addonName).joinToString(" ").lowercase()
   val sizeGiB = streamSizeGiB(stream)
   var score = 0
@@ -207,6 +224,28 @@ internal fun streamScore(stream: AddonStream, hasDebrid: Boolean, preferredQuali
     else -> 20
   }
   if ("english" in text || "multi" in text) score += 70
+  // Audio-language evidence outweighs resolution (official 2.2.13): a source that states the
+  // viewer's preferred spoken language ranks ahead of a sharper one that does not, and a dub
+  // in a language outside the preferences ranks down. "Original" asks for no weighting.
+  val preferredAudio = Languages.normalize(preferredAudioLanguage)
+  val secondaryAudio = Languages.normalize(secondaryAudioLanguage)
+  fun statesLanguage(code: String): Boolean {
+    if (code.isBlank() || code == Languages.ORIGINAL || code == Languages.NONE) return false
+    val label = Languages.label(code).lowercase()
+    return label.isNotBlank() && label in text
+  }
+  val statesPreferred = statesLanguage(preferredAudio)
+  val statesSecondary = statesLanguage(secondaryAudio)
+  if (statesPreferred) score += 220
+  else if (statesSecondary) score += 110
+  if (!statesPreferred && !statesSecondary && ("dubbed" in text || Regex("""\bdub\b""").containsMatchIn(text))) {
+    score -= 180
+  }
+  // Auto's format preferences: priority among eligible sources, below the quality choice.
+  if (filters.enabled && filters.preferredFormats.isNotEmpty()) {
+    val formats = streamFormats(stream)
+    score += filters.preferredFormats.count { it in formats } * 160
+  }
   if ("remux" in text) score += 35
   if ("web-dl" in text || "webdl" in text) score += 26
   if ("bluray" in text || "blu-ray" in text) score += 12

@@ -460,6 +460,7 @@ data class CloudPlaybackPreferences(
   val skipShortSources: Boolean? = null,
   val showContentAdvisories: Boolean? = null,
   val subtitlesInBlackBars: Boolean? = null,
+  val streamFilters: String? = null,
   val preferMediaServerSource: Boolean? = null,
   val mediaServerProvidersWithOtherSources: List<String>? = null,
   val blurUnwatchedEpisodes: Boolean? = null,
