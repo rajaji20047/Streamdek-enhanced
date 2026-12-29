@@ -24,6 +24,8 @@ internal fun settingsRouteKeywords(route: SettingsRoute): String = when (route) 
     "lip sync lag latency bluetooth headphones soundbar speakers offset early late dialogue dialog equaliser equalizer enhancement boost voice"
   SettingsRoute.Streams -> "streams stream results source quality resolution 4k 1080p size limit filter badges labels " +
     "formatting remember last source list"
+  SettingsRoute.StreamFiltering -> "stream filtering filter limits bitrate mbps file size resolution allowed 4320 2160 1440 1080 720 576 480 360 " +
+    "hevc av1 dolby vision hdr remux atmos truehd dts format prefer auto selection skip short rate limit reset"
   SettingsRoute.Downloads -> "download downloads offline saved save storage remove delete watch offline"
   SettingsRoute.Appearance -> "appearance language theme colour color dark light mode header navigation labels collapse scroll scrolling behaviour behavior font motion animation animations speed transitions reduce reduced cinematic visual effects glass blur transparency performance battery"
   SettingsRoute.HomeScreen -> "streamdek fuse media hub unified live vod home screen rows spotlight hero hard edge synopsis continue watching streaming networks network cards branded logo ambient glow background trailer trailers quality " +

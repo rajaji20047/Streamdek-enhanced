@@ -820,6 +820,7 @@ internal enum class SettingsRoute(@StringRes val titleRes: Int, @StringRes val s
   Subtitles(R.string.player_subtitles, R.string.settings_route_subtitles_subtitle),
   Audio(R.string.settings_dest_audio, R.string.settings_route_audio_subtitle),
   Streams(R.string.settings_dest_streams, R.string.settings_route_streams_subtitle),
+  StreamFiltering(R.string.stream_filter_title, R.string.stream_filter_settings_description),
   Downloads(R.string.settings_m_downloads, R.string.settings_route_downloads_subtitle),
   // Sources — where titles and streams come from. Peer-to-peer sits last as the advanced one.
   /** All personal media servers in one place — Plex, Jellyfin and Emby, each on its own row. */
@@ -25443,14 +25444,9 @@ private fun SettingsTab(
         SettingsRoute.Streams -> {
           item {
             SettingsSection(stringResource(R.string.settings_m_choosing_a_stream)) {
-              SettingsChoiceRow("Q", Color(0xFF22C55E), stringResource(R.string.settings_row_preferred_quality), stringResource(R.string.settings_m_put_your_preferred_video_quality_near_the), listOf("2160p", "1080p", "720p", "Auto"), uiState.preferredQuality, onSelected = onPreferredQualityChange)
-              SettingsDivider()
-              SettingsChoiceRow("GB", Color(0xFFF97316), stringResource(R.string.settings_row_max_file_size), stringResource(R.string.settings_m_exclude_streams_larger_than_this_size), listOf("0", "4", "8", "12", "20"), uiState.maxFileSizeGb.toString(),
-              choice = SettingsChoice.MaxFileSize) { onMaxFileSizeChange(it.toInt()) }
+              SettingsNavRow("FLT", Color(0xFF22C55E), stringResource(R.string.stream_filter_title), stringResource(R.string.stream_filter_settings_description), onClick = { onRouteChange(SettingsRoute.StreamFiltering) })
               SettingsDivider()
               SettingsSwitchRow("SRC", Color(0xFF6366F1), stringResource(R.string.settings_m_remember_last_source), stringResource(R.string.settings_m_try_the_source_you_used_last_when), uiState.rememberLastSource, onRememberLastSourceChange)
-              SettingsDivider()
-              SettingsSwitchRow("SKP", Color(0xFF14B8A6), stringResource(R.string.stream_filter_skip_short), stringResource(R.string.stream_filter_skip_short_description), uiState.skipShortSources, onSkipShortSourcesChange)
               SettingsDivider()
               SettingsSwitchRow("LST", Color(0xFF22D3EE), stringResource(R.string.settings_m_show_streams_list), stringResource(R.string.settings_m_show_available_streams_on_title_pages_instead), uiState.showStreamsList, onShowStreamsListChange)
             }
@@ -25468,6 +25464,20 @@ private fun SettingsTab(
               SettingsDivider()
               SettingsSwitchRow("FMT", Color(0xFF0EA5E9), stringResource(R.string.settings_m_streamdek_formatting), stringResource(R.string.settings_m_rebuild_add_on_results_into_streamdek_s), uiState.streamDekFormattingEnabled, onStreamDekFormattingChange)
             }
+          }
+        }
+        SettingsRoute.StreamFiltering -> {
+          item {
+            StreamFilterSettingsPage(
+              filters = uiState.streamFilters,
+              onFiltersChange = playerSettingsViewModel::setStreamFilters,
+              preferredQuality = uiState.preferredQuality,
+              onPreferredQualityChange = onPreferredQualityChange,
+              maxFileSizeGb = uiState.maxFileSizeGb,
+              onMaxFileSizeChange = onMaxFileSizeChange,
+              skipShortSources = uiState.skipShortSources,
+              onSkipShortSourcesChange = onSkipShortSourcesChange,
+            )
           }
         }
         SettingsRoute.Player -> {
