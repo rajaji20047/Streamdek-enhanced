@@ -1410,6 +1410,11 @@ private data class AppUiState(
   val launchingStreamKey: String? = null,
   val lastPlayedStreamKey: String? = null,
   val availableStreams: List<AddonStream> = emptyList(),
+  /** The same results before stream filtering, for the picker's count and one-off overrides. */
+  val streamsBeforeFilters: List<AddonStream> = emptyList(),
+  /** One-off picker overrides, keyed to the title they were asked for. */
+  val showAllResolutionsOnceFor: String? = null,
+  val showUnknownBitrateOnceFor: String? = null,
   val profilesLoading: Boolean = false,
   val profiles: List<StreamProfile> = emptyList(),
   val activeProfileId: String? = null,
@@ -4593,7 +4598,24 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   }
 
   /** Keeps the viewer's normal quality/debrid ordering inside two collection-priority groups. */
-  private fun rankedProfileStreams(streams: List<AddonStream>): List<AddonStream> = streamRanker()(streams)
+  private fun rankedProfileStreams(streams: List<AddonStream>): List<AddonStream> {
+    if (uiState.streamsBeforeFilters !== streams) {
+      uiState = uiState.copy(streamsBeforeFilters = streams)
+    }
+    return streamRanker()(streams)
+  }
+
+  /** The picker's one-off override: every resolution, this once. */
+  fun showAllResolutionsOnce() {
+    uiState = uiState.copy(showAllResolutionsOnceFor = uiState.detail?.id)
+    uiState = uiState.copy(availableStreams = rankedProfileStreams(uiState.streamsBeforeFilters))
+  }
+
+  /** The picker's one-off override: sources with unknown bitrate, this once. */
+  fun showUnknownBitrateOnce() {
+    uiState = uiState.copy(showUnknownBitrateOnceFor = uiState.detail?.id)
+    uiState = uiState.copy(availableStreams = rankedProfileStreams(uiState.streamsBeforeFilters))
+  }
 
   /**
    * The ranking [rankedProfileStreams] applies, with everything it needs from the app read now.
@@ -4619,7 +4641,15 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     val hasDebrid = uiState.debridAccounts.any { it.enabled }
     val preferredQuality = uiState.preferredQuality
     val maxFileSizeGb = uiState.maxFileSizeGb
-    val filters = uiState.streamFilters
+    val filters = uiState.streamFilters.let {
+      if (uiState.showUnknownBitrateOnceFor != null && uiState.showUnknownBitrateOnceFor == uiState.detail?.id) {
+        it.copy(hideUnknownBitrate = false)
+      } else {
+        it
+      }
+    }
+    val showAllResolutionsOnce =
+      uiState.showAllResolutionsOnceFor != null && uiState.showAllResolutionsOnceFor == uiState.detail?.id
     val runtimeMinutes = uiState.detail?.runtimeMinutes
     val preferredAudioLanguage = uiState.preferredAudioLanguage
     val secondaryAudioLanguage = uiState.secondaryAudioLanguage
@@ -4636,6 +4666,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         favouritePluginProviderIds = favouritePluginProviderIds,
         preferMediaServer = preferMediaServer,
         filters = filters,
+        showAllResolutionsOnce = showAllResolutionsOnce,
         runtimeMinutes = runtimeMinutes,
         preferredAudioLanguage = preferredAudioLanguage,
         secondaryAudioLanguage = secondaryAudioLanguage,
@@ -18088,6 +18119,8 @@ private fun MainScene(
             viewModel.clearPlayerReturnTarget()
           },
           onLoadStreams = viewModel::loadStreamsForCurrentDetail,
+          onShowAllResolutionsOnce = viewModel::showAllResolutionsOnce,
+          onShowUnknownBitrateOnce = viewModel::showUnknownBitrateOnce,
           onDetailTabChange = viewModel::setDetailSelectedTab,
           onPlayStream = { stream, episode -> viewModel.playStream(stream, episode) },
           onPlayEpisodeStream = { stream, episode -> viewModel.playStream(stream, episode, returnToEpisodeStreams = true) },
@@ -31343,6 +31376,9 @@ private fun DetailScreen(
    * a dead end without a way to go and fix what caused it.
    */
   onManageSources: (() -> Unit)? = null,
+  /** The picker's one-off stream-filter overrides. */
+  onShowAllResolutionsOnce: () -> Unit = {},
+  onShowUnknownBitrateOnce: () -> Unit = {},
   /** Autoplay is on but its start delay has not elapsed yet. */
   trailerAutoplayPending: Boolean = false,
 ) {
@@ -32022,6 +32058,54 @@ private fun DetailScreen(
                       onRetry = { onLoadStreams(selectedEpisode) },
                       horizontalPadding = 24.dp,
                     )
+                  }
+                  run {
+                    val filters = uiState.streamFilters
+                    val total = uiState.streamsBeforeFilters.size
+                    val shown = uiState.availableStreams.size
+                    val unknownBitrate = uiState.streamsBeforeFilters.count {
+                      streamBitrateMbps(it, detail.runtimeMinutes) == null
+                    }
+                    if (filters.enabled && total > 0 && (shown < total || unknownBitrate > 0)) {
+                      Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                      ) {
+                        if (shown == 0 && !searching) {
+                          Text(
+                            stringResource(R.string.stream_filter_no_matches),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = streamsForeground,
+                          )
+                          Text(
+                            stringResource(R.string.stream_filter_no_matches_description),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = streamsForeground.copy(alpha = 0.72f),
+                          )
+                        } else if (shown < total) {
+                          Text(
+                            stringResource(R.string.stream_filter_count, shown, total),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = streamsForeground.copy(alpha = 0.72f),
+                          )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                          if (uiState.showAllResolutionsOnceFor != detail.id) {
+                            TextButton(onClick = onShowAllResolutionsOnce) {
+                              Text(stringResource(R.string.stream_filter_show_all_resolutions))
+                            }
+                          }
+                          if (filters.hideUnknownBitrate && unknownBitrate > 0 &&
+                            uiState.showUnknownBitrateOnceFor != detail.id
+                          ) {
+                            TextButton(onClick = onShowUnknownBitrateOnce) {
+                              Text(stringResource(R.string.stream_filter_show_unknown, unknownBitrate))
+                            }
+                          }
+                        }
+                      }
+                    }
                   }
                   StreamsSectionBody(
                     uiState = uiState,
