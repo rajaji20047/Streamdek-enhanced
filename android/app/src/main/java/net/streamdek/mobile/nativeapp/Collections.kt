@@ -55,6 +55,16 @@ data class CollectionItem(
   }
 }
 
+/**
+ * A catalogue row folded into a collection: [rowId] is the Home catalog row's stable id, [title]
+ * the name it carried when chosen, kept so the folder still reads sensibly if the row is later
+ * switched off or its add-on removed. The row's current titles join the folder on Home.
+ */
+data class CollectionCatalogRef(
+  val rowId: String,
+  val title: String,
+)
+
 data class UserCollection(
   val id: String = UUID.randomUUID().toString(),
   val name: String,
@@ -62,6 +72,9 @@ data class UserCollection(
   val description: String = "",
   val showOnHome: Boolean = true,
   val items: List<CollectionItem> = emptyList(),
+  val catalogRefs: List<CollectionCatalogRef> = emptyList(),
+  /** Cover artwork chosen from a title in the folder; null keeps the folder icon. */
+  val coverUrl: String? = null,
 ) {
   val displayName: String get() = listOf(emoji, name).filter { it.isNotBlank() }.joinToString(" ")
 }
@@ -82,6 +95,10 @@ object CollectionsCodec {
             .put("backdrop", item.backdrop ?: JSONObject.NULL),
         )
       }
+      val catalogs = JSONArray()
+      collection.catalogRefs.forEach { ref ->
+        catalogs.put(JSONObject().put("rowId", ref.rowId).put("title", ref.title))
+      }
       array.put(
         JSONObject()
           .put("id", collection.id)
@@ -89,7 +106,9 @@ object CollectionsCodec {
           .put("emoji", collection.emoji)
           .put("description", collection.description)
           .put("showOnHome", collection.showOnHome)
-          .put("items", items),
+          .put("coverUrl", collection.coverUrl ?: JSONObject.NULL)
+          .put("items", items)
+          .put("catalogRefs", catalogs),
       )
     }
     return JSONObject().put("collections", array).toString()
@@ -130,9 +149,28 @@ object CollectionsCodec {
   private fun parseCollection(json: JSONObject): UserCollection? {
     val name = json.optString("name").ifBlank { json.optString("title") }.trim()
     if (name.isBlank()) return null
+    // Older exports have no catalogRefs/coverUrl at all; both simply default empty/null.
+    // A "catalogs" array whose entries carry a rowId is catalogue refs; one whose entries
+    // look like titles is the older Nuvio-style title list.
+    val catalogsArray = json.optJSONArray("catalogRefs") ?: json.optJSONArray("catalogs")
+    val catalogRefs = buildList {
+      if (catalogsArray != null) {
+        for (i in 0 until catalogsArray.length()) {
+          val entry = catalogsArray.optJSONObject(i) ?: continue
+          val rowId = entry.optString("rowId").ifBlank { entry.optString("catalogId") }
+          if (rowId.isBlank()) continue
+          add(
+            CollectionCatalogRef(
+              rowId = rowId,
+              title = entry.optString("title").ifBlank { entry.optString("name") }.ifBlank { rowId },
+            ),
+          )
+        }
+      }
+    }.distinctBy { it.rowId }
     val itemsArray = json.optJSONArray("items")
       ?: json.optJSONArray("titles")
-      ?: json.optJSONArray("catalogs")
+      ?: json.optJSONArray("catalogs")?.takeIf { catalogRefs.isEmpty() }
       ?: JSONArray()
     val items = buildList {
       for (i in 0 until itemsArray.length()) {
@@ -163,6 +201,8 @@ object CollectionsCodec {
       description = json.optString("description"),
       showOnHome = if (json.has("showOnHome")) json.optBoolean("showOnHome") else true,
       items = items,
+      catalogRefs = catalogRefs,
+      coverUrl = json.optString("coverUrl").ifBlank { json.optString("cover") }.ifBlank { null },
     )
   }
 

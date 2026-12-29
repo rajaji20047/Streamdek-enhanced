@@ -116,7 +116,7 @@ internal fun CloudManagerSettings(
     if (client == null || !client.supportsCloudBrowse) {
       items = emptyList()
       error = if (client == null) {
-        "This service's key is not on this device. Turn off account key sync in Premium Services, or reconnect it here."
+        context.getString(R.string.cloud_problem_key_not_on_device)
       } else {
         null
       }
@@ -140,7 +140,7 @@ internal fun CloudManagerSettings(
       val link = client?.let { runCatching { it.resolveCloudItem(item, folderId) }.getOrNull() }
       resolvingId = null
       if (link == null || link.url.isBlank()) {
-        error = "The service gave a link that can't be played here."
+        error = context.getString(R.string.cloud_problem_unplayable_link)
         return@launch
       }
       val label = cloudProviderLabel(provider)

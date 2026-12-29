@@ -26,6 +26,8 @@ internal fun StreamFilterSettingsPage(
   skipShortSources: Boolean,
   onSkipShortSourcesChange: (Boolean) -> Unit,
 ) {
+  // Resolved here because optionLabel is an ordinary lambda and cannot read resources.
+  val noLimitLabel = stringResource(R.string.stream_filter_no_limit)
   Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
     SettingsSection(stringResource(R.string.stream_filter_title)) {
       SettingsSwitchRow(
@@ -45,7 +47,7 @@ internal fun StreamFilterSettingsPage(
         listOf("0", "5", "10", "15", "20", "30", "50"),
         filters.maxBitrateMbps.toString(),
         optionLabel = { option ->
-          if (option == "0") "No limit" else "$option Mbps"
+          if (option == "0") noLimitLabel else "$option Mbps"
         },
       ) { onFiltersChange(filters.copy(maxBitrateMbps = it.toIntOrNull() ?: 0)) }
       SettingsDivider()

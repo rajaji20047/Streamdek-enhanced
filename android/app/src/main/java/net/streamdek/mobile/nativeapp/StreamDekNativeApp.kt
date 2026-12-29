@@ -11158,6 +11158,29 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     saveCollections(uiState.userCollections.map { if (it.id == id) it.copy(showOnHome = show) else it })
   }
 
+  fun setCollectionCatalog(collectionId: String, ref: CollectionCatalogRef, included: Boolean) {
+    saveCollections(
+      uiState.userCollections.map { collection ->
+        if (collection.id != collectionId) {
+          collection
+        } else if (included) {
+          if (collection.catalogRefs.any { it.rowId == ref.rowId }) collection
+          else collection.copy(catalogRefs = collection.catalogRefs + ref)
+        } else {
+          collection.copy(catalogRefs = collection.catalogRefs.filterNot { it.rowId == ref.rowId })
+        }
+      },
+    )
+  }
+
+  fun setCollectionCover(collectionId: String, coverUrl: String?) {
+    saveCollections(
+      uiState.userCollections.map {
+        if (it.id == collectionId) it.copy(coverUrl = coverUrl?.takeIf { url -> url.isNotBlank() }) else it
+      },
+    )
+  }
+
   fun removeCollectionItem(collectionId: String, item: CollectionItem) {
     saveCollections(
       uiState.userCollections.map { collection ->
@@ -11233,7 +11256,12 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       if (existingIndex >= 0) {
         val existing = merged[existingIndex]
         val items = (existing.items + collection.items).distinctBy { it.type + ":" + it.id }
-        merged[existingIndex] = existing.copy(items = items)
+        val catalogRefs = (existing.catalogRefs + collection.catalogRefs).distinctBy { it.rowId }
+        merged[existingIndex] = existing.copy(
+          items = items,
+          catalogRefs = catalogRefs,
+          coverUrl = existing.coverUrl ?: collection.coverUrl,
+        )
       } else {
         merged += collection
       }
@@ -17319,13 +17347,13 @@ private fun AuthScene(
         OutlinedTextField(
           value = form.confirmPassword,
           onValueChange = { form = form.copy(confirmPassword = it) },
-          placeholder = { InputGuideText("Confirm password") },
+          placeholder = { InputGuideText(stringResource(R.string.auth_confirm_password)) },
           leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
           visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
           isError = form.confirmPassword.isNotEmpty() && form.confirmPassword != form.password,
           supportingText = {
             if (form.confirmPassword.isNotEmpty() && form.confirmPassword != form.password) {
-              Text("Passwords do not match", color = Color(0xFFF87171))
+              Text(stringResource(R.string.auth_passwords_do_not_match), color = Color(0xFFF87171))
             }
           },
           modifier = Modifier.fillMaxWidth().then(fieldClip)
@@ -17337,7 +17365,7 @@ private fun AuthScene(
         )
         if (form.password.isNotEmpty() && form.password.length < 6) {
           Text(
-            "Use at least 6 characters",
+            stringResource(R.string.auth_password_min_length),
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
             color = Color(0xFFF87171),
             style = MaterialTheme.typography.bodySmall,
@@ -19192,15 +19220,24 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
       networksRow?.let(::add)
       // The viewer's own folders, above the catalogues: they put these together by hand.
       uiState.userCollections
-        .filter { it.showOnHome && it.items.isNotEmpty() }
+        .filter { it.showOnHome && (it.items.isNotEmpty() || it.catalogRefs.isNotEmpty()) }
         .forEach { collection ->
-          add(
-            HomeRow(
-              id = "collection:" + collection.id,
-              title = collection.displayName,
-              items = collection.items.map { it.toMediaItem() },
-            ),
-          )
+          // Hand-picked titles first, then each chosen catalogue's current titles; the
+          // distinctBy below drops repeats. A catalogue whose row is off or whose add-on is
+          // gone simply contributes nothing until it is back.
+          val catalogItems = collection.catalogRefs.flatMap { ref ->
+            sectionsById[ref.rowId]?.homePreviewItems().orEmpty()
+          }
+          val merged = collection.items.map { it.toMediaItem() } + catalogItems
+          if (merged.isNotEmpty()) {
+            add(
+              HomeRow(
+                id = "collection:" + collection.id,
+                title = collection.displayName,
+                items = merged,
+              ),
+            )
+          }
         }
       addAll(laterRows)
     }.map { row -> row.copy(items = row.items.distinctBy(::mediaCollectionKey)) }
@@ -20082,7 +20119,7 @@ private fun HomeHeroCarousel(
             ) {
               Icon(
                 imageVector = if (trailerMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                contentDescription = if (trailerMuted) "Unmute trailer" else "Mute trailer",
+                contentDescription = stringResource(if (trailerMuted) R.string.trailer_unmute else R.string.trailer_mute),
                 tint = Color.White,
                 modifier = Modifier.size(20.dp),
               )
@@ -21982,7 +22019,7 @@ internal fun MediaCardActionsDialog(
       val collectionActions = LocalCollectionActions.current
       var showAddToCollection by remember { mutableStateOf(false) }
       if (collectionActions != null && item.type != "live" && item.type != "network") {
-        AmbientActionRow("Add to collection", icon = Icons.Rounded.Folder) {
+        AmbientActionRow(stringResource(R.string.collections_add_title), icon = Icons.Rounded.Folder) {
           showAddToCollection = true
         }
       }
@@ -22003,7 +22040,7 @@ internal fun MediaCardActionsDialog(
           },
         )
       }
-      AmbientActionRow("Share", icon = Icons.Rounded.Share) {
+      AmbientActionRow(stringResource(R.string.action_share), icon = Icons.Rounded.Share) {
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
           type = "text/plain"
           putExtra(Intent.EXTRA_TEXT, item.title)
@@ -22087,7 +22124,7 @@ internal fun ContinueWatchingActionsDialog(
           onDismiss()
         }
       }
-      AmbientActionRow("Share", icon = Icons.Rounded.Share) {
+      AmbientActionRow(stringResource(R.string.action_share), icon = Icons.Rounded.Share) {
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
           type = "text/plain"
           putExtra(Intent.EXTRA_TEXT, item.title)
@@ -22170,7 +22207,7 @@ internal fun LiveChannelActionsDialog(
           onRefreshDevices()
           choosingTv = true
         }
-        AmbientActionRow("Share", icon = Icons.Rounded.Share) {
+        AmbientActionRow(stringResource(R.string.action_share), icon = Icons.Rounded.Share) {
           val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, item.title)
@@ -22200,7 +22237,7 @@ private fun FavouriteChannelActionsDialog(item: MediaItem, onRemoveFromFavourite
         onRemoveFromFavourites()
         onDismiss()
       }
-      AmbientActionRow("Share", icon = Icons.Rounded.Share) {
+      AmbientActionRow(stringResource(R.string.action_share), icon = Icons.Rounded.Share) {
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
           type = "text/plain"
           putExtra(Intent.EXTRA_TEXT, item.title)
@@ -25977,9 +26014,9 @@ private fun SettingsTab(
               SettingsDivider()
               SettingsSwitchRow("HM", Color(0xFF38BDF8), stringResource(R.string.settings_m_hero_hard_edge), stringResource(R.string.settings_m_hero_hard_edge_desc), uiState.heroHardEdge, onHeroHardEdgeChange)
               SettingsDivider()
-              SettingsSwitchRow("DUP", Color(0xFF22C55E), "Avoid duplicate titles", "A title shown in one Home row does not repeat in rows below", uiState.avoidDuplicateHomeTitles, playerSettingsViewModel::setAvoidDuplicateHomeTitles)
+              SettingsSwitchRow("DUP", Color(0xFF22C55E), stringResource(R.string.settings_avoid_duplicate_titles), stringResource(R.string.settings_avoid_duplicate_titles_detail), uiState.avoidDuplicateHomeTitles, playerSettingsViewModel::setAvoidDuplicateHomeTitles)
               SettingsDivider()
-              SettingsSwitchRow("CLD", Color(0xFF38BDF8), "Show Cloud Manager in Library", "Your premium cloud files get a Cloud tab in Library", uiState.showCloudInLibrary, playerSettingsViewModel::setShowCloudInLibrary)
+              SettingsSwitchRow("CLD", Color(0xFF38BDF8), stringResource(R.string.settings_show_cloud_in_library), stringResource(R.string.settings_show_cloud_in_library_detail), uiState.showCloudInLibrary, playerSettingsViewModel::setShowCloudInLibrary)
             }
           }
           item {
@@ -26579,6 +26616,9 @@ private fun SettingsTab(
             onOpenTitle = { item -> playerSettingsViewModel.openCollectionTitle(item) },
             onDuplicate = playerSettingsViewModel::duplicateCollection,
             onMove = playerSettingsViewModel::moveCollection,
+            availableCatalogs = uiState.homeCatalogRows.map { CollectionCatalogRef(it.id, it.title) },
+            onSetCatalog = playerSettingsViewModel::setCollectionCatalog,
+            onSetCover = playerSettingsViewModel::setCollectionCover,
           )
         }
         SettingsRoute.SyncServices -> {
@@ -31273,7 +31313,7 @@ private fun AddonsSettingsSummary(uiState: AppUiState, onRefreshAddons: () -> Un
           modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          FilterChip(selected = folderFilter == null, onClick = { folderFilter = null }, label = { Text("All") })
+          FilterChip(selected = folderFilter == null, onClick = { folderFilter = null }, label = { Text(stringResource(R.string.filter_all)) })
           folderNames.forEach { folder ->
             FilterChip(
               selected = folderFilter == folder,
@@ -31284,7 +31324,7 @@ private fun AddonsSettingsSummary(uiState: AppUiState, onRefreshAddons: () -> Un
           FilterChip(
             selected = folderFilter == "",
             onClick = { folderFilter = if (folderFilter == "") null else "" },
-            label = { Text("Unfiled") },
+            label = { Text(stringResource(R.string.addons_folder_unfiled)) },
           )
         }
       }
@@ -31312,7 +31352,7 @@ private fun AddonsSettingsSummary(uiState: AppUiState, onRefreshAddons: () -> Un
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Text(
-              "Folder: " + (addonFolders[addon.id] ?: "None"),
+              stringResource(R.string.addons_folder_value, addonFolders[addon.id] ?: stringResource(R.string.addons_folder_none)),
               modifier = Modifier.weight(1f),
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
@@ -31320,7 +31360,7 @@ private fun AddonsSettingsSummary(uiState: AppUiState, onRefreshAddons: () -> Un
             TextButton(onClick = {
               folderEditAddon = addon
               folderEditName = addonFolders[addon.id].orEmpty()
-            }) { Text(if (addonFolders[addon.id] == null) "Add to folder" else "Change folder") }
+            }) { Text(stringResource(if (addonFolders[addon.id] == null) R.string.addons_add_to_folder else R.string.addons_change_folder)) }
           }
         }
       }
@@ -31329,7 +31369,7 @@ private fun AddonsSettingsSummary(uiState: AppUiState, onRefreshAddons: () -> Un
   folderEditAddon?.let { addon ->
     AlertDialog(
       onDismissRequest = { folderEditAddon = null },
-      title = { Text("Add-on folder") },
+      title = { Text(stringResource(R.string.addons_folder_title)) },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           Text(
@@ -31340,7 +31380,7 @@ private fun AddonsSettingsSummary(uiState: AppUiState, onRefreshAddons: () -> Un
           OutlinedTextField(
             value = folderEditName,
             onValueChange = { folderEditName = it },
-            label = { Text("Folder name") },
+            label = { Text(stringResource(R.string.addons_folder_name)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
           )
@@ -31353,7 +31393,7 @@ private fun AddonsSettingsSummary(uiState: AppUiState, onRefreshAddons: () -> Un
         Button(onClick = {
           setAddonFolder(addon.id, folderEditName)
           folderEditAddon = null
-        }) { Text("Save") }
+        }) { Text(stringResource(R.string.action_save)) }
       },
       dismissButton = {
         Row {
@@ -31361,9 +31401,9 @@ private fun AddonsSettingsSummary(uiState: AppUiState, onRefreshAddons: () -> Un
             TextButton(onClick = {
               setAddonFolder(addon.id, null)
               folderEditAddon = null
-            }) { Text("Remove") }
+            }) { Text(stringResource(R.string.action_remove)) }
           }
-          TextButton(onClick = { folderEditAddon = null }) { Text("Cancel") }
+          TextButton(onClick = { folderEditAddon = null }) { Text(stringResource(R.string.action_cancel)) }
         }
       },
     )
@@ -31379,10 +31419,10 @@ private fun DebridServiceCard(providerLabel: String, account: DebridAccount, ind
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
           Text(providerLabel, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
           val resolverStatus = when {
-            !account.enabled -> "Disabled"
-            account.cloudOnly -> "Cloud Manager only"
-            isActive -> "First priority"
-            else -> "Backup"
+            !account.enabled -> stringResource(R.string.debrid_status_disabled)
+            account.cloudOnly -> stringResource(R.string.debrid_cloud_only)
+            isActive -> stringResource(R.string.debrid_status_first_priority)
+            else -> stringResource(R.string.debrid_status_backup)
           }
           val accountLabel = account.username?.let { stringResource(R.string.sync_signed_in_as, it) } ?: stringResource(R.string.credential_status_connected)
           Text(stringResource(R.string.debrid_status_line, resolverStatus, orderNumber, accountLabel), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall)
@@ -34389,7 +34429,7 @@ private fun ClassicDetailHero(
               ) {
                 Icon(
                   imageVector = if (!trailerPlaying) Icons.Rounded.Refresh else if (trailerMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                  contentDescription = if (!trailerPlaying) "Replay trailer" else if (trailerMuted) "Unmute trailer" else "Mute trailer",
+                  contentDescription = stringResource(if (!trailerPlaying) R.string.trailer_replay else if (trailerMuted) R.string.trailer_unmute else R.string.trailer_mute),
                   tint = Color.White,
                 )
               }
@@ -34754,7 +34794,7 @@ private fun DetailHero(
               ) {
                 Icon(
                   imageVector = if (!trailerPlaying) Icons.Rounded.Refresh else if (trailerMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                  contentDescription = if (!trailerPlaying) "Replay trailer" else if (trailerMuted) "Unmute trailer" else "Mute trailer",
+                  contentDescription = stringResource(if (!trailerPlaying) R.string.trailer_replay else if (trailerMuted) R.string.trailer_unmute else R.string.trailer_mute),
                   tint = Color.White,
                 )
               }
@@ -35128,12 +35168,12 @@ private fun StreamDekDetailActions(
           }
         }
         if (onAddToCollection != null) {
-          DetailIconOnlyPill("Collection", false, onAddToCollection) {
+          DetailIconOnlyPill(stringResource(R.string.collections_pill), false, onAddToCollection) {
             Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(19.dp))
           }
         }
         if (!shareUrl.isNullOrBlank()) {
-          DetailIconOnlyPill("Share", false, {
+          DetailIconOnlyPill(stringResource(R.string.action_share), false, {
             val send = Intent(Intent.ACTION_SEND).apply {
               type = "text/plain"
               putExtra(Intent.EXTRA_SUBJECT, shareTitle.orEmpty())
@@ -35143,7 +35183,7 @@ private fun StreamDekDetailActions(
               )
             }
             runCatching {
-              shareContext.startActivity(Intent.createChooser(send, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+              shareContext.startActivity(Intent.createChooser(send, shareContext.getString(R.string.action_share)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
           }) { Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(19.dp)) }
         }
