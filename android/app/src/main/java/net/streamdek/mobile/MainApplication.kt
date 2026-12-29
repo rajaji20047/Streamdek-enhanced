@@ -36,6 +36,7 @@ class MainApplication : Application(), ImageLoaderFactory {
     net.streamdek.mobile.nativeapp.applyAppNightMode(this)
     net.streamdek.mobile.nativeapp.StreamDekDns.shared(this)
     net.streamdek.mobile.nativeapp.CrashReports.install(this)
+    net.streamdek.mobile.nativeapp.InAppLogger.initTailPersistence(this)
     EpisodeNotificationSystem.ensureBackgroundWork(this)
   }
 

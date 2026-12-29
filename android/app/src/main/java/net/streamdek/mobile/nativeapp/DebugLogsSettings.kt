@@ -61,6 +61,7 @@ internal fun DebugLogsSettings() {
 
   val context = LocalContext.current
   var crashReport by remember { mutableStateOf(CrashReports.read(context)) }
+  var previousTail by remember { mutableStateOf(InAppLogger.previousSessionTail()) }
 
   Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
     SettingsSection("Crash report") {
@@ -97,6 +98,25 @@ internal fun DebugLogsSettings() {
           TextButton(onClick = {
             CrashReports.clear(context)
             crashReport = null
+          }) { Text(stringResource(R.string.debug_logs_clear)) }
+        }
+      }
+    }
+    val tail = previousTail
+    if (tail != null) {
+      SettingsSection("Previous session log") {
+        Text(
+          tail.lineSequence().takeLast(4).joinToString("\n"),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          TextButton(onClick = {
+            clipboard.setText(AnnotatedString(tail))
+          }) { Text(stringResource(R.string.action_copy)) }
+          TextButton(onClick = {
+            InAppLogger.clearPreviousSessionTail()
+            previousTail = null
           }) { Text(stringResource(R.string.debug_logs_clear)) }
         }
       }

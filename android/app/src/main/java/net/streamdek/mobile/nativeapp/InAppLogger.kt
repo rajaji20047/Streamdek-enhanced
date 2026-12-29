@@ -1,5 +1,7 @@
 package net.streamdek.mobile.nativeapp
 
+import android.content.Context
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -71,6 +73,37 @@ object InAppLogger {
       if (_entries.subscriptionCount.value > 0) ring.toList() else null
     }
     if (snapshot != null) _entries.value = snapshot
+    persistTailSoon()
+  }
+
+  // The last lines before a crash are the evidence, and a native death takes the in-memory
+  // buffer with it. The tail is written to disk (redacted, like the buffer) at most every
+  // two seconds, and the previous session's tail stays readable in Debug Logs.
+  @Volatile private var tailFile: File? = null
+  @Volatile private var lastTailWriteMs = 0L
+  @Volatile private var previousTail: String? = null
+
+  fun initTailPersistence(context: Context) {
+    val file = File(context.filesDir, "last-session-log.txt")
+    previousTail = runCatching { file.readText().takeIf { it.isNotBlank() } }.getOrNull()
+    tailFile = file
+  }
+
+  fun previousSessionTail(): String? = previousTail
+
+  fun clearPreviousSessionTail() {
+    previousTail = null
+  }
+
+  private fun persistTailSoon() {
+    val file = tailFile ?: return
+    val now = System.currentTimeMillis()
+    if (now - lastTailWriteMs < 2_000L) return
+    lastTailWriteMs = now
+    val tail = synchronized(ringLock) { ring.takeLast(300).joinToString("\n") { it.line } }
+    Thread {
+      runCatching { file.writeText(tail) }
+    }.apply { isDaemon = true }.start()
   }
 
   fun publishSnapshot() {
