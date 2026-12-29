@@ -24662,8 +24662,13 @@ internal fun LiquidGlassCard(
   val lightSurface = MaterialTheme.colorScheme.background.luminance() > 0.5f
   val baseColor = if (lightSurface) Color(0xFFF7F8FA) else if (strongerDark) Color(0xFF161A26) else Color(0xFF0C0E14)
   val baseAlpha = if (lightSurface) 0.65f else if (strongerDark) 0.62f else 0.40f
-  val tint = if (accentTinted) accentColor.copy(alpha = if (lightSurface) 0.08f else if (strongerDark) 0.10f else 0.06f) else baseColor.copy(alpha = baseAlpha)
-  val fallback = baseColor.copy(alpha = if (lightSurface) 0.82f else if (strongerDark) 0.86f else 0.70f)
+  val tint = if (accentTinted) accentColor.copy(alpha = if (lightSurface) 0.08f else if (strongerDark) 0.20f else 0.06f) else baseColor.copy(alpha = baseAlpha)
+  // The fallback plate is what shows where blur is unavailable, so the accent is blended into
+  // it too; otherwise a settings card keeps its plain dark plate whatever accent is chosen.
+  val fallbackBase = if (accentTinted && strongerDark && !lightSurface) {
+    androidx.compose.ui.graphics.lerp(baseColor, accentColor, 0.18f)
+  } else baseColor
+  val fallback = fallbackBase.copy(alpha = if (lightSurface) 0.82f else if (strongerDark) 0.86f else 0.70f)
 
   Box(
     modifier = modifier
