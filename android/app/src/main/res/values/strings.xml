@@ -108,6 +108,10 @@
     <string name="stream_filter_no_matches_description">Review your bitrate, file size, and format limits, or show sources with unknown bitrate when available.</string>
     <string name="stream_filter_show_all_resolutions">Show all resolutions once</string>
     <string name="stream_filter_show_unknown">Show unknown bitrate (%1$d)</string>
+    <string name="playback_notice_quality_fallback">%1$s unavailable, playing %2$s</string>
+    <string name="playback_notice_audio_fallback_sources">%1$s audio not found on this source. Choose another in Sources, or turn on subtitles</string>
+    <string name="playback_notice_audio_switched">Switched to a source with %1$s audio</string>
+    <string name="stream_filter_provider_rate_limited">A playback provider is rate limiting requests. Try another source or try again later.</string>
     <string name="action_restart">Restart</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_close">Close</string>

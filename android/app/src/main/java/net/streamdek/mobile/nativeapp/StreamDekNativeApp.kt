@@ -8826,6 +8826,20 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       onFailure = failure@ { message ->
         if (requestGeneration != playbackRequestGeneration || !attempt.owns(detail, selectedEpisode)) return@failure
         retainedStreamStore.recordResult(ownerKey, stream.addonId, false)
+        // A provider rate-limiting resolution rolls on to another eligible source only when
+        // the viewer allows it (official 2.2.14); otherwise the limit is reported as itself.
+        val rateLimited = message.contains("429") || message.contains("rate limit", ignoreCase = true) ||
+          message.contains("too many requests", ignoreCase = true)
+        if (rateLimited && !uiState.streamFilters.switchOnRateLimit) {
+          playbackAttempt = null
+          uiState = uiState.copy(
+            playerLaunchSession = null, playerLaunching = false, playerLaunchingLabel = null,
+            playerLaunchingPeerHash = null, streamLoading = false, nextEpisodeLoading = false,
+            nextEpisodeLoadingLabel = null,
+            errorMessage = strings.getString(R.string.stream_filter_provider_rate_limited),
+          )
+          return@failure
+        }
         // A failed resolver should not stop automatic playback at the first ranked source.
         // Preserve position for VOD and roll live channels on from zero.
         if (playNextStreamSource(stream, selectedEpisode, if (uiState.detailIsLive) 0.0 else resumePercentOverride)) return@failure
@@ -8980,6 +8994,36 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     uiState = uiState.copy(localResumeEntries = loadResumeEntries())
   }
 
+  /**
+   * Tells the viewer when Auto had to settle: a lower resolution than preferred, or no source
+   * stating the preferred spoken language. Silence when the pick matches the preferences.
+   */
+  private fun announceAutoChoice(stream: AddonStream) {
+    val preferred = uiState.preferredQuality.removeSuffix("p").toIntOrNull()
+    val chosen = streamResolution(stream)
+    if (preferred != null && chosen != null && chosen < preferred) {
+      uiState = uiState.copy(
+        infoMessage = routineNotice(
+          strings.getString(R.string.playback_notice_quality_fallback, "${preferred}p", "${chosen}p"),
+        ),
+      )
+      return
+    }
+    val audioCode = Languages.normalize(uiState.preferredAudioLanguage)
+    if (audioCode.isNotBlank() && audioCode != Languages.ORIGINAL && audioCode != Languages.NONE) {
+      val label = Languages.label(audioCode)
+      val text = listOfNotNull(stream.title, stream.name, stream.filename, stream.description)
+        .joinToString(" ").lowercase()
+      if (label.isNotBlank() && label.lowercase() !in text && "multi" !in text) {
+        uiState = uiState.copy(
+          infoMessage = routineNotice(
+            strings.getString(R.string.playback_notice_audio_fallback_sources, label),
+          ),
+        )
+      }
+    }
+  }
+
   fun playBestStream(
     episode: EpisodeItem? = null,
     resumePercentOverride: Double? = null,
@@ -9010,6 +9054,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       ?.let { saved -> preferredRememberedStream(uiState.availableStreams, saved) }
       ?: uiState.availableStreams.firstOrNull()
     if (cached != null && selectedEpisode == uiState.selectedEpisode) {
+      if (!uiState.detailIsLive) announceAutoChoice(cached)
       playStream(cached, selectedEpisode, resumePercentOverride, returnToEpisodeStreams)
       return
     }
@@ -9102,7 +9147,10 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         uiState = uiState.copy(streamLoading = false, availableStreams = ranked, selectedEpisode = selectedEpisode)
         val preferred = remembered?.stream?.takeIf { uiState.detailIsLive && uiState.rememberLastSource }
           ?.let { saved -> preferredRememberedStream(ranked, saved) } ?: ranked.firstOrNull()
-        preferred?.let { playStream(it, selectedEpisode, resumePercentOverride, returnToEpisodeStreams) } ?: run {
+        preferred?.let {
+          if (!uiState.detailIsLive) announceAutoChoice(it)
+          playStream(it, selectedEpisode, resumePercentOverride, returnToEpisodeStreams)
+        } ?: run {
           pendingDirectContinueFallback?.let { showDetails ->
             pendingDirectContinueFallback = null
             val resumeEpisode = pendingDirectContinueEpisode
