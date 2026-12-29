@@ -1219,7 +1219,7 @@ fun NativePlayerScreen(
 
   val shortSourceTryingNextMessage = stringResource(R.string.stream_filter_short_trying_next)
   val shortSourceNoAlternativeMessage = stringResource(R.string.stream_filter_short_no_alternative)
-  val playerLoadCallback: (Double, Int, Int) -> Unit = { loadedDuration, width, height ->
+  val playerLoadCallback: (Double, Int, Int) -> Unit = playerLoadCallback@{ loadedDuration, width, height ->
     // A movie or episode source that opens as a clip under three minutes is not the title — it
     // is a debrid status video or a trailer standing in for it. Move on to the next untried
     // source at the same resume point instead of playing it. A title whose own runtime is that
@@ -1242,6 +1242,9 @@ fun NativePlayerScreen(
       } else {
         error = shortSourceNoAlternativeMessage
       }
+      // The clip is being abandoned; none of the load bookkeeping below belongs to it, and its
+      // error reset would wipe the message just set.
+      return@playerLoadCallback
     }
     hasLoaded = true
     loadedVideoWidth = width
