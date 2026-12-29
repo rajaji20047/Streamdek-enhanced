@@ -1949,7 +1949,6 @@
     <item quantity="many">%d filas</item>
     <item quantity="other">%d filas</item>
   </plurals>
-  <string name="settings_community_kofi">Donar en Ko-fi</string>
   <string name="media_server_move_up">Subir %1$s</string>
   <string name="media_server_move_down">Bajar %1$s</string>
   <string name="media_server_continue_location_title">Ubicación de Seguir viendo</string>

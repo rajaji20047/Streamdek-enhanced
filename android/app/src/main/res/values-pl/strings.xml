@@ -2047,7 +2047,6 @@
     <item quantity="many">%d rzędów</item>
     <item quantity="other">%d rzędu</item>
   </plurals>
-  <string name="settings_community_kofi">Wesprzyj na Ko-fi</string>
   <string name="media_server_move_up">Przesuń %1$s w górę</string>
   <string name="media_server_move_down">Przesuń %1$s w dół</string>
   <string name="media_server_continue_location_title">Miejsce sekcji Oglądaj dalej</string>

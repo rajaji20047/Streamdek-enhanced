@@ -1933,7 +1933,6 @@
     <item quantity="one">%d rij</item>
     <item quantity="other">%d rijen</item>
   </plurals>
-  <string name="settings_community_kofi">Doneren via Ko-fi</string>
   <string name="media_server_move_up">%1$s omhoog verplaatsen</string>
   <string name="media_server_move_down">%1$s omlaag verplaatsen</string>
   <string name="media_server_continue_location_title">Locatie van Verder kijken</string>

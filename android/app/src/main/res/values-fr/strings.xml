@@ -1985,7 +1985,6 @@
     <item quantity="many">%d rangées</item>
     <item quantity="other">%d rangées</item>
   </plurals>
-  <string name="settings_community_kofi">Faire un don sur Ko-fi</string>
   <string name="media_server_move_up">Monter %1$s</string>
   <string name="media_server_move_down">Descendre %1$s</string>
   <string name="media_server_continue_location_title">Emplacement de Reprendre la lecture</string>

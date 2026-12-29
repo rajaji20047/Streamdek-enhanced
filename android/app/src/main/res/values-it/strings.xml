@@ -1949,7 +1949,6 @@
     <item quantity="many">%d righe</item>
     <item quantity="other">%d righe</item>
   </plurals>
-  <string name="settings_community_kofi">Dona su Ko-fi</string>
   <string name="media_server_move_up">Sposta %1$s in su</string>
   <string name="media_server_move_down">Sposta %1$s in giù</string>
   <string name="media_server_continue_location_title">Posizione di Continua a guardare</string>
