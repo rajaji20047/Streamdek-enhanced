@@ -10,6 +10,7 @@ internal fun settingsRouteKeywords(route: SettingsRoute): String = when (route) 
   SettingsRoute.MediaServersHub -> "media server servers plex jellyfin emby personal library connect link"
   SettingsRoute.MediaServers -> "media server servers plex jellyfin emby personal library connect link"
   SettingsRoute.Emby -> "emby media server library connect link server"
+  SettingsRoute.Silo -> "silo media server library connect link server quick connect"
   SettingsRoute.Jellyfin -> "jellyfin media server library connect link server"
   SettingsRoute.Player -> "player engine mpv media3 exoplayer pip picture in picture floating " +
     "gesture gestures hold speed swipe seek scrub brightness volume level dim loudness " +

@@ -830,6 +830,7 @@ internal enum class SettingsRoute(@StringRes val titleRes: Int, @StringRes val s
   MediaServers(R.string.media_server_plex, R.string.settings_dest_plex_description),
   Jellyfin(R.string.media_server_jellyfin, R.string.settings_dest_jellyfin_description),
   Emby(R.string.media_server_emby, R.string.settings_dest_emby_description),
+  Silo(R.string.media_server_silo, R.string.settings_dest_silo_description),
   Addons(R.string.settings_m_add_ons, R.string.settings_route_addons_subtitle),
   Plugins(R.string.settings_m_plugins, R.string.settings_route_plugins_subtitle),
   M3uPlaylists(R.string.settings_m_playlists, R.string.settings_route_playlists_subtitle),
@@ -1003,6 +1004,8 @@ private data class MediaServerAppState(
   val jellyfin: MediaServerUiState = MediaServerUiState(provider = net.streamdek.mobile.nativeapp.mediaserver.JELLYFIN_PROVIDER_ID),
   /** Emby's. */
   val emby: MediaServerUiState = MediaServerUiState(provider = net.streamdek.mobile.nativeapp.mediaserver.EMBY_PROVIDER_ID),
+  /** Silo's. */
+  val silo: MediaServerUiState = MediaServerUiState(provider = net.streamdek.mobile.nativeapp.mediaserver.SILO_PROVIDER_ID),
 )
 
 private object MediaServerAppStore {
@@ -1014,8 +1017,9 @@ private val AppUiState.mediaServerState: MediaServerUiState get() = MediaServerA
 @Suppress("UnusedReceiverParameter")
 private val AppUiState.jellyfinServerState: MediaServerUiState get() = MediaServerAppStore.value.jellyfin
 private val AppUiState.embyServerState: MediaServerUiState get() = MediaServerAppStore.value.emby
+private val AppUiState.siloServerState: MediaServerUiState get() = MediaServerAppStore.value.silo
 /** Plex, Jellyfin or Emby linked on this profile. */
-private val AppUiState.anyMediaServerLinked: Boolean get() = mediaServerState.linked || jellyfinServerState.linked || embyServerState.linked
+private val AppUiState.anyMediaServerLinked: Boolean get() = mediaServerState.linked || jellyfinServerState.linked || embyServerState.linked || siloServerState.linked
 /** The media destination is disabled. */
 private val AppUiState.mediaNavigationVisible: Boolean get() = false
 @Suppress("UnusedReceiverParameter")
@@ -4513,6 +4517,16 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       kotlinx.coroutines.flow.combine(mediaServers.jellyfinState, mediaServers.serverOrder, mediaServers.libraryOrder) { state, order, libraries -> state.inServerOrder(order, libraries) }.collect { state ->
         val wasLinked = uiState.anyMediaServerLinked
         uiState = uiState.withMediaServer { it.copy(jellyfin = state) }
+        if (!uiState.anyMediaServerLinked && wasLinked) {
+          MediaServerHomeRows.rows = emptyList()
+          uiState = uiState.withMediaServer { it.copy(continueWatching = emptyList(), pageRows = emptyList(), searchResults = emptyList()) }
+        }
+      }
+    }
+    viewModelScope.launch {
+      kotlinx.coroutines.flow.combine(mediaServers.siloState, mediaServers.serverOrder, mediaServers.libraryOrder) { state, order, libraries -> state.inServerOrder(order, libraries) }.collect { state ->
+        val wasLinked = uiState.anyMediaServerLinked
+        uiState = uiState.withMediaServer { it.copy(silo = state) }
         if (!uiState.anyMediaServerLinked && wasLinked) {
           MediaServerHomeRows.rows = emptyList()
           uiState = uiState.withMediaServer { it.copy(continueWatching = emptyList(), pageRows = emptyList(), searchResults = emptyList()) }
@@ -26371,6 +26385,15 @@ private fun SettingsTab(
             onMessage = playerSettingsViewModel::showMediaServerMessage,
             continueLocation = uiState.appearanceSettings.mediaServerContinueLocations.emby,
             onContinueLocationChange = { playerSettingsViewModel.setMediaServerContinueLocation(net.streamdek.mobile.nativeapp.mediaserver.EMBY_PROVIDER_ID, it) },
+            providersWithOtherSources = uiState.appearanceSettings.mediaServerProvidersWithOtherSources,
+            onIncludeOtherSources = playerSettingsViewModel::setIncludeOtherMediaServerSources,
+          )
+        }
+        SettingsRoute.Silo -> item {
+          SiloSettingsPage(
+            manager = playerSettingsViewModel.mediaServers,
+            signedIn = uiState.session != null,
+            onMessage = playerSettingsViewModel::showMediaServerMessage,
             providersWithOtherSources = uiState.appearanceSettings.mediaServerProvidersWithOtherSources,
             onIncludeOtherSources = playerSettingsViewModel::setIncludeOtherMediaServerSources,
           )

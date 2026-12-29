@@ -110,6 +110,27 @@ private val JellyfinPageText = MediaBrowserPageText(
   addressPlaceholder = "jellyfin.example.com",
 )
 
+private val SiloPageText = MediaBrowserPageText(
+  refreshed = R.string.silo_refreshed,
+  signedOutNote = R.string.silo_signed_out_note,
+  introBody = R.string.silo_intro_body,
+  needsAttention = R.string.silo_needs_attention,
+  noneFound = R.string.silo_none_found,
+  signInFailed = R.string.silo_sign_in_failed,
+  pageSection = R.string.silo_page_section,
+  ambientDetail = R.string.silo_ambient_detail,
+  signOut = R.string.silo_sign_out,
+  signOutNote = R.string.silo_sign_out_note,
+  signOutTitle = R.string.silo_sign_out_title,
+  signOutBody = R.string.silo_sign_out_body,
+  signedOut = R.string.silo_signed_out,
+  addressHint = R.string.silo_address_hint,
+  addressNotFound = R.string.silo_address_not_found,
+  noQuickConnect = R.string.silo_quick_connect_off,
+  logoCredit = null,
+  addressPlaceholder = "silo.example.com",
+)
+
 private val EmbyPageText = MediaBrowserPageText(
   refreshed = R.string.emby_refreshed,
   signedOutNote = R.string.emby_signed_out_note,
@@ -143,6 +164,11 @@ internal fun JellyfinSettingsNavRow(state: MediaServerUiState, onClick: () -> Un
 @Composable
 internal fun EmbySettingsNavRow(state: MediaServerUiState, onClick: () -> Unit) =
   MediaBrowserSettingsNavRow(net.streamdek.mobile.nativeapp.mediaserver.EMBY_PROVIDER_ID, EmbyPageText, state, onClick)
+
+/** Settings > Sources: the Silo row. */
+@Composable
+internal fun SiloSettingsNavRow(state: MediaServerUiState, onClick: () -> Unit) =
+  MediaBrowserSettingsNavRow(net.streamdek.mobile.nativeapp.mediaserver.SILO_PROVIDER_ID, SiloPageText, state, onClick)
 
 @Composable
 private fun MediaBrowserSettingsNavRow(provider: String, text: MediaBrowserPageText, state: MediaServerUiState, onClick: () -> Unit) {
@@ -193,6 +219,17 @@ internal fun JellyfinSettingsPage(
  * username and password - or Emby Connect, which lists the servers on the viewer's emby.media
  * account and signs in to the one they pick.
  */
+@Composable
+internal fun SiloSettingsPage(
+  manager: MediaServerManager,
+  signedIn: Boolean,
+  onMessage: (String) -> Unit,
+  continueLocation: MediaServerContinueLocation = MediaServerContinueLocation.StreamDek,
+  onContinueLocationChange: (MediaServerContinueLocation) -> Unit = {},
+  providersWithOtherSources: Set<String> = emptySet(),
+  onIncludeOtherSources: (String, Boolean) -> Unit = { _, _ -> },
+) = MediaBrowserSettingsPage(manager, manager.siloAccounts, SiloPageText, signedIn, onMessage, continueLocation, onContinueLocationChange, providersWithOtherSources, onIncludeOtherSources)
+
 @Composable
 internal fun EmbySettingsPage(
   manager: MediaServerManager,

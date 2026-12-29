@@ -2,6 +2,7 @@ package net.streamdek.mobile.nativeapp.mediaserver.jellyfin
 
 import net.streamdek.mobile.nativeapp.mediaserver.EMBY_PROVIDER_ID
 import net.streamdek.mobile.nativeapp.mediaserver.JELLYFIN_PROVIDER_ID
+import net.streamdek.mobile.nativeapp.mediaserver.SILO_PROVIDER_ID
 
 /**
  * Jellyfin and Emby: one family of servers, one implementation.
@@ -26,6 +27,8 @@ private const val JELLYFIN_LABEL = "Jellyfin"
 private const val EMBY_LABEL = "Emby"
 private const val JELLYFIN_LOG_TAG = "StreamDekJellyfin"
 private const val EMBY_LOG_TAG = "StreamDekEmby"
+private const val SILO_LABEL = "Silo"
+private const val SILO_LOG_TAG = "StreamDekSilo"
 private const val AUTHORIZATION = "Authorization"
 private const val EMBY_SCHEME = "Emby"
 
@@ -52,11 +55,17 @@ enum class MediaBrowserFlavor(
         currentRoutes = false, hasUsersMe = false, discoveryMessage = "who is EmbyServer?", productWord = "emby",
         logTag = EMBY_LOG_TAG,
     ),
+    // Silo speaks the Jellyfin API, Quick Connect included; only its name and discovery differ.
+    Silo(
+        providerId = SILO_PROVIDER_ID, label = SILO_LABEL, quickConnect = true, embyConnect = false,
+        currentRoutes = true, hasUsersMe = true, discoveryMessage = "who is SiloServer?", productWord = "silo",
+        logTag = SILO_LOG_TAG,
+    ),
     ;
 
     /** The headers an API request carries. */
     internal fun requestHeaders(identity: JellyfinClientIdentity, token: String?): Map<String, String> = when (this) {
-        Jellyfin -> mapOf(AUTHORIZATION to identity.authorization(token))
+        Jellyfin, Silo -> mapOf(AUTHORIZATION to identity.authorization(token))
         Emby -> buildMap {
             put(AUTHORIZATION, identity.clientDescription(EMBY_SCHEME))
             if (!token.isNullOrBlank()) put(EMBY_TOKEN_HEADER, token)
@@ -69,7 +78,7 @@ enum class MediaBrowserFlavor(
      * whole `MediaBrowser` header, as its legacy token header is off by default.
      */
     internal fun mediaHeader(identity: JellyfinClientIdentity, token: String): Pair<String, String> = when (this) {
-        Jellyfin -> AUTHORIZATION to identity.authorization(token)
+        Jellyfin, Silo -> AUTHORIZATION to identity.authorization(token)
         Emby -> EMBY_TOKEN_HEADER to token
     }
 
@@ -83,7 +92,7 @@ enum class MediaBrowserFlavor(
     }
 
     /** The other member of the family, to name when the viewer typed its address in the wrong place. */
-    val sibling: MediaBrowserFlavor get() = if (this == Jellyfin) Emby else Jellyfin
+    val sibling: MediaBrowserFlavor get() = if (this == Emby) Jellyfin else Emby
 
     companion object {
         const val EMBY_TOKEN_HEADER = "X-Emby-Token"

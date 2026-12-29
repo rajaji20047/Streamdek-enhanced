@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import net.streamdek.mobile.R
 import net.streamdek.mobile.nativeapp.mediaserver.EMBY_PROVIDER_ID
 import net.streamdek.mobile.nativeapp.mediaserver.JELLYFIN_PROVIDER_ID
+import net.streamdek.mobile.nativeapp.mediaserver.SILO_PROVIDER_ID
 
 /**
  * How each personal media server looks wherever the app names it - its name, accent, mark, logo and
@@ -85,6 +86,19 @@ internal fun mediaServerBrand(provider: String?): MediaServerBrand = when (provi
         pageEmptyNote = R.string.emby_page_empty_note,
         pageServerRefused = R.string.emby_page_server_refused,
         removeServerBody = R.string.emby_remove_server_body,
+    )
+    SILO_PROVIDER_ID -> MediaServerBrand(
+        provider = SILO_PROVIDER_ID,
+        name = R.string.media_server_silo,
+        sectionLabel = R.string.media_server_section_silo,
+        accent = Color(0xFF14B8A6),
+        mark = JellyfinIcons.Mark,
+        logo = null,
+        searchBadge = R.string.silo_search_badge,
+        pageOfflineTitle = R.string.silo_page_offline_title,
+        pageEmptyNote = R.string.silo_page_empty_note,
+        pageServerRefused = R.string.silo_page_server_refused,
+        removeServerBody = R.string.silo_remove_server_body,
     )
     else -> MediaServerBrand(
         provider = net.streamdek.mobile.nativeapp.mediaserver.PLEX_PROVIDER_ID,

@@ -139,18 +139,23 @@ class MediaServerManager internal constructor(
     /** Emby's: the same code as Jellyfin's, in Emby's own terms. */
     val embyAccounts: MediaBrowserAccounts = mediaBrowserAccounts(MediaBrowserFlavor.Emby, labels)
 
+    /** Silo's: Jellyfin-compatible, in Silo's own terms. */
+    val siloAccounts: MediaBrowserAccounts = mediaBrowserAccounts(MediaBrowserFlavor.Silo, labels)
+
     /** Both, for what treats them alike. */
-    val mediaBrowserAccounts: List<MediaBrowserAccounts> get() = listOf(jellyfinAccounts, embyAccounts)
+    val mediaBrowserAccounts: List<MediaBrowserAccounts> get() = listOf(jellyfinAccounts, embyAccounts, siloAccounts)
 
     /** The sign-ins for [provider], when it is Jellyfin or Emby. */
     fun accountsFor(provider: String): MediaBrowserAccounts? = mediaBrowserAccounts.firstOrNull { it.flavor.providerId == provider }
 
     internal val jellyfin: JellyfinProvider get() = jellyfinAccounts.provider
     internal val emby: JellyfinProvider get() = embyAccounts.provider
+    internal val silo: JellyfinProvider get() = siloAccounts.provider
 
     /** Jellyfin's standing, in the same shape as Plex's [state], for its settings page and destination. */
     val jellyfinState: StateFlow<MediaServerUiState> get() = jellyfinAccounts.state
     val embyState: StateFlow<MediaServerUiState> get() = embyAccounts.state
+    val siloState: StateFlow<MediaServerUiState> get() = siloAccounts.state
 
     /** Whether the Jellyfin page and its lists wear the Jellyfin colour wash. On until switched off. */
     val jellyfinAmbient: StateFlow<Boolean> get() = jellyfinAccounts.ambient
@@ -330,7 +335,7 @@ class MediaServerManager internal constructor(
     }
 
     private val providers: Map<String, MediaServerProvider> by lazy {
-        mapOf(PLEX_PROVIDER_ID to plex, JELLYFIN_PROVIDER_ID to jellyfin, EMBY_PROVIDER_ID to emby)
+        mapOf(PLEX_PROVIDER_ID to plex, JELLYFIN_PROVIDER_ID to jellyfin, EMBY_PROVIDER_ID to emby, SILO_PROVIDER_ID to silo)
     }
 
     fun provider(id: String): MediaServerProvider? = providers[id]
@@ -345,6 +350,7 @@ class MediaServerManager internal constructor(
         if (_state.value.navigationVisible || _state.value.linked) add(plex)
         if (jellyfinState.value.linked) add(jellyfin)
         if (embyState.value.linked) add(emby)
+        if (siloState.value.linked) add(silo)
     }
 
     /** The providers whose own page the navigation offers, in the order the page's switch lists them. */
@@ -352,6 +358,7 @@ class MediaServerManager internal constructor(
         if (_state.value.navigationVisible) add(PLEX_PROVIDER_ID)
         if (jellyfinState.value.navigationVisible) add(JELLYFIN_PROVIDER_ID)
         if (embyState.value.navigationVisible) add(EMBY_PROVIDER_ID)
+        if (siloState.value.navigationVisible) add(SILO_PROVIDER_ID)
     }
 
     /** The state of one provider, by id. */

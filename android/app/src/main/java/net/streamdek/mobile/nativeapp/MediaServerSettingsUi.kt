@@ -928,11 +928,14 @@ internal fun MediaServerSourcesRows(
   val plexState by mediaServers.stateOf(PLEX_PROVIDER_ID).collectAsState()
   val jellyfinState by mediaServers.stateOf(JELLYFIN_PROVIDER_ID).collectAsState()
   val embyState by mediaServers.stateOf(EMBY_PROVIDER_ID).collectAsState()
+  val siloState by mediaServers.stateOf(net.streamdek.mobile.nativeapp.mediaserver.SILO_PROVIDER_ID).collectAsState()
   PlexSettingsNavRow(plexState) { onRouteChange(SettingsRoute.MediaServers) }
   SettingsDivider()
   JellyfinSettingsNavRow(jellyfinState) { onRouteChange(SettingsRoute.Jellyfin) }
   SettingsDivider()
   EmbySettingsNavRow(embyState) { onRouteChange(SettingsRoute.Emby) }
+  SettingsDivider()
+  SiloSettingsNavRow(siloState) { onRouteChange(SettingsRoute.Silo) }
 }
 
 /**
@@ -947,10 +950,12 @@ internal fun MediaServersHubNavRow(
   val plexState by mediaServers.stateOf(PLEX_PROVIDER_ID).collectAsState()
   val jellyfinState by mediaServers.stateOf(JELLYFIN_PROVIDER_ID).collectAsState()
   val embyState by mediaServers.stateOf(EMBY_PROVIDER_ID).collectAsState()
+  val siloState by mediaServers.stateOf(net.streamdek.mobile.nativeapp.mediaserver.SILO_PROVIDER_ID).collectAsState()
   val linked = listOf(
     R.string.media_server_plex to plexState.linked,
     R.string.media_server_jellyfin to jellyfinState.linked,
     R.string.media_server_emby to embyState.linked,
+    R.string.media_server_silo to siloState.linked,
   ).filter { it.second }.map { stringResource(it.first) }
   SettingsNavRow(
     "MS",

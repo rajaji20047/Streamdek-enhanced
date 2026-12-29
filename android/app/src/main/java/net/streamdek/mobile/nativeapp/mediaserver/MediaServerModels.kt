@@ -207,6 +207,8 @@ const val PLEX_PROVIDER_ID = "plex"
 const val JELLYFIN_PROVIDER_ID = "jellyfin"
 /** Emby: the same family as Jellyfin, served by the same provider code; see MediaBrowserFlavor. */
 const val EMBY_PROVIDER_ID = "emby"
+/** Silo: Jellyfin-compatible, served by the same provider code; see MediaBrowserFlavor. */
+const val SILO_PROVIDER_ID = "silo"
 
 /**
  * The Home Rows id for a media server row.
