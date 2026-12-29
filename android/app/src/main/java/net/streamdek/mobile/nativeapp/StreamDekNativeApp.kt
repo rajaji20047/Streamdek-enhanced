@@ -6017,16 +6017,18 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   ): List<MediaSection> {
     val wanted = rows.filter { it.enabled && isCloudStreamHomeRowId(it.id) }
     if (wanted.isEmpty() || providers.isEmpty()) return emptyList()
+    // One summary line, not one per row: a hundred unloaded rows otherwise flood the log
+    // buffer and push out the lines that matter.
+    val missing = wanted.count { resolveCloudStreamHomeRow(it.id, providers) == null }
+    if (missing > 0) {
+      InAppLogger.debug("Plugins/CloudStream", "$missing home row(s) have no loaded provider (loaded: ${providers.joinToString { cloudStreamRowSourceId(it.name) }})")
+    }
     val gate = Semaphore(4)
     return supervisorScope {
       wanted.map { row ->
         async(Dispatchers.IO) {
           gate.withPermit {
-            val target = resolveCloudStreamHomeRow(row.id, providers) ?: run {
-              Log.d("StreamDekCloudStream", "Home row ${row.id} has no loaded provider (loaded: ${providers.joinToString { cloudStreamRowSourceId(it.name) }})")
-              InAppLogger.debug("Plugins/CloudStream", "Home row ${row.id} has no loaded provider (loaded: ${providers.joinToString { cloudStreamRowSourceId(it.name) }})")
-              return@withPermit null
-            }
+            val target = resolveCloudStreamHomeRow(row.id, providers) ?: return@withPermit null
             runCatching { CloudStreamProviderBridge.mainPageItems(target.provider, target.page) }
               .onSuccess {
                 Log.i("StreamDekCloudStream", "Home row '${target.page.name}' from ${target.provider.name}: ${it.size} item(s)")
