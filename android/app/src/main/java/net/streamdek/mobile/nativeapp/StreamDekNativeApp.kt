@@ -1231,6 +1231,11 @@ private data class AppearanceUiSettings(
   val heroTrailerMuted: Boolean = true,
   /** Off by default, matching the TV app: the spotlight reads better as artwork and title alone. */
   val showHeroSynopsis: Boolean = false,
+  /**
+   * In light mode, end the Home spotlight on a clean edge instead of dissolving the artwork
+   * into the page. On by default, as in official 2.2.13; dark mode always dissolves.
+   */
+  val heroHardEdge: Boolean = true,
   val continueWatchingStyle: ContinueWatchingStyle = ContinueWatchingStyle.Mini,
   val homeCardTextMode: HomeCardTextMode = HomeCardTextMode.Default,
   val networkCardStyle: NetworkCardStyle = NetworkCardStyle.Classic,
@@ -1657,6 +1662,7 @@ private data class AppUiState(
   val heroTrailerDelaySeconds: Int get() = appearanceSettings.heroTrailerDelaySeconds
   val heroTrailerMuted: Boolean get() = appearanceSettings.heroTrailerMuted
   val showHeroSynopsis: Boolean get() = appearanceSettings.showHeroSynopsis
+  val heroHardEdge: Boolean get() = appearanceSettings.heroHardEdge
   val continueWatchingStyle: ContinueWatchingStyle get() = appearanceSettings.continueWatchingStyle
   val homeCardTextMode: HomeCardTextMode get() = appearanceSettings.homeCardTextMode
   val networkCardStyle: NetworkCardStyle get() = appearanceSettings.networkCardStyle
@@ -2436,6 +2442,7 @@ private class AppSettingsStore(
       .coerceIn(0, MAX_TRAILER_DELAY_SECONDS),
       heroTrailerMuted = profilePrefs.getBoolean("hero_trailer_muted", true),
       showHeroSynopsis = profilePrefs.getBoolean("show_hero_synopsis", false),
+      heroHardEdge = profilePrefs.getBoolean("hero_hard_edge", true),
       continueWatchingStyle = runCatching { ContinueWatchingStyle.valueOf(profilePrefs.getString("continue_watching_style", ContinueWatchingStyle.Mini.name) ?: ContinueWatchingStyle.Mini.name) }.getOrDefault(ContinueWatchingStyle.Mini),
       homeCardTextMode = HomeCardTextMode.fromKey(profilePrefs.getString("home_card_text_mode", null)),
       networkCardStyle = runCatching { NetworkCardStyle.valueOf(profilePrefs.getString("network_card_style", NetworkCardStyle.Branded.name) ?: NetworkCardStyle.Branded.name) }.getOrDefault(NetworkCardStyle.Branded),
@@ -2556,6 +2563,7 @@ private class AppSettingsStore(
   /** Device-scoped: this device's record of where the account holder wants their keys kept. */
   fun saveDebridCloudSync(value: Boolean) { prefs.edit().putBoolean("debrid_cloud_sync", value).apply() }
   fun saveShowHeroSynopsis(value: Boolean) { profilePrefs.edit().putBoolean("show_hero_synopsis", value).apply() }
+  fun saveHeroHardEdge(value: Boolean) { profilePrefs.edit().putBoolean("hero_hard_edge", value).apply() }
   fun saveContinueWatchingStyle(value: ContinueWatchingStyle) { profilePrefs.edit().putString("continue_watching_style", value.name).apply() }
   fun saveHomeCardTextMode(value: HomeCardTextMode) { profilePrefs.edit().putString("home_card_text_mode", value.key).apply() }
   fun saveNetworkCardStyle(value: NetworkCardStyle) { profilePrefs.edit().putString("network_card_style", value.name).apply() }
@@ -11501,6 +11509,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     preferences.primarySyncService?.let { appSettingsStore.savePrimarySyncService(normalizedPrimarySyncService(it)) }
     preferences.liveFavouriteDrawerCards?.let(appSettingsStore::saveLiveFavouriteDrawerCards)
     preferences.showHeroSynopsis?.let(appSettingsStore::saveShowHeroSynopsis)
+    preferences.heroHardEdge?.let(appSettingsStore::saveHeroHardEdge)
     preferences.vividAmbient?.let(appSettingsStore::saveVividAmbient)
     preferences.ambientTintPercent?.let(appSettingsStore::saveAmbientTintPercent)
     (preferences.detailAmbientTintPercent ?: preferences.ambientTintPercent)?.let(appSettingsStore::saveDetailAmbientTintPercent)
@@ -11655,6 +11664,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         liveLandscapeCards = preferences.liveLandscapeCards ?: uiState.liveLandscapeCards,
         liveCategoriesEnabled = preferences.liveCategoriesEnabled ?: uiState.liveCategoriesEnabled,
         showHeroSynopsis = preferences.showHeroSynopsis ?: uiState.showHeroSynopsis,
+        heroHardEdge = preferences.heroHardEdge ?: uiState.heroHardEdge,
         vividAmbient = preferences.vividAmbient ?: uiState.vividAmbient,
         ambientTintPercent = (preferences.ambientTintPercent ?: uiState.ambientTintPercent).coerceIn(20, 100),
         detailAmbientTintPercent = (preferences.detailAmbientTintPercent ?: preferences.ambientTintPercent ?: uiState.detailAmbientTintPercent).coerceIn(20, 100),
@@ -12937,6 +12947,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       primarySyncService = uiState.primarySyncService,
       liveFavouriteDrawerCards = uiState.liveFavouriteDrawerCards,
       showHeroSynopsis = uiState.showHeroSynopsis,
+      heroHardEdge = uiState.heroHardEdge,
       vividAmbient = uiState.vividAmbient,
       ambientTintPercent = uiState.ambientTintPercent,
       detailAmbientTintPercent = uiState.detailAmbientTintPercent,
@@ -13196,6 +13207,7 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
   /** How loud trailers should be is a property of the device in your hand, so it syncs under `platforms.mobile`. */
   fun setHeroTrailerMuted(value: Boolean) { appSettingsStore.saveHeroTrailerMuted(value); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(heroTrailerMuted = value)); syncCloudPreferences() }
   fun setShowHeroSynopsis(value: Boolean) { appSettingsStore.saveShowHeroSynopsis(value); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(showHeroSynopsis = value)); syncCloudPreferences() }
+  fun setHeroHardEdge(value: Boolean) { appSettingsStore.saveHeroHardEdge(value); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(heroHardEdge = value)); syncCloudPreferences() }
   fun setContinueWatchingStyle(style: ContinueWatchingStyle) { appSettingsStore.saveContinueWatchingStyle(style); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(continueWatchingStyle = style)); syncCloudPreferences() }
   fun setHomeCardTextMode(mode: HomeCardTextMode) { appSettingsStore.saveHomeCardTextMode(mode); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(homeCardTextMode = mode)); syncCloudPreferences() }
   fun setNetworkCardStyle(style: NetworkCardStyle) { appSettingsStore.saveNetworkCardStyle(style); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(networkCardStyle = style)); syncCloudPreferences() }
@@ -16267,6 +16279,7 @@ private fun GradientBackdrop(content: @Composable () -> Unit) {
 private fun SplashScene(
   density: HomeDensity = HomeDensity.Default,
   showContinueWatching: Boolean = false,
+  hardEdge: Boolean = true,
 ) {
   val metrics = remember(density) { HomeLayoutMetrics.forDensity(density) }
   val background = MaterialTheme.colorScheme.background
@@ -16282,13 +16295,17 @@ private fun SplashScene(
         Box(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(heroHeight)) {
           SkeletonBlock(modifier = Modifier.fillMaxSize(), radius = 0.dp)
           // The real artwork is masked out over its lower part, into the page; so is this.
-          Box(
-            modifier = Modifier
-              .align(Alignment.BottomCenter)
-              .fillMaxWidth()
-              .height(240.dp)
-              .background(Brush.verticalGradient(listOf(Color.Transparent, background.copy(alpha = 0.78f), background))),
-          )
+          // With the hard spotlight edge on in light mode neither fades, so the placeholder
+          // keeps the same clean edge the real spotlight will land with.
+          if (!(hardEdge && background.luminance() > 0.5f)) {
+            Box(
+              modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(240.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, background.copy(alpha = 0.78f), background))),
+            )
+          }
           Column(
             modifier = Modifier
               .align(Alignment.BottomCenter)
@@ -18410,6 +18427,7 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
   if (uiState.homeLoading && uiState.homeSections.isEmpty() && (expectsCatalogRows || continueWatching.isEmpty())) {
     SplashScene(
       density = uiState.homeDensity,
+      hardEdge = uiState.heroHardEdge,
       showContinueWatching = uiState.traktContinueWatching.isNotEmpty() || uiState.localContinueWatching.isNotEmpty() || uiState.nextUpItems.isNotEmpty(),
     )
     return
@@ -18731,6 +18749,7 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
             onToggleWatchlist = onToggleWatchlist,
             watchlistItems = uiState.mergedWatchlist,
             showSynopsis = uiState.showHeroSynopsis,
+            hardEdge = uiState.heroHardEdge,
             scrollOffset = { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else 0 },
             modifier = Modifier.fillMaxWidth(),
           )
@@ -19166,6 +19185,7 @@ private fun HomeHeroCarousel(
   onToggleWatchlist: (MediaItem) -> Unit = {},
   watchlistItems: List<MediaItem> = emptyList(),
   showSynopsis: Boolean,
+  hardEdge: Boolean = true,
   scrollOffset: () -> Int,
   modifier: Modifier = Modifier,
 ) {
@@ -19228,6 +19248,9 @@ private fun HomeHeroCarousel(
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithContent {
               drawContent()
+              // Hard Spotlight Edge: in light mode the artwork ends on a clean edge instead of
+              // dissolving into the page, so the mask is skipped entirely.
+              if (lightMode && hardEdge) return@drawWithContent
               drawRect(
                 brush = Brush.verticalGradient(
                   colorStops = arrayOf(
@@ -24436,6 +24459,7 @@ private fun SettingsTab(
   val onAddonSubtitleLoadingChange = playerSettingsViewModel::setAddonSubtitleLoading
   val onClearTrailerCacheNow = playerSettingsViewModel::clearTrailerCacheNow
   val onShowHeroSynopsisChange = playerSettingsViewModel::setShowHeroSynopsis
+  val onHeroHardEdgeChange = playerSettingsViewModel::setHeroHardEdge
   val onContinueWatchingStyleChange = playerSettingsViewModel::setContinueWatchingStyle
   val onNetworkCardStyleChange = playerSettingsViewModel::setNetworkCardStyle
   val onLiveLandscapeCardsChange = playerSettingsViewModel::setLiveLandscapeCards
@@ -25078,6 +25102,8 @@ private fun SettingsTab(
               }
               SettingsDivider()
               SettingsSwitchRow("DOC", Color(0xFF94A3B8), stringResource(R.string.settings_m_show_hero_synopsis), stringResource(R.string.settings_m_show_the_story_summary_in_the_home), uiState.showHeroSynopsis, onShowHeroSynopsisChange)
+              SettingsDivider()
+              SettingsSwitchRow("HM", Color(0xFF38BDF8), stringResource(R.string.settings_m_hero_hard_edge), stringResource(R.string.settings_m_hero_hard_edge_desc), uiState.heroHardEdge, onHeroHardEdgeChange)
             }
           }
           item {

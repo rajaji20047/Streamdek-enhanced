@@ -345,6 +345,7 @@ data class CloudPlaybackPreferences(
   val liveCategoriesEnabled: Boolean? = null,
   val primarySyncService: String? = null,
   val showHeroSynopsis: Boolean? = null,
+  val heroHardEdge: Boolean? = null,
   val vividAmbient: Boolean? = null,
   val ambientTintPercent: Int? = null,
   /** The title page's own ambient strength; [ambientTintPercent] is the home screen's. */

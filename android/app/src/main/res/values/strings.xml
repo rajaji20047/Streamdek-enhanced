@@ -1007,6 +1007,8 @@
     <string name="settings_m_show_available_streams_on_title_pages_instead">Show available streams on title pages instead of playing the best match.</string>
     <string name="settings_m_show_channel_artwork_in_the_live_player">Show channel artwork in the live-player favourites drawer. Off uses the compact text list.</string>
     <string name="settings_m_show_hero_synopsis">Show Hero Synopsis</string>
+    <string name="settings_m_hero_hard_edge">Hard Spotlight Edge</string>
+    <string name="settings_m_hero_hard_edge_desc">In light mode, end the Home spotlight on a clean edge instead of fading it into the page.</string>
     <string name="settings_m_show_live_tv_channels_as_wide_landscape">Show live TV channels as wide landscape cards.</string>
     <string name="settings_m_show_more_rating_services">Show More Rating Services</string>
     <string name="settings_m_show_navigation_labels">Show Navigation Labels</string>
