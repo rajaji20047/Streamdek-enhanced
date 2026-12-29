@@ -100,6 +100,7 @@ import net.streamdek.mobile.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import net.streamdek.mobile.nativeapp.mediaserver.EMBY_PROVIDER_ID
+import net.streamdek.mobile.nativeapp.mediaserver.SILO_PROVIDER_ID
 import net.streamdek.mobile.nativeapp.mediaserver.JELLYFIN_PROVIDER_ID
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerReachability
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerReference
@@ -251,6 +252,7 @@ internal fun PlexTab(
   plexAmbient: Boolean,
   jellyfinAmbient: Boolean,
   embyState: MediaServerUiState = MediaServerUiState(provider = EMBY_PROVIDER_ID),
+  siloState: MediaServerUiState = MediaServerUiState(provider = SILO_PROVIDER_ID),
   embyAmbient: Boolean = true,
   onLoad: (Boolean) -> Unit,
   onProviderShown: (String) -> Unit,
@@ -268,30 +270,34 @@ internal fun PlexTab(
   fun stateOf(provider: String) = when (provider) {
     JELLYFIN_PROVIDER_ID -> jellyfinState
     EMBY_PROVIDER_ID -> embyState
+    SILO_PROVIDER_ID -> siloState
     else -> plexState
   }
   fun ambientOf(provider: String) = when (provider) {
     JELLYFIN_PROVIDER_ID -> jellyfinAmbient
     EMBY_PROVIDER_ID -> embyAmbient
+    SILO_PROVIDER_ID -> true
     else -> plexAmbient
   }
-  val providers = remember(plexState.navigationVisible, jellyfinState.navigationVisible, embyState.navigationVisible, jellyfinState.linked, embyState.linked, plexState.linked) {
+  val providers = remember(plexState.navigationVisible, jellyfinState.navigationVisible, embyState.navigationVisible, siloState.navigationVisible, jellyfinState.linked, embyState.linked, siloState.linked, plexState.linked) {
     buildList {
       if (plexState.navigationVisible) add(PLEX_PROVIDER_ID)
       if (jellyfinState.navigationVisible) add(JELLYFIN_PROVIDER_ID)
       if (embyState.navigationVisible) add(EMBY_PROVIDER_ID)
+      if (siloState.navigationVisible) add(SILO_PROVIDER_ID)
     }.ifEmpty {
       listOf(
         when {
           plexState.linked -> PLEX_PROVIDER_ID
           jellyfinState.linked -> JELLYFIN_PROVIDER_ID
           embyState.linked -> EMBY_PROVIDER_ID
+          siloState.linked -> SILO_PROVIDER_ID
           else -> PLEX_PROVIDER_ID
         },
       )
     }
   }
-  val linked = plexState.linked || jellyfinState.linked || embyState.linked
+  val linked = plexState.linked || jellyfinState.linked || embyState.linked || siloState.linked
   LaunchedEffect(linked) { if (linked) onLoad(false) }
   val pagerState = androidx.compose.foundation.pager.rememberPagerState(
     initialPage = providers.indexOf(initialProvider).coerceAtLeast(0),

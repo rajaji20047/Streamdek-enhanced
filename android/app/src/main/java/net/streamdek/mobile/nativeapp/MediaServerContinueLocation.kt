@@ -5,6 +5,7 @@ import net.streamdek.mobile.nativeapp.mediaserver.JELLYFIN_PROVIDER_ID
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerReference
 import net.streamdek.mobile.nativeapp.mediaserver.MediaServerResume
 import net.streamdek.mobile.nativeapp.mediaserver.PLEX_PROVIDER_ID
+import net.streamdek.mobile.nativeapp.mediaserver.SILO_PROVIDER_ID
 
 /**
  * Where a media server's in-progress titles are shown, chosen for Plex and for Jellyfin apart.
@@ -40,11 +41,13 @@ data class MediaServerContinueLocations(
   val plex: MediaServerContinueLocation = MediaServerContinueLocation.StreamDek,
   val jellyfin: MediaServerContinueLocation = MediaServerContinueLocation.StreamDek,
   val emby: MediaServerContinueLocation = MediaServerContinueLocation.StreamDek,
+  val silo: MediaServerContinueLocation = MediaServerContinueLocation.StreamDek,
 ) {
   fun of(provider: String?): MediaServerContinueLocation = when (provider) {
     PLEX_PROVIDER_ID -> plex
     JELLYFIN_PROVIDER_ID -> jellyfin
     EMBY_PROVIDER_ID -> emby
+    SILO_PROVIDER_ID -> silo
     else -> MediaServerContinueLocation.StreamDek
   }
 }

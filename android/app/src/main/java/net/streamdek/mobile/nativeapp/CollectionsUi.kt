@@ -46,6 +46,15 @@ import net.streamdek.mobile.R
  * Titles are added from a title page's Collection button; here a folder opens to its titles
  * so one can be removed without hunting the title down again.
  */
+internal data class CollectionActions(
+  val collections: List<UserCollection>,
+  val addItem: (MediaItem, String) -> Unit,
+  val createWithItem: (MediaItem, String) -> Unit,
+)
+
+internal val LocalCollectionActions =
+  androidx.compose.runtime.staticCompositionLocalOf<CollectionActions?> { null }
+
 @Composable
 internal fun CollectionsSettings(
   collections: List<UserCollection>,
@@ -58,6 +67,8 @@ internal fun CollectionsSettings(
   onRemoveItem: (collectionId: String, item: CollectionItem) -> Unit,
   onImport: (raw: String) -> Int,
   onOpenTitle: (MediaItem) -> Unit,
+  onDuplicate: (id: String) -> Unit = {},
+  onMove: (id: String, direction: Int) -> Unit = {},
 ) {
   val context = LocalContext.current
   var creating by rememberSaveable { mutableStateOf(false) }
@@ -146,6 +157,19 @@ internal fun CollectionsSettings(
             color = MaterialTheme.colorScheme.onSurface,
           )
           Switch(checked = collection.showOnHome, onCheckedChange = { onSetShowOnHome(collection.id, it) })
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(start = 36.dp, bottom = 8.dp),
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          TextButton(onClick = { onMove(collection.id, -1) }, enabled = index > 0) { Text("Move up") }
+          TextButton(onClick = { onMove(collection.id, 1) }, enabled = index < collections.lastIndex) { Text("Move down") }
+          TextButton(onClick = { onDuplicate(collection.id) }) { Text("Duplicate") }
+          val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+          TextButton(onClick = {
+            clipboard.setText(androidx.compose.ui.text.AnnotatedString(CollectionsCodec.encode(listOf(collection))))
+            importMessage = "Collection JSON copied."
+          }) { Text("Copy JSON") }
         }
         if (openId == collection.id) {
           if (collection.items.isEmpty()) {

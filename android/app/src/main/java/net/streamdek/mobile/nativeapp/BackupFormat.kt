@@ -178,7 +178,7 @@ internal object BackupSettingsRegistry {
         "network_card_style", "show_hero_synopsis", "vivid_ambient", "detail_background_mode", "home_background_mode",
         "ambient_tint_percent", "detail_ambient_tint_percent", "blur_unwatched_episodes", "hero_trailer_autoplay", "hero_trailer_wifi_only",
         "hero_trailer_resolution", "hero_trailer_delay_seconds", "hero_trailer_muted", "trailer_cache_clear_hours",
-        "hero_hard_edge", "hero_trailers_enabled", "trailer_source_order", "trailer_brightness", "continue_trailer_in_details",
+        "hero_hard_edge", "avoid_duplicate_home_titles", "show_cloud_in_library", "hero_trailers_enabled", "trailer_source_order", "trailer_brightness", "continue_trailer_in_details",
         "ratings_enabled", "external_ratings_enabled", "enabled_rating_providers", "show_new_episodes_row",
         "new_episodes_landscape", "default_app_catalogs_enabled", "home_catalog_rows", HOME_ROW_MODE_PREFERENCE,
         "plex_continue_watching_location", "jellyfin_continue_watching_location", "emby_continue_watching_location",

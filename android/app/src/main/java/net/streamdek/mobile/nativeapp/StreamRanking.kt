@@ -166,6 +166,7 @@ internal fun rankedStreams(
   secondaryAudioLanguage: String = Languages.NONE,
   /** The picker's one-off override: lift only the resolution allow-list, this once. */
   showAllResolutionsOnce: Boolean = false,
+  expectedTitle: String? = null,
 ): List<AddonStream> =
   streams
     // Every list that reaches the viewer is ranked here first, whatever produced it, so this is
@@ -175,7 +176,7 @@ internal fun rankedStreams(
       val sizeGiB = streamSizeGiB(stream)
       maxFileSizeGb <= 0 || sizeGiB == null || sizeGiB <= maxFileSizeGb.toDouble()
     }
-    .filter { stream -> streamPassesFilters(stream, filters, runtimeMinutes, showAllResolutionsOnce) }
+    .filter { stream -> streamPassesFilters(stream, filters, runtimeMinutes, showAllResolutionsOnce, expectedTitle) }
     // Each stream's keys are worked out once and the sort compares those. A selector inside a
     // comparator runs on every comparison - about n log n of them - and scoring a stream joins,
     // lowercases and size-parses all of its text, so a hundred results cost well over a thousand

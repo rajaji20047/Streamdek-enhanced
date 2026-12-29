@@ -445,7 +445,7 @@ private enum class MainTab(@StringRes val labelRes: Int) {
 }
 /** Whether Continue Watching and Watchlist are two tabs, or one Library tab. */
 internal enum class LibraryNavigationLayout { Separate, Combined }
-private enum class LibraryTab { Continue, Watchlist, Profiles, Addons, Trakt }
+private enum class LibraryTab { Continue, Watchlist, Cloud, Profiles, Addons, Trakt }
 private enum class DetailTab { About, Episodes, Streams }
 private enum class DetailPageStyle { Classic, Centered }
 private enum class SeasonTabStyle { Regular, Posters }
@@ -1263,6 +1263,8 @@ private data class AppearanceUiSettings(
    * into the page. On by default, as in official 2.2.13; dark mode always dissolves.
    */
   val heroHardEdge: Boolean = true,
+  val showCloudInLibrary: Boolean = false,
+  val avoidDuplicateHomeTitles: Boolean = false,
   val continueWatchingStyle: ContinueWatchingStyle = ContinueWatchingStyle.Mini,
   val homeCardTextMode: HomeCardTextMode = HomeCardTextMode.Default,
   val networkCardStyle: NetworkCardStyle = NetworkCardStyle.Classic,
@@ -1707,6 +1709,8 @@ private data class AppUiState(
   val heroTrailerMuted: Boolean get() = appearanceSettings.heroTrailerMuted
   val showHeroSynopsis: Boolean get() = appearanceSettings.showHeroSynopsis
   val heroHardEdge: Boolean get() = appearanceSettings.heroHardEdge
+  val showCloudInLibrary: Boolean get() = appearanceSettings.showCloudInLibrary
+  val avoidDuplicateHomeTitles: Boolean get() = appearanceSettings.avoidDuplicateHomeTitles
   val continueWatchingStyle: ContinueWatchingStyle get() = appearanceSettings.continueWatchingStyle
   val homeCardTextMode: HomeCardTextMode get() = appearanceSettings.homeCardTextMode
   val networkCardStyle: NetworkCardStyle get() = appearanceSettings.networkCardStyle
@@ -2495,6 +2499,8 @@ private class AppSettingsStore(
       heroTrailerMuted = profilePrefs.getBoolean("hero_trailer_muted", false),
       showHeroSynopsis = profilePrefs.getBoolean("show_hero_synopsis", false),
       heroHardEdge = profilePrefs.getBoolean("hero_hard_edge", true),
+      showCloudInLibrary = profilePrefs.getBoolean("show_cloud_in_library", false),
+      avoidDuplicateHomeTitles = profilePrefs.getBoolean("avoid_duplicate_home_titles", false),
       continueWatchingStyle = runCatching { ContinueWatchingStyle.valueOf(profilePrefs.getString("continue_watching_style", ContinueWatchingStyle.Mini.name) ?: ContinueWatchingStyle.Mini.name) }.getOrDefault(ContinueWatchingStyle.Mini),
       homeCardTextMode = HomeCardTextMode.fromKey(profilePrefs.getString("home_card_text_mode", null)),
       networkCardStyle = runCatching { NetworkCardStyle.valueOf(profilePrefs.getString("network_card_style", NetworkCardStyle.Branded.name) ?: NetworkCardStyle.Branded.name) }.getOrDefault(NetworkCardStyle.Branded),
@@ -2621,6 +2627,8 @@ private class AppSettingsStore(
   fun saveDebridCloudSync(value: Boolean) { prefs.edit().putBoolean("debrid_cloud_sync", value).apply() }
   fun saveShowHeroSynopsis(value: Boolean) { profilePrefs.edit().putBoolean("show_hero_synopsis", value).apply() }
   fun saveHeroHardEdge(value: Boolean) { profilePrefs.edit().putBoolean("hero_hard_edge", value).apply() }
+  fun saveShowCloudInLibrary(value: Boolean) { profilePrefs.edit().putBoolean("show_cloud_in_library", value).apply() }
+  fun saveAvoidDuplicateHomeTitles(value: Boolean) { profilePrefs.edit().putBoolean("avoid_duplicate_home_titles", value).apply() }
   fun saveContinueWatchingStyle(value: ContinueWatchingStyle) { profilePrefs.edit().putString("continue_watching_style", value.name).apply() }
   fun saveHomeCardTextMode(value: HomeCardTextMode) { profilePrefs.edit().putString("home_card_text_mode", value.key).apply() }
   fun saveNetworkCardStyle(value: NetworkCardStyle) { profilePrefs.edit().putString("network_card_style", value.name).apply() }
@@ -4700,6 +4708,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     val showAllResolutionsOnce =
       uiState.showAllResolutionsOnceFor != null && uiState.showAllResolutionsOnceFor == uiState.detail?.id
     val runtimeMinutes = uiState.detail?.runtimeMinutes
+    val expectedTitle = uiState.detail?.title
     val preferredAudioLanguage = uiState.preferredAudioLanguage
     val secondaryAudioLanguage = uiState.secondaryAudioLanguage
     val preferMediaServer = uiState.preferMediaServerSource
@@ -4719,6 +4728,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         runtimeMinutes = runtimeMinutes,
         preferredAudioLanguage = preferredAudioLanguage,
         secondaryAudioLanguage = secondaryAudioLanguage,
+        expectedTitle = expectedTitle,
       )
     }
   }
@@ -11124,6 +11134,26 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     saveCollections(uiState.userCollections.filterNot { it.id == id })
   }
 
+  fun duplicateCollection(id: String) {
+    val source = uiState.userCollections.firstOrNull { it.id == id } ?: return
+    saveCollections(
+      uiState.userCollections + source.copy(
+        id = java.util.UUID.randomUUID().toString(),
+        name = source.name + " copy",
+      ),
+    )
+  }
+
+  fun moveCollection(id: String, direction: Int) {
+    val list = uiState.userCollections.toMutableList()
+    val index = list.indexOfFirst { it.id == id }
+    val target = index + direction
+    if (index < 0 || target !in list.indices) return
+    val item = list.removeAt(index)
+    list.add(target, item)
+    saveCollections(list)
+  }
+
   fun setCollectionShowOnHome(id: String, show: Boolean) {
     saveCollections(uiState.userCollections.map { if (it.id == id) it.copy(showOnHome = show) else it })
   }
@@ -11156,6 +11186,31 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     uiState = uiState.copy(
       infoMessage = if (added) "Added to $name" else "Already in $name",
     )
+  }
+
+  fun addItemToCollection(item: MediaItem, collectionId: String) {
+    val entry = CollectionItem.from(item)
+    var added = false
+    val updated = uiState.userCollections.map { collection ->
+      if (collection.id != collectionId) {
+        collection
+      } else if (collection.items.any { it.type == entry.type && it.id == entry.id }) {
+        collection
+      } else {
+        added = true
+        collection.copy(items = collection.items + entry)
+      }
+    }
+    saveCollections(updated)
+    val name = updated.firstOrNull { it.id == collectionId }?.displayName.orEmpty()
+    uiState = uiState.copy(infoMessage = if (added) "Added to $name" else "Already in $name")
+  }
+
+  fun createCollectionWithItem(item: MediaItem, name: String) {
+    if (name.isBlank()) return
+    val collection = UserCollection(name = name.trim(), items = listOf(CollectionItem.from(item)))
+    saveCollections(uiState.userCollections + collection)
+    uiState = uiState.copy(infoMessage = "Added to ${collection.displayName}")
   }
 
   fun createCollectionWithDetail(name: String) {
@@ -11877,6 +11932,8 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     preferences.liveFavouriteDrawerCards?.let(appSettingsStore::saveLiveFavouriteDrawerCards)
     preferences.showHeroSynopsis?.let(appSettingsStore::saveShowHeroSynopsis)
     preferences.heroHardEdge?.let(appSettingsStore::saveHeroHardEdge)
+    preferences.showCloudInLibrary?.let(appSettingsStore::saveShowCloudInLibrary)
+    preferences.avoidDuplicateHomeTitles?.let(appSettingsStore::saveAvoidDuplicateHomeTitles)
     preferences.vividAmbient?.let(appSettingsStore::saveVividAmbient)
     preferences.ambientTintPercent?.let(appSettingsStore::saveAmbientTintPercent)
     (preferences.detailAmbientTintPercent ?: preferences.ambientTintPercent)?.let(appSettingsStore::saveDetailAmbientTintPercent)
@@ -12051,6 +12108,8 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         liveCategoriesEnabled = preferences.liveCategoriesEnabled ?: uiState.liveCategoriesEnabled,
         showHeroSynopsis = preferences.showHeroSynopsis ?: uiState.showHeroSynopsis,
         heroHardEdge = preferences.heroHardEdge ?: uiState.heroHardEdge,
+        showCloudInLibrary = preferences.showCloudInLibrary ?: uiState.showCloudInLibrary,
+        avoidDuplicateHomeTitles = preferences.avoidDuplicateHomeTitles ?: uiState.avoidDuplicateHomeTitles,
         vividAmbient = preferences.vividAmbient ?: uiState.vividAmbient,
         ambientTintPercent = (preferences.ambientTintPercent ?: uiState.ambientTintPercent).coerceIn(20, 100),
         detailAmbientTintPercent = (preferences.detailAmbientTintPercent ?: preferences.ambientTintPercent ?: uiState.detailAmbientTintPercent).coerceIn(20, 100),
@@ -13341,6 +13400,8 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
       liveFavouriteDrawerCards = uiState.liveFavouriteDrawerCards,
       showHeroSynopsis = uiState.showHeroSynopsis,
       heroHardEdge = uiState.heroHardEdge,
+      showCloudInLibrary = uiState.showCloudInLibrary,
+      avoidDuplicateHomeTitles = uiState.avoidDuplicateHomeTitles,
       vividAmbient = uiState.vividAmbient,
       ambientTintPercent = uiState.ambientTintPercent,
       detailAmbientTintPercent = uiState.detailAmbientTintPercent,
@@ -13614,6 +13675,8 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
   fun setHeroTrailerMuted(value: Boolean) { appSettingsStore.saveHeroTrailerMuted(value); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(heroTrailerMuted = value)); syncCloudPreferences() }
   fun setShowHeroSynopsis(value: Boolean) { appSettingsStore.saveShowHeroSynopsis(value); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(showHeroSynopsis = value)); syncCloudPreferences() }
   fun setHeroHardEdge(value: Boolean) { appSettingsStore.saveHeroHardEdge(value); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(heroHardEdge = value)); syncCloudPreferences() }
+  fun setShowCloudInLibrary(value: Boolean) { appSettingsStore.saveShowCloudInLibrary(value); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(showCloudInLibrary = value)); syncCloudPreferences() }
+  fun setAvoidDuplicateHomeTitles(value: Boolean) { appSettingsStore.saveAvoidDuplicateHomeTitles(value); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(avoidDuplicateHomeTitles = value)); syncCloudPreferences() }
   fun setContinueWatchingStyle(style: ContinueWatchingStyle) { appSettingsStore.saveContinueWatchingStyle(style); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(continueWatchingStyle = style)); syncCloudPreferences() }
   fun setHomeCardTextMode(mode: HomeCardTextMode) { appSettingsStore.saveHomeCardTextMode(mode); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(homeCardTextMode = mode)); syncCloudPreferences() }
   fun setNetworkCardStyle(style: NetworkCardStyle) { appSettingsStore.saveNetworkCardStyle(style); uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(networkCardStyle = style)); syncCloudPreferences() }
@@ -16394,6 +16457,11 @@ private fun StreamDekNativeAppContent(
      // Remembered: a fresh function reference on every recomposition would change this static local
      // and recompose the whole tree with it.
      LocalRoutineNotice provides remember(viewModel) { viewModel::showRoutineNotice },
+     LocalCollectionActions provides CollectionActions(
+       collections = uiState.userCollections,
+       addItem = viewModel::addItemToCollection,
+       createWithItem = viewModel::createCollectionWithItem,
+     ),
    ) {
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
       Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -18408,6 +18476,7 @@ private fun MainScene(
                 plexState = uiState.mediaServerState,
                 jellyfinState = uiState.jellyfinServerState,
                 embyState = uiState.embyServerState,
+                siloState = uiState.siloServerState,
                 initialProvider = viewModel.mediaServers.lastPageProvider,
                 serverContinueWatching = uiState.mediaServerContinueWatching,
                 pageRows = uiState.mediaServerPageRows,
@@ -18437,6 +18506,7 @@ private fun MainScene(
                     when (provider) {
                       net.streamdek.mobile.nativeapp.mediaserver.JELLYFIN_PROVIDER_ID -> SettingsRoute.Jellyfin
                       net.streamdek.mobile.nativeapp.mediaserver.EMBY_PROVIDER_ID -> SettingsRoute.Emby
+                      net.streamdek.mobile.nativeapp.mediaserver.SILO_PROVIDER_ID -> SettingsRoute.Silo
                       else -> SettingsRoute.MediaServers
                     },
                   )
@@ -19051,7 +19121,7 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
   val liveFavouritesTitle = stringResource(R.string.home_row_live_favourites)
   val playlistLiveTitle = stringResource(R.string.home_row_playlist_live)
   val playlistVodTitle = stringResource(R.string.home_row_playlist_vod)
-  val rows = remember(uiState.homeSections, continueWatching, recommendations, trending, uiState.mergedWatchlist, uiState.favouriteChannels, uiState.m3uChannels, uiState.m3uVodItems, uiState.addonCatalogRatings, uiState.ratingsEnabled, uiState.newEpisodeItems, uiState.showNewEpisodesRow, uiState.defaultAppCatalogsEnabled, uiState.homeCatalogRows, uiState.homeRows.mode, uiState.homeRows.sourceOrder, uiState.userCollections, continueWatchingTitle, newEpisodesTitle, liveFavouritesTitle, playlistLiveTitle, playlistVodTitle) {
+  val rows = remember(uiState.homeSections, continueWatching, recommendations, trending, uiState.mergedWatchlist, uiState.favouriteChannels, uiState.m3uChannels, uiState.m3uVodItems, uiState.addonCatalogRatings, uiState.ratingsEnabled, uiState.newEpisodeItems, uiState.showNewEpisodesRow, uiState.defaultAppCatalogsEnabled, uiState.homeCatalogRows, uiState.homeRows.mode, uiState.homeRows.sourceOrder, uiState.userCollections, uiState.avoidDuplicateHomeTitles, continueWatchingTitle, newEpisodesTitle, liveFavouritesTitle, playlistLiveTitle, playlistVodTitle) {
     buildList {
       if (continueWatching.isNotEmpty()) add(HomeRow("continue", continueWatchingTitle, continueWatching))
       // Straight after Continue Watching, as on the television: both answer "what should I put on
@@ -19135,6 +19205,18 @@ private fun HomeTab(uiState: AppUiState, scrollToTopSignal: Int, onReload: () ->
         }
       addAll(laterRows)
     }.map { row -> row.copy(items = row.items.distinctBy(::mediaCollectionKey)) }
+      .let { builtRows ->
+        if (!uiState.avoidDuplicateHomeTitles) {
+          builtRows
+        } else {
+          // Avoid duplicates: a title already shown in an earlier row does not repeat below.
+          val seen = mutableSetOf<String>()
+          builtRows.mapNotNull { row ->
+            val kept = row.items.filter { seen.add(mediaCollectionKey(it)) }
+            if (kept.isEmpty() && row.items.isNotEmpty()) null else row.copy(items = kept)
+          }
+        }
+      }
   }
   val hubTitle = stringResource(R.string.media_hub_title)
   val displayRows = remember(rows, uiState.mediaHubEnabled, hubTitle) {
@@ -21898,6 +21980,30 @@ internal fun MediaCardActionsDialog(
         onMarkWatched()
         onDismiss()
       }
+      val collectionActions = LocalCollectionActions.current
+      var showAddToCollection by remember { mutableStateOf(false) }
+      if (collectionActions != null && item.type != "live" && item.type != "network") {
+        AmbientActionRow("Add to collection", icon = Icons.Rounded.Folder) {
+          showAddToCollection = true
+        }
+      }
+      if (showAddToCollection && collectionActions != null) {
+        AddToCollectionDialog(
+          collections = collectionActions.collections,
+          titleName = item.title,
+          onDismiss = { showAddToCollection = false },
+          onPick = { collectionId ->
+            collectionActions.addItem(item, collectionId)
+            showAddToCollection = false
+            onDismiss()
+          },
+          onCreateAndAdd = { name ->
+            collectionActions.createWithItem(item, name)
+            showAddToCollection = false
+            onDismiss()
+          },
+        )
+      }
       AmbientActionRow("Share", icon = Icons.Rounded.Share) {
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
           type = "text/plain"
@@ -24267,7 +24373,7 @@ private fun LibraryTabScreen(viewModel: NativeAppViewModel) {
   ) {
     item {
       LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(LibraryTab.values().toList(), key = { it.name }) { tab ->
+        items(LibraryTab.values().filter { it != LibraryTab.Cloud || uiState.showCloudInLibrary }, key = { it.name }) { tab ->
           FilterChip(selected = selected == tab, onClick = { selected = tab }, label = { Text(tab.name) })
         }
       }
@@ -24277,6 +24383,15 @@ private fun LibraryTabScreen(viewModel: NativeAppViewModel) {
       LibraryTab.Continue -> {
         items(combinedContinueWatching(uiState), key = { "continue-${it.type}-${it.id}" }) { item ->
           Box(modifier = animatedItem()) { LibraryMediaCard(item = item) }
+        }
+      }
+      LibraryTab.Cloud -> {
+        item {
+          CloudManagerSettings(
+            accounts = uiState.debridAccounts,
+            onPlayCloudFile = viewModel::playCloudFile,
+            onDownloadCloudFile = viewModel::downloadCloudFile,
+          )
         }
       }
       LibraryTab.Watchlist -> {
@@ -25865,6 +25980,10 @@ private fun SettingsTab(
               SettingsSwitchRow("DOC", Color(0xFF94A3B8), stringResource(R.string.settings_m_show_hero_synopsis), stringResource(R.string.settings_m_show_the_story_summary_in_the_home), uiState.showHeroSynopsis, onShowHeroSynopsisChange)
               SettingsDivider()
               SettingsSwitchRow("HM", Color(0xFF38BDF8), stringResource(R.string.settings_m_hero_hard_edge), stringResource(R.string.settings_m_hero_hard_edge_desc), uiState.heroHardEdge, onHeroHardEdgeChange)
+              SettingsDivider()
+              SettingsSwitchRow("DUP", Color(0xFF22C55E), "Avoid duplicate titles", "A title shown in one Home row does not repeat in rows below", uiState.avoidDuplicateHomeTitles, playerSettingsViewModel::setAvoidDuplicateHomeTitles)
+              SettingsDivider()
+              SettingsSwitchRow("CLD", Color(0xFF38BDF8), "Show Cloud Manager in Library", "Your premium cloud files get a Cloud tab in Library", uiState.showCloudInLibrary, playerSettingsViewModel::setShowCloudInLibrary)
             }
           }
           item {
@@ -26462,6 +26581,8 @@ private fun SettingsTab(
             onRemoveItem = playerSettingsViewModel::removeCollectionItem,
             onImport = playerSettingsViewModel::importCollections,
             onOpenTitle = { item -> playerSettingsViewModel.openCollectionTitle(item) },
+            onDuplicate = playerSettingsViewModel::duplicateCollection,
+            onMove = playerSettingsViewModel::moveCollection,
           )
         }
         SettingsRoute.SyncServices -> {

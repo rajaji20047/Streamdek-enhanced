@@ -30,6 +30,8 @@ internal fun cloudPreferencesPayload(preferences: CloudPlaybackPreferences): JSO
     .put("primarySyncService", preferences.primarySyncService)
     .put("showHeroSynopsis", preferences.showHeroSynopsis)
     .put("heroHardEdge", preferences.heroHardEdge)
+    .put("showCloudInLibrary", preferences.showCloudInLibrary)
+    .put("avoidDuplicateHomeTitles", preferences.avoidDuplicateHomeTitles)
     .put("vividAmbient", preferences.vividAmbient)
     .put("homeBackgroundMode", preferences.homeBackgroundMode)
     .put("ambientTintPercent", preferences.ambientTintPercent)
@@ -333,6 +335,8 @@ internal fun parseCloudSettings(accountPreferences: JSONObject, profilePreferenc
     primarySyncService = optionalString(home, "primarySyncService"),
     showHeroSynopsis = optionalBoolean(home, "showHeroSynopsis"),
     heroHardEdge = optionalBoolean(home, "heroHardEdge"),
+    showCloudInLibrary = optionalBoolean(home, "showCloudInLibrary"),
+    avoidDuplicateHomeTitles = optionalBoolean(home, "avoidDuplicateHomeTitles"),
     vividAmbient = optionalBoolean(home, "vividAmbient"),
     ambientTintPercent = optionalInt(home, "ambientTintPercent"),
     defaultAppCatalogsEnabled = optionalBoolean(home, "defaultAppCatalogsEnabled"),

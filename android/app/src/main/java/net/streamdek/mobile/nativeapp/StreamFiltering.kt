@@ -145,8 +145,12 @@ internal fun streamPassesFilters(
   filters: StreamFilterSettings,
   runtimeMinutes: Int?,
   showAllResolutionsOnce: Boolean = false,
+  expectedTitle: String? = null,
 ): Boolean {
   if (!filters.enabled) return true
+  if (!filters.allowTitleMismatches && expectedTitle != null && streamTitleMismatches(stream, expectedTitle)) {
+    return false
+  }
   if (!showAllResolutionsOnce) {
     val resolution = streamResolution(stream)
     if (resolution != null && resolution !in filters.allowedResolutions) return false
@@ -163,4 +167,26 @@ internal fun streamPassesFilters(
   if (formats.any { it in VIDEO_FORMATS && it !in filters.allowedVideoFormats }) return false
   if (formats.any { it in AUDIO_FORMATS && it !in filters.allowedAudioFormats }) return false
   return true
+}
+
+
+/**
+ * Whether a source plainly names a different title than the one open.
+ *
+ * Conservative on purpose: only when the open title has at least two significant words and
+ * fewer than half of them appear anywhere in the source's own text. A source that names
+ * nothing recognisable (a bare host label) is kept — absence of evidence is not a mismatch.
+ */
+internal fun streamTitleMismatches(stream: AddonStream, expectedTitle: String): Boolean {
+  val stop = setOf("the", "a", "an", "of", "and", "in", "on", "to")
+  val words = expectedTitle.lowercase()
+    .split(Regex("[^\\p{L}\\p{N}]+"))
+    .filter { it.length >= 3 && it !in stop }
+    .distinct()
+  if (words.size < 2) return false
+  val text = listOfNotNull(stream.title, stream.name, stream.filename, stream.description)
+    .joinToString(" ").lowercase()
+  if (text.isBlank()) return false
+  val present = words.count { it in text }
+  return present * 2 < words.size
 }
