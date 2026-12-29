@@ -4602,7 +4602,15 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     if (uiState.streamsBeforeFilters !== streams) {
       uiState = uiState.copy(streamsBeforeFilters = streams)
     }
-    return streamRanker()(streams)
+    val ranked = streamRanker()(streams)
+    // The source that is playing stays visible in the picker even when the filters would now
+    // hide it (official 2.2.12) — a settings change must not make the current source vanish.
+    val current = uiState.playerSession?.currentStream ?: return ranked
+    return if (ranked.any { streamsRepresentSameSource(it, current) }) {
+      ranked
+    } else {
+      listOf(current) + ranked
+    }
   }
 
   /** The picker's one-off override: every resolution, this once. */
