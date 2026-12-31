@@ -191,7 +191,7 @@ dependencies {
         exclude group: "androidx.compose.runtime"
     }
     implementation("androidx.core:core-splashscreen:1.0.1")
-    implementation("com.airbnb.lottie:lottie:6.0.0")
+    implementation("com.airbnb.android:lottie:6.7.1")
     // Installs src/main/baseline-prof.txt at first run. Already on the classpath transitively,
     // named here because the whole point of shipping that profile is that this is present: without
     // it a downloaded APK gets no ahead-of-time compilation of its launch path at all.
