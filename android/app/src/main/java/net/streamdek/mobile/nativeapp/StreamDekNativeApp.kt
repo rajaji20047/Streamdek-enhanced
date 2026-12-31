@@ -814,7 +814,6 @@ internal enum class SettingsRoute(@StringRes val titleRes: Int, @StringRes val s
   TitlePages(R.string.settings_m_title_pages, R.string.settings_route_title_pages_subtitle),
   Ratings(R.string.settings_m_ratings, R.string.settings_route_ratings_subtitle),
   LiveTv(R.string.live_tv, R.string.settings_route_live_tv_subtitle),
-  Fleeks(R.string.fleeks_settings_section, R.string.fleeks_route_subtitle),
   // Playback — the player and everything that feeds it.
   Player(R.string.settings_dest_player, R.string.settings_route_player_subtitle),
   VideoDecoding(R.string.settings_dest_video_decoding, R.string.settings_route_video_decoding_subtitle),
@@ -1499,7 +1498,6 @@ private data class AppUiState(
   val pinPromptError: String? = null,
   val downloadStartedNotice: Boolean = false,
   val openDownloadsRequest: Boolean = false,
-  val openFleeksRequest: Boolean = false,
   val playerSession: PlayerSession? = null,
   val pendingEndRecommendation: MediaItem? = null,
   /** Artwork and metadata shown by the player while the selected source is still resolving. */
@@ -5004,10 +5002,6 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   fun requestOpenDownloads() { uiState = uiState.copy(openDownloadsRequest = true) }
 
   fun consumeOpenDownloadsRequest() { uiState = uiState.copy(openDownloadsRequest = false) }
-
-  fun requestOpenFleeks() { uiState = uiState.copy(openFleeksRequest = true) }
-
-  fun consumeOpenFleeksRequest() { uiState = uiState.copy(openFleeksRequest = false) }
 
   fun clearPlaybackNotice() { uiState = uiState.copy(playbackNotice = null) }
 
@@ -14124,21 +14118,6 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
     uiState = uiState.copy(playbackSettings = uiState.playbackSettings.copy(subtitleDefaultSource = normalized))
     syncCloudPreferences()
   }
-  fun setFleeksEnabled(value: Boolean) {
-    appSettingsStore.saveFleeksEnabled(value)
-    uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(fleeksEnabled = value))
-    syncCloudPreferences()
-  }
-  fun setFleeksHideNavigation(value: Boolean) {
-    appSettingsStore.saveFleeksHideNavigation(value)
-    uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(fleeksHideNavigation = value))
-    syncCloudPreferences()
-  }
-  fun setFleeksNavigationPosition(value: String) {
-    appSettingsStore.saveFleeksNavigationPosition(value)
-    uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(fleeksNavigationPosition = value))
-    syncCloudPreferences()
-  }
   fun setDialogueEnhancerEnabled(value: Boolean) {
     appSettingsStore.saveDialogueEnhancerEnabled(value)
     uiState = uiState.copy(playbackSettings = uiState.playbackSettings.copy(dialogueEnhancerEnabled = value))
@@ -17990,7 +17969,6 @@ private fun MainScene(
   var navigationExpanded by rememberSaveable { mutableStateOf(!uiState.collapsibleNavigationEnabled) }
   var navigationActivityKey by remember { mutableIntStateOf(0) }
   var showNavigationCaret by remember { mutableStateOf(false) }
-  var showClassicSearch by rememberSaveable { mutableStateOf(false) }
   val showProfilePicker = uiState.showProfilePicker && openDetail == null && browseRow == null && networkBrowse == null
   val activity = LocalContext.current.findActivity()
   if (openDetail != null && uiState.hideTitlePageBars && !showAuth && !showProfilePicker) {
@@ -18057,19 +18035,6 @@ private fun MainScene(
     val destination = pendingSetupDestination ?: return@LaunchedEffect
     setupDestination = destination
     onSetupDestinationConsumed()
-  }
-
-  LaunchedEffect(uiState.openFleeksRequest) {
-    if (!uiState.openFleeksRequest) return@LaunchedEffect
-    openDetail = null
-    viewModel.setBrowseRow(null)
-    viewModel.setNetworkBrowseItem(null)
-    viewModel.setMediaHubOpen(false)
-    settingsStackRaw = ""
-    if (!uiState.fleeksEnabled) viewModel.setFleeksEnabled(true)
-    showClassicSearch = false
-    selectedTab = MainTab.Search
-    viewModel.consumeOpenFleeksRequest()
   }
 
   LaunchedEffect(pendingOpenDownloads, uiState.openDownloadsRequest, showAuth, requireGuestProfile, showProfilePicker, uiState.profileTransitioning) {
@@ -18233,9 +18198,6 @@ private fun MainScene(
         selectedTab = if (previousTab != MainTab.Settings) previousTab else MainTab.Home
         openDetail = returnDetail
       }
-      selectedTab == MainTab.Search && uiState.fleeksEnabled && showClassicSearch -> {
-        showClassicSearch = false
-      }
       selectedTab != MainTab.Home -> {
         selectedTab = if (previousTab != selectedTab) previousTab else MainTab.Home
         previousTab = MainTab.Home
@@ -18334,9 +18296,8 @@ private fun MainScene(
       // Fades and rises in as the hand-off to Home finishes, instead of popping into place over a
       // screen that has just faded in.
       val hideBottomBarForTitlePage = openDetail != null && uiState.hideTitlePageBars
-      val hideBottomBarForFleeks = selectedTab == MainTab.Search && uiState.fleeksEnabled && !showClassicSearch && uiState.fleeksHideNavigation
       androidx.compose.animation.AnimatedVisibility(
-        visible = !showProfilePicker && !showAuth && !requireGuestProfile && !uiState.profileTransitioning && uiState.pinPromptProfileId == null && !hideBottomBarForTitlePage && !hideBottomBarForFleeks,
+        visible = !showProfilePicker && !showAuth && !requireGuestProfile && !uiState.profileTransitioning && uiState.pinPromptProfileId == null && !hideBottomBarForTitlePage,
         enter = fadeIn(tween(motion.crossfade(MotionDuration.crossfade * 2))) + androidx.compose.animation.slideInVertically(tween(motion.scaled(MotionDuration.long), easing = LinearOutSlowInEasing)) { it / 3 },
         exit = fadeOut(tween(motion.scaled(MotionDuration.short))),
       ) {
@@ -18717,45 +18678,7 @@ private fun MainScene(
               HomeTab(uiState = uiState, scrollToTopSignal = homeScrollToTopSignal, onReload = { viewModel.loadHome(force = true) }, onOpen = { item -> if (item.type == "network") viewModel.setNetworkBrowseItem(item) else { openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) } }, onPlayContinueWatching = { item -> if (!viewModel.resumeContinueWatching(item, onUnavailable = { openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) })) { openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) } }, onViewAll = { row -> if (row.id == MEDIA_HUB_ROW_ID) viewModel.setMediaHubOpen(true) else if (row.id == "continue") selectedTab = if (combinedLibraryVisible) MainTab.Library else MainTab.Continue else if (row.id == "watchlist") selectedTab = if (combinedLibraryVisible) MainTab.Library else MainTab.Watchlist else viewModel.setBrowseRow(when (row.id) { "m3u_playlists_live" -> row.copy(items = uiState.m3uChannels); "m3u_playlists_vod" -> row.copy(items = uiState.m3uVodItems); else -> fullSectionRow(uiState, row) }) }, onToggleWatchlist = viewModel::toggleWatchlist, onMarkWatched = viewModel::markWatched, onMarkEarlierEpisodesWatched = viewModel::markEarlierEpisodesWatched, onRestartFromBeginning = { item -> viewModel.restartFromBeginning(item); openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) }, onRemoveFromContinueWatching = viewModel::removeFromContinueWatching, onResolveHeroTitleLogos = viewModel::resolveHomeHeroTitleLogos, onResolveAddonRatings = viewModel::resolveAddonCatalogRatings, onToggleFavourite = viewModel::toggleFavouriteChannel, onEnableAddon = { addon -> viewModel.toggleAddon(addon, true) }, onOpenAddons = { viewModel.clearBrowseNavigation(); if (selectedTab != MainTab.Settings) previousTab = selectedTab; selectedTab = MainTab.Settings; settingsStackRaw = SettingsRoute.Addons.name }, handoffDevices = uiState.handoffDevices, onRefreshHandoffDevices = viewModel::refreshHandoffDevices, onHandoffLive = viewModel::handoffLiveChannel, onHandoffContinueWatching = viewModel::handoffContinueWatching, onTrailerMutedChange = viewModel::setHeroTrailerMuted)
             }
             MainTab.Search -> browseStateHolder.SaveableStateProvider("tab_search") {
-              if (uiState.fleeksEnabled && !showClassicSearch) {
-                val watchedIds = remember(uiState.playbackProgressRecords) {
-                  uiState.playbackProgressRecords.filter { it.completed && it.entityType.equals("movie", true) }.map { it.entityId }.toSet()
-                }
-                FleeksScreen(
-                  homeSections = uiState.allHomeSections.ifEmpty { uiState.homeSections },
-                  watchlist = uiState.mergedWatchlist,
-                  watchedIds = watchedIds,
-                  hideBottomNavigation = uiState.fleeksHideNavigation,
-                  navigationPosition = uiState.fleeksNavigationPosition,
-                  onOpenTitle = { item -> openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) },
-                  onToggleWatchlist = viewModel::toggleWatchlist,
-                  onSwitchToClassicSearch = { showClassicSearch = true },
-                  onOpenHome = { selectedTab = MainTab.Home },
-                  onOpenSettings = {
-                    if (selectedTab != MainTab.Settings) previousTab = selectedTab
-                    selectedTab = MainTab.Settings
-                    settingsStackRaw = ""
-                  },
-                  onOpenFleeksSettings = {
-                    if (selectedTab != MainTab.Settings) previousTab = selectedTab
-                    selectedTab = MainTab.Settings
-                    settingsStackRaw = SettingsRoute.Fleeks.name
-                  },
-                  onHideBottomNavigationChange = viewModel::setFleeksHideNavigation,
-                  onNavigationPositionChange = viewModel::setFleeksNavigationPosition,
-                  onReloadFeed = { viewModel.loadHome(force = true) },
-                )
-              } else {
-                SearchTab(
-                  uiState = uiState,
-                  ownerKey = watchedOwnerKey(uiState.session, uiState.activeProfileId),
-                  onSearch = viewModel::search,
-                  onOpen = { item -> openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) },
-                  onToggleWatchlist = viewModel::toggleWatchlist,
-                  onMarkWatched = viewModel::markWatched,
-                  onBackToFleeks = if (uiState.fleeksEnabled) ({ showClassicSearch = false }) else null,
-                )
-              }
+              SearchTab(uiState = uiState, ownerKey = watchedOwnerKey(uiState.session, uiState.activeProfileId), onSearch = viewModel::search, onOpen = { item -> openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) }, onToggleWatchlist = viewModel::toggleWatchlist, onMarkWatched = viewModel::markWatched)
             }
             MainTab.Continue -> browseStateHolder.SaveableStateProvider("tab_continue") {
               ContinueTab(uiState = uiState, onOpen = { item -> if (!viewModel.resumeContinueWatching(item, onUnavailable = { openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) })) { openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) } }, onOpenDetails = { item -> openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) }, onToggleWatchlist = viewModel::toggleWatchlist, onMarkWatched = viewModel::markWatched, onMarkEarlierEpisodesWatched = viewModel::markEarlierEpisodesWatched, onRestartFromBeginning = { item -> viewModel.restartFromBeginning(item); openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) }, onRemoveFromContinueWatching = viewModel::removeFromContinueWatching, onClearContinueWatching = viewModel::clearContinueWatching, onRefreshHandoffDevices = viewModel::refreshHandoffDevices, onHandoffContinueWatching = viewModel::handoffContinueWatching)
@@ -20502,8 +20425,8 @@ private fun HomeHeroCarousel(
               onClick = { onOpen(currentItem) },
               colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
               shape = StreamDekRadius.pill,
-              contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-              modifier = Modifier.height(40.dp),
+              contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
+              modifier = Modifier.heightIn(min = 44.dp),
             ) {
               Icon(
                 Icons.Rounded.PlayArrow,
@@ -20522,8 +20445,8 @@ private fun HomeHeroCarousel(
                 contentColor = Color.White,
               ),
               shape = StreamDekRadius.pill,
-              contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-              modifier = Modifier.height(40.dp),
+              contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+              modifier = Modifier.heightIn(min = 44.dp),
             ) {
               Icon(
                 if (inWatchlist) Icons.Rounded.Check else Icons.Rounded.Add,
@@ -23282,7 +23205,7 @@ private fun WatchlistTab(uiState: AppUiState, onOpen: (MediaItem) -> Unit, onTog
 }
 
 @Composable
-private fun SearchTab(uiState: AppUiState, ownerKey: String, onSearch: (String) -> Unit, onOpen: (MediaItem) -> Unit, onToggleWatchlist: (MediaItem) -> Unit, onMarkWatched: (MediaItem) -> Unit, onBackToFleeks: (() -> Unit)? = null) {
+private fun SearchTab(uiState: AppUiState, ownerKey: String, onSearch: (String) -> Unit, onOpen: (MediaItem) -> Unit, onToggleWatchlist: (MediaItem) -> Unit, onMarkWatched: (MediaItem) -> Unit) {
 
   val listState = rememberLazyListState()
   ScrollToTopOnTabReselection(listState)
@@ -24024,29 +23947,6 @@ private fun SearchTab(uiState: AppUiState, ownerKey: String, onSearch: (String) 
       gridButtonHazeState = headerHazeState.takeIf { modernHeader },
       modifier = Modifier.fillMaxWidth(),
     )
-  }
-  if (onBackToFleeks != null) {
-    Surface(
-      onClick = onBackToFleeks,
-      shape = StreamDekRadius.pill,
-      color = MaterialTheme.colorScheme.primary,
-      contentColor = MaterialTheme.colorScheme.onPrimary,
-      shadowElevation = 6.dp,
-      modifier = Modifier
-        .align(Alignment.BottomEnd)
-        .navigationBarsPadding()
-        .padding(end = 18.dp, bottom = 90.dp)
-        .zIndex(5f),
-    ) {
-      Row(
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-        Text(stringResource(R.string.fleeks_back_to_fleeks), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-      }
-    }
   }
   }
 
@@ -24951,13 +24851,29 @@ internal fun LiquidGlassCard(
   val lightSurface = MaterialTheme.colorScheme.background.luminance() > 0.5f
   val baseColor = if (lightSurface) Color(0xFFF7F8FA) else if (strongerDark) Color(0xFF161A26) else Color(0xFF0C0E14)
   val baseAlpha = if (lightSurface) 0.65f else if (strongerDark) 0.62f else 0.40f
-  val tint = if (accentTinted) accentColor.copy(alpha = if (lightSurface) 0.08f else if (strongerDark) 0.20f else 0.06f) else baseColor.copy(alpha = baseAlpha)
-  // The fallback plate is what shows where blur is unavailable, so the accent is blended into
-  // it too; otherwise a settings card keeps its plain dark plate whatever accent is chosen.
-  val fallbackBase = if (accentTinted && strongerDark && !lightSurface) {
-    androidx.compose.ui.graphics.lerp(baseColor, accentColor, 0.18f)
-  } else baseColor
-  val fallback = fallbackBase.copy(alpha = if (lightSurface) 0.82f else if (strongerDark) 0.86f else 0.70f)
+  val isAccentCard = accentTinted && strongerDark
+  val tint = if (accentTinted) {
+    accentColor.copy(alpha = if (lightSurface) (if (strongerDark) 0.045f else 0.08f) else if (strongerDark) 0.08f else 0.06f)
+  } else {
+    baseColor.copy(alpha = baseAlpha)
+  }
+  // The fallback plate is what shows where blur is unavailable, so blend a softer accent
+  // wash into it too; otherwise settings cards stay flat when live blur is disabled.
+  val fallbackBase = when {
+    isAccentCard && !lightSurface -> androidx.compose.ui.graphics.lerp(baseColor, accentColor, 0.08f)
+    isAccentCard && lightSurface -> androidx.compose.ui.graphics.lerp(baseColor, accentColor, 0.04f)
+    else -> baseColor
+  }
+  val fallback = fallbackBase.copy(alpha = if (lightSurface) 0.86f else if (strongerDark) 0.84f else 0.70f)
+  val cardBorderBrush = if (isAccentCard) {
+    Brush.linearGradient(
+      colors = listOf(
+        accentColor.copy(alpha = if (lightSurface) 0.44f else 0.50f),
+        accentColor.copy(alpha = if (lightSurface) 0.18f else 0.22f),
+        accentColor.copy(alpha = if (lightSurface) 0.34f else 0.40f),
+      ),
+    )
+  } else null
 
   Box(
     modifier = modifier
@@ -24969,8 +24885,11 @@ internal fun LiquidGlassCard(
         refractionHeight = 10.dp,
         refractionAmount = 16.dp,
         withVibrancy = true,
-        withHighlight = true,
+        withHighlight = !isAccentCard,
         withShadow = false,
+      )
+      .then(
+        if (cardBorderBrush != null) Modifier.border(1.dp, cardBorderBrush, shape) else Modifier,
       ),
   ) {
     Column(
@@ -25934,8 +25853,6 @@ private fun SettingsTab(
           SettingsNavRow("DT", Color(0xFF22C55E), stringResource(R.string.settings_m_title_pages), stringResource(R.string.settings_m_trailers_ratings_season_tabs_and_episode_artwork), onClick = { onRouteChange(SettingsRoute.TitlePages) })
           SettingsDivider()
           SettingsNavRow("TV", Color(0xFFF97316), stringResource(R.string.settings_m_live_tv), stringResource(R.string.settings_m_channel_cards_categories_and_the_live_progress), onClick = { onRouteChange(SettingsRoute.LiveTv) })
-          SettingsDivider()
-          SettingsNavRow("FLK", Color(0xFFF59E0B), stringResource(R.string.fleeks_settings_section), stringResource(R.string.fleeks_route_subtitle), onClick = { onRouteChange(SettingsRoute.Fleeks) })
         }
       }
       item {
@@ -26253,15 +26170,6 @@ private fun SettingsTab(
           }
           item { SubtitleSourcesSettings(ownerKey = settingsOwnerKey(uiState)) }
         }
-        SettingsRoute.Fleeks -> fleeksSettingsPage(
-          fleeksEnabled = uiState.fleeksEnabled,
-          fleeksHideNavigation = uiState.fleeksHideNavigation,
-          fleeksNavigationPosition = uiState.fleeksNavigationPosition,
-          onFleeksEnabledChange = playerSettingsViewModel::setFleeksEnabled,
-          onFleeksHideNavigationChange = playerSettingsViewModel::setFleeksHideNavigation,
-          onFleeksNavigationPositionChange = playerSettingsViewModel::setFleeksNavigationPosition,
-          onOpenFleeks = playerSettingsViewModel::requestOpenFleeks,
-        )
         SettingsRoute.Audio -> audioSettings(
           preferredAudioLanguage = uiState.preferredAudioLanguage,
           secondaryAudioLanguage = uiState.secondaryAudioLanguage,
@@ -27117,7 +27025,7 @@ private fun ProfilesSettingsSummary(
         onClick = { createExpanded = !createExpanded },
         enabled = uiState.profiles.size < 3,
         shape = StreamDekRadius.thumbShape,
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 11.dp),
       ) {
         Icon(if (createExpanded) StreamDekPlayerIcons.Close else StreamDekSettingsIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
@@ -33157,7 +33065,7 @@ private fun DetailScreen(
                       containerColor = if (fullSeasonWatched) Color(0xFF22C55E).copy(alpha = DetailTone.selected) else MaterialTheme.colorScheme.onBackground.copy(alpha = DetailTone.rest),
                       contentColor = MaterialTheme.colorScheme.onBackground,
                     ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                   ) {
                     Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = if (fullSeasonWatched) Color(0xFF22C55E) else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.76f), modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -33181,12 +33089,12 @@ private fun DetailScreen(
                   val posters = uiState.seasonTabStyle == SeasonTabStyle.Posters
                   Row(
                     modifier = Modifier
-                      .heightIn(min = 36.dp)
+                      .heightIn(min = 40.dp)
                       .clip(StreamDekRadius.pill)
                       .background(streamsForeground.copy(alpha = 0.08f))
                       .border(1.dp, streamsForeground.copy(alpha = 0.16f), StreamDekRadius.pill)
                       .clickable { onSeasonTabStyleChange(if (posters) SeasonTabStyle.Regular else SeasonTabStyle.Posters) }
-                      .padding(horizontal = 13.dp, vertical = 7.dp)
+                      .padding(horizontal = 16.dp, vertical = 9.dp)
                       .semantics { stateDescription = if (posters) "Poster tabs" else "Regular tabs" },
                     verticalAlignment = Alignment.CenterVertically,
                   ) {
@@ -35394,7 +35302,7 @@ private fun StreamDekDetailActions(
           shape = StreamDekRadius.pill,
           colors = ButtonDefaults.buttonColors(containerColor = primaryContainer, contentColor = primaryContent),
           elevation = ButtonDefaults.buttonElevation(defaultElevation = if (lightMode) 3.dp else 0.dp),
-          contentPadding = PaddingValues(horizontal = 20.dp),
+          contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
         ) {
           Icon(
             if (restartArmed) Icons.Rounded.Replay else Icons.Rounded.PlayArrow,
@@ -35619,7 +35527,7 @@ private fun DetailPillTab(
   val foreground = MaterialTheme.colorScheme.onBackground
   val textStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
   OutlinedButton(
-    modifier = modifier,
+    modifier = modifier.heightIn(min = 40.dp),
     onClick = onClick,
     shape = StreamDekRadius.pill,
     border = null,
@@ -35627,7 +35535,7 @@ private fun DetailPillTab(
       containerColor = foreground.copy(alpha = if (selected) DetailTone.selected else DetailTone.rest),
       contentColor = foreground,
     ),
-    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
+    contentPadding = PaddingValues(horizontal = 15.dp, vertical = 10.dp),
   ) {
     // The spinner sits on top of the label rather than beside it. Laid out in a row it added
     // its own width plus a spacer to a pill that is already weight-constrained, which pushed
@@ -35693,7 +35601,7 @@ private fun DetailIconTab(label: String, selected: Boolean, onClick: () -> Unit)
       containerColor = Color.White.copy(alpha = if (selected) DetailTone.selected else DetailTone.rest),
       contentColor = Color.White,
     ),
-    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
   ) {
     Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
   }
@@ -35729,7 +35637,7 @@ private fun DetailActionIconPill(icon: ImageVector, label: String, selected: Boo
       containerColor = Color.Transparent,
       contentColor = Color.White,
     ),
-    contentPadding = PaddingValues(horizontal = 11.dp, vertical = 7.dp),
+    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
   ) {
     Icon(icon, contentDescription = label, modifier = Modifier.size(17.dp))
     Spacer(modifier = Modifier.width(6.dp))
@@ -39961,7 +39869,7 @@ private fun GlassPill(text: String) {
     blurRadius = 28f,
     tintAlpha = 0.14f,
     borderAlpha = 0.16f,
-    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
   ) {
     Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
   }

@@ -1,20 +1,25 @@
 package net.streamdek.mobile.nativeapp
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -23,7 +28,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -151,21 +155,23 @@ internal fun StreamFilterDrawer(
 
       Row(
         modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         OutlinedButton(
           onClick = { onFiltersChange(StreamFilterSettings.DEFAULT) },
-          modifier = Modifier.weight(1f),
-          shape = StreamDekRadius.thumbShape,
+          modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+          shape = StreamDekRadius.pill,
+          contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
         ) {
-          Text(stringResource(R.string.player_delay_reset))
+          Text(stringResource(R.string.player_delay_reset), fontWeight = FontWeight.SemiBold)
         }
         Button(
           onClick = onDismiss,
-          modifier = Modifier.weight(1f),
-          shape = StreamDekRadius.thumbShape,
+          modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+          shape = StreamDekRadius.pill,
+          contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
         ) {
-          Text(stringResource(R.string.action_done))
+          Text(stringResource(R.string.action_done), fontWeight = FontWeight.Bold)
         }
       }
       Spacer(Modifier.height(4.dp))
@@ -179,18 +185,33 @@ internal fun StreamFilterButton(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  TextButton(onClick = onClick, modifier = modifier) {
+  val accent = MaterialTheme.colorScheme.primary
+  val foreground = MaterialTheme.colorScheme.onSurface
+  OutlinedButton(
+    onClick = onClick,
+    modifier = modifier.heightIn(min = 38.dp),
+    shape = StreamDekRadius.pill,
+    border = BorderStroke(
+      width = 1.dp,
+      color = if (active) accent.copy(alpha = 0.45f) else foreground.copy(alpha = 0.16f),
+    ),
+    colors = ButtonDefaults.outlinedButtonColors(
+      containerColor = if (active) accent.copy(alpha = 0.14f) else foreground.copy(alpha = 0.06f),
+      contentColor = if (active) accent else foreground.copy(alpha = 0.86f),
+    ),
+    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 9.dp),
+  ) {
     Icon(
       Icons.Rounded.Tune,
       contentDescription = stringResource(R.string.stream_filter_title),
-      modifier = Modifier.size(18.dp),
-      tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+      modifier = Modifier.size(16.dp),
     )
+    Spacer(Modifier.width(7.dp))
     Text(
-      " Filter",
+      "Filter",
       style = MaterialTheme.typography.labelLarge,
       fontWeight = FontWeight.SemiBold,
-      color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+      maxLines = 1,
     )
   }
 }

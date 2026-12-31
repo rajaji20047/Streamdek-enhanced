@@ -36,7 +36,6 @@ internal fun settingsRouteKeywords(route: SettingsRoute): String = when (route) 
   SettingsRoute.TitlePages -> "title detail page style layout trailer autoplay season tabs episode artwork blur spoiler ratings trailer cache clear schedule stale"
   SettingsRoute.Ratings -> "rating ratings imdb tmdb rotten tomatoes metacritic mdblist badge score"
   SettingsRoute.LiveTv -> "live tv channel channels iptv category categories group landscape cards favourite favorite drawer progress bar"
-  SettingsRoute.Fleeks -> "fleeks streamdek fleeks trailers swipe discover discovery reels vertical full screen poster mode autoplay mute wifi framing hide navigation bottom bar immersive classic search"
   SettingsRoute.Addons -> "addon add-on catalog channel provider install configure source manifest stremio"
   SettingsRoute.Plugins -> "plugin source provider repository javascript cloudstream cs3 extension collection scraper"
   SettingsRoute.M3uPlaylists -> "m3u m3u8 iptv playlist url link xtream provider channels live vod refresh import"
