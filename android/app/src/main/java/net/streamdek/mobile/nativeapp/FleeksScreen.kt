@@ -426,6 +426,7 @@ internal fun FleeksScreen(
   }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FleeksCardPage(
   item: MediaItem,
