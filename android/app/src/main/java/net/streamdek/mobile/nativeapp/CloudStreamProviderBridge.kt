@@ -50,7 +50,7 @@ object CloudStreamProviderBridge {
   private const val TAG = "CloudStreamBridge"
   private const val PROVIDER_TIMEOUT_MS = 45_000L
   private const val MAX_PARALLEL_PROVIDERS = 4
-  private const val MAX_CANDIDATES_PER_PROVIDER = 3
+  private const val MAX_CANDIDATES_PER_PROVIDER = 6
 
   data class StreamRequest(
     val title: String,
@@ -135,28 +135,53 @@ object CloudStreamProviderBridge {
 
   private suspend fun streamsFrom(provider: MainAPI, request: StreamRequest): List<AddonStream> {
     val wanted = wantedTypes(request.type)
-    val acceptedTitles = (listOf(request.title) + request.alternativeTitles)
+    val rawTitles = (listOf(request.title) + request.alternativeTitles)
+      .flatMap(::expandQueryVariants)
+      .map { it.trim() }
+      .filter { it.isNotBlank() }
+      .distinct()
+    val acceptedTitles = rawTitles
       .map(::normalizeTitle)
       .filter { it.isNotBlank() }
       .toSet()
-    val queries = (listOf(request.title) + request.alternativeTitles).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+    val acceptedStripped = acceptedTitles
+      .map(::stripScraperNoise)
+      .filter { it.isNotBlank() }
+      .toSet()
     val seen = LinkedHashMap<String, SearchResponse>()
-    for (query in queries) {
-      seen.putAll(search(provider, query).associateBy { it.url })
-      val hasExactCandidate = seen.values.any {
-        (it.type == null || it.type in wanted) && normalizeTitle(it.name.orEmpty()) in acceptedTitles
+    for (query in rawTitles) {
+      val hits = search(provider, query)
+      hits.forEach { seen.putIfAbsent(it.url, it) }
+      val hasStrongCandidate = seen.values.any {
+        (it.type == null || it.type in wanted) &&
+          matchTitleTier(acceptedTitles, acceptedStripped, it.name.orEmpty()) >= 2
       }
-      if (hasExactCandidate) break
+      if (hasStrongCandidate) break
     }
-    if (seen.isEmpty()) return emptyList()
+    if (seen.isEmpty()) {
+      InAppLogger.debug("Plugins/Bridge", "${provider.name}: 0 search hits for '${request.title}'")
+      return emptyList()
+    }
 
-    val ranked = seen.values
-      .filter { it.type == null || it.type in wanted }
-      // Provider search rows are untrusted text. Substring matching made "Preacher" eligible for
-      // "Reacher"; CloudStream has no canonical-id lookup, so exact normalized title identity is
-      // the fail-closed fallback boundary.
-      .filter { normalizeTitle(it.name.orEmpty()) in acceptedTitles }
+    val matched = seen.values
+      .mapNotNull { row ->
+        val tier = matchTitleTier(acceptedTitles, acceptedStripped, row.name.orEmpty())
+        if (tier <= 0) return@mapNotNull null
+        val typeOk = row.type == null || row.type == TvType.Others || row.type in wanted
+        Triple(row, typeOk, tier)
+      }
+    // Prefer matching media type first, while falling back to exact/clean title hits when a scraper
+    // mis-tags TvType (common across movie/anime/series scrapers).
+    val typed = matched.filter { it.second }
+    val ranked = (if (typed.isNotEmpty()) typed else matched.filter { it.third >= 2 })
+      .sortedWith(compareByDescending<Triple<SearchResponse, Boolean, Int>> { it.second }.thenByDescending { it.third })
+      .map { it.first }
       .take(MAX_CANDIDATES_PER_PROVIDER)
+
+    if (ranked.isEmpty()) {
+      InAppLogger.debug("Plugins/Bridge", "${provider.name}: ${seen.size} hit(s) for '${request.title}', none matched title")
+      return emptyList()
+    }
 
     for (candidate in ranked) {
       val cacheKey = loadCacheKey(provider.name, candidate.url)
@@ -168,16 +193,24 @@ object CloudStreamProviderBridge {
         putCachedLoad(cacheKey, it)
       } ?: continue
       // Revalidate after load because a plausible search row can lead to a different title.
-      if (normalizeTitle(detail.name) !in acceptedTitles) continue
-      // Missing years remain usable, but two conflicting known years are not the same media.
+      if (matchTitleTier(acceptedTitles, acceptedStripped, detail.name) <= 0) {
+        InAppLogger.debug("Plugins/Bridge", "${provider.name}: skipped loaded '${detail.name}' for '${request.title}'")
+        continue
+      }
+      // Missing years remain usable and +/-1 year covers theatrical vs OTT release date drift.
       val detailYear = detail.year
-      if (request.year != null && detailYear != null && detailYear != request.year) continue
+      if (request.year != null && detailYear != null && kotlin.math.abs(detailYear - request.year) > 1) {
+        InAppLogger.debug("Plugins/Bridge", "${provider.name}: skipped '${detail.name}' ($detailYear != ${request.year})")
+        continue
+      }
       val data = playbackData(detail, request) ?: continue
       val collected = collectLinks(provider, data)
       if (collected.links.isNotEmpty()) {
+        InAppLogger.info("Plugins/Bridge", "${provider.name}: ${collected.links.size} link(s) for '${detail.name}'")
         return collected.links.map { toAddonStream(provider, it, collected.subtitles) }
       }
     }
+    InAppLogger.debug("Plugins/Bridge", "${provider.name}: 0 playable links for '${request.title}'")
     return emptyList()
   }
 
@@ -211,6 +244,7 @@ object CloudStreamProviderBridge {
     is MovieLoadResponse -> detail.dataUrl
     is LiveStreamLoadResponse -> detail.dataUrl
     is TvSeriesLoadResponse -> matchEpisode(detail.episodes, request)?.data
+      ?: detail.episodes.singleOrNull()?.takeIf { request.season == null && request.episode == null }?.data
     is AnimeLoadResponse -> {
       val episodes = detail.episodes[DubStatus.Subbed]?.takeIf { it.isNotEmpty() }
         ?: detail.episodes[DubStatus.Dubbed]?.takeIf { it.isNotEmpty() }
@@ -577,6 +611,59 @@ object CloudStreamProviderBridge {
     .replace(Regex("\\b(the|a|an)\\b"), " ")
     .trim()
     .replace(Regex("\\s+"), " ")
+
+  private val SCRAPER_NOISE_REGEX = Regex(
+    "\\b(hindi|english|tamil|telugu|malayalam|kannada|bengali|punjabi|marathi|gujarati|urdu|korean|japanese|chinese|" +
+      "dual|multi|audio|dubbed|dub|subbed|sub|esub|msub|hdrip|webrip|web|dl|bluray|brrip|bdrip|dvdrip|camrip|hdcam|predvd|" +
+      "4k|uhd|fhd|hd|2160p|1440p|1080p|720p|480p|360p|hevc|x264|x265|10bit|aac|dd5|atmos|full|movie|film|complete|uncut|" +
+      "extended|remastered|season\\s*\\d+|s\\d{1,2}(?:e\\d{1,2})?|ep\\s*\\d+)\\b",
+  )
+
+  private fun expandQueryVariants(title: String): List<String> {
+    val clean = title.trim()
+    if (clean.isBlank()) return emptyList()
+    return buildList {
+      add(clean)
+      if (":" in clean) {
+        clean.substringBefore(":").trim().takeIf { it.length >= 3 }?.let(this::add)
+      }
+      if (" - " in clean) {
+        clean.substringBefore(" - ").trim().takeIf { it.length >= 3 }?.let(this::add)
+      }
+      if ("&" in clean) {
+        add(clean.replace("&", "and"))
+      }
+    }.distinct()
+  }
+
+  private fun stripScraperNoise(normalized: String): String = normalized
+    .replace(Regex("\\b(19|20)\\d{2}\\b"), " ")
+    .replace(SCRAPER_NOISE_REGEX, " ")
+    .trim()
+    .replace(Regex("\\s+"), " ")
+
+  private fun matchTitleTier(
+    acceptedNormalized: Set<String>,
+    acceptedStripped: Set<String>,
+    candidateRaw: String,
+  ): Int {
+    val norm = normalizeTitle(candidateRaw)
+    if (norm.isBlank()) return 0
+    if (norm in acceptedNormalized) return 3
+    val stripped = stripScraperNoise(norm)
+    if (stripped.isNotBlank() && (stripped in acceptedStripped || stripped in acceptedNormalized)) return 2
+    // Word-boundary subtitle prefix match: "Pushpa 2" matches "Pushpa 2: The Rule",
+    // while "Reacher" never matches "Preacher".
+    if (stripped.isNotBlank()) {
+      for (target in acceptedStripped) {
+        val shorter = if (stripped.length <= target.length) stripped else target
+        val longer = if (stripped.length <= target.length) target else stripped
+        val longEnough = shorter.contains(' ')
+        if (longEnough && longer.startsWith("$shorter ")) return 1
+      }
+    }
+    return 0
+  }
 }
 
 internal fun cloudStreamTitleMatches(wanted: String, candidate: String?): Boolean {

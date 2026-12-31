@@ -3654,6 +3654,13 @@ internal val streamDekFeatureRows: List<HomeCatalogRow> = emptyList()
 
 internal val streamDekFeatureRowIds: Set<String> = streamDekFeatureRows.mapTo(mutableSetOf()) { it.id }
 
+internal val guestDefaultHomeRowIds: Set<String> = setOf(
+  "streaming_networks",
+  "trending_movies",
+  "trending_series",
+  "new_movies",
+)
+
 internal fun builtinHomeCatalogCandidates(definitions: List<CatalogDefinition>): List<HomeCatalogRow> =
   definitions.ifEmpty { fallbackCatalogDefinitions }.map { definition ->
     HomeCatalogRow(definition.id, definition.title, subtitleRes = R.string.home_row_provided_by_streamdek, builtin = true)
@@ -3905,6 +3912,7 @@ internal fun mergeHomeCatalogRows(
    * has ever been saved — even an empty one, which is the viewer having removed every row.
    */
   seedFreshLayout: Boolean = true,
+  guestDefaults: Boolean = false,
 ): List<HomeCatalogRow> {
   val builtins = builtinHomeCatalogCandidates(definitions)
   val candidates = (builtins + addonHomeCatalogCandidates(addons) + extraCandidates).associateBy { it.id }
@@ -3979,7 +3987,8 @@ internal fun mergeHomeCatalogRows(
     // can be switched back on from Settings without anything appearing on Home by itself — except
     // the card row (Streaming Networks), which is on by default and comes back switched on. On a
     // fresh install the seed below decides the defaults, so nothing is re-added here.
-    val bringBackOn = candidate.builtin && candidate.id == "streaming_networks" && !seedFreshLayout
+    val defaultEnabledIds = if (guestDefaults) guestDefaultHomeRowIds else setOf("streaming_networks")
+    val bringBackOn = candidate.builtin && candidate.id in defaultEnabledIds && !seedFreshLayout
     val bringBackDisabled = candidate.builtin && candidate.id !in streamDekFeatureRowIds && !seedFreshLayout && !bringBackOn
     if (candidate.builtin && candidate.id !in streamDekFeatureRowIds && !bringBackDisabled && !bringBackOn) return@forEach
     val toAdd = when {
@@ -4027,7 +4036,8 @@ internal fun mergeHomeCatalogRows(
   // carries it switched on. But that seed runs only while nothing was ever saved. Once the
   // viewer saves a layout — even an empty one, by removing every row — an empty layout is
   // their choice, and the next home load must not undo it by re-seeding every live row.
-  return if (merged.isEmpty() && seedFreshLayout) candidates.values.filter { !it.builtin || it.id in streamDekFeatureRowIds || it.id == "streaming_networks" } else merged
+  val freshEnabledIds = if (guestDefaults) guestDefaultHomeRowIds else setOf("streaming_networks")
+  return if (merged.isEmpty() && seedFreshLayout) candidates.values.filter { !it.builtin || it.id in streamDekFeatureRowIds || it.id in freshEnabledIds } else merged
 }
 
 /**
@@ -6099,9 +6109,9 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       rows
     } else if (definitions.isEmpty()) {
       // Media server rows are new candidates even when the registry did not answer.
-      mergeHomeCatalogRows(uiState.homeCatalogRows, uiState.addons, uiState.catalogDefinitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()), seedFreshLayout = !hasSavedHomeLayout())
+      mergeHomeCatalogRows(uiState.homeCatalogRows, uiState.addons, uiState.catalogDefinitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()), seedFreshLayout = !hasSavedHomeLayout(), guestDefaults = uiState.session == null)
     } else {
-      mergeHomeCatalogRows(uiState.homeCatalogRows, uiState.addons, definitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()), seedFreshLayout = !hasSavedHomeLayout())
+      mergeHomeCatalogRows(uiState.homeCatalogRows, uiState.addons, definitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()), seedFreshLayout = !hasSavedHomeLayout(), guestDefaults = uiState.session == null)
     }
     homeLoadGeneration += 1
     // A Home load that succeeded is a new chance for the hero logos and add-on ratings: a
@@ -6270,6 +6280,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
           definitions.ifEmpty { uiState.catalogDefinitions },
           cloudStreamHomeCatalogCandidates(cloudStreamProviders),
           seedFreshLayout = !hasSavedHomeLayout(),
+          guestDefaults = uiState.session == null,
         )
         // CloudStream rows come from the providers on this device, not the backend, so they are
         // fetched beside the home request rather than after it.
@@ -7116,7 +7127,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   /** CloudStream providers came or went: offer their rows, and fetch any the viewer has switched on. */
   private fun onCloudStreamProvidersChanged() {
     val candidates = cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders())
-    val merged = mergeHomeCatalogRows(uiState.homeCatalogRows, uiState.addons, uiState.catalogDefinitions, candidates, seedFreshLayout = !hasSavedHomeLayout())
+    val merged = mergeHomeCatalogRows(uiState.homeCatalogRows, uiState.addons, uiState.catalogDefinitions, candidates, seedFreshLayout = !hasSavedHomeLayout(), guestDefaults = uiState.session == null)
     if (merged != uiState.homeCatalogRows) {
       uiState = uiState.copy(
         homeCatalogRows = merged,
@@ -8082,7 +8093,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       if (cloudStreamTitle != null) {
         val request = CloudStreamProviderBridge.StreamRequest(
           title = cloudStreamTitle,
-          year = detail.year?.toIntOrNull(),
+          year = detail.year?.take(4)?.toIntOrNull(),
           type = if (detail.type == "series") "tv" else detail.type,
           season = episode?.seasonNumber,
           episode = episode?.episodeNumber,
@@ -8512,7 +8523,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         providers = providers,
         request = CloudStreamProviderBridge.StreamRequest(
           title = title,
-          year = detail.year?.toIntOrNull(),
+          year = detail.year?.take(4)?.toIntOrNull(),
           type = requestType,
           season = episodeRef?.first,
           episode = episodeRef?.second,
@@ -9647,7 +9658,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     val preserved = uiState.addons.filter { LocalAddonManager.isLocalAddonId(it.id) && it.id !in mergedIds }
     val published = if (preserved.isEmpty()) merged else (merged + preserved).mapIndexed { index, addon -> addon.copy(position = index) }
     val homeAddonsChanged = addonHomeSignature(published) != addonHomeSignature(uiState.addons)
-    val mergedRows = mergeHomeCatalogRows(uiState.homeCatalogRows, published, uiState.catalogDefinitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()), seedFreshLayout = !hasSavedHomeLayout())
+    val mergedRows = mergeHomeCatalogRows(uiState.homeCatalogRows, published, uiState.catalogDefinitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()), seedFreshLayout = !hasSavedHomeLayout(), guestDefaults = uiState.session == null)
     uiState = uiState.copy(
       addonsLoading = false,
       addons = published,
@@ -9812,7 +9823,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     ++addonMutationGeneration
     val remaining = withAddonChanged(addonId) { null }
     // Its rows leave Home with it, now rather than after the request.
-    val rows = mergeHomeCatalogRows(uiState.homeCatalogRows, remaining, uiState.catalogDefinitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()), seedFreshLayout = !hasSavedHomeLayout())
+    val rows = mergeHomeCatalogRows(uiState.homeCatalogRows, remaining, uiState.catalogDefinitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()), seedFreshLayout = !hasSavedHomeLayout(), guestDefaults = uiState.session == null)
     uiState = uiState.copy(addons = remaining, homeCatalogRows = rows, homeSections = homeLayoutSections(rows = rows))
     if (LocalAddonManager.isLocalAddonId(addonId)) {
       LocalAddonManager.remove(addonId)
@@ -9833,7 +9844,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         if (uiState.activeProfileId != profileId) return@launchWork
         // Put it back where it was, unless the list has since been replaced from the server.
         if (uiState.addons.none { it.id == removed.id }) {
-          val restoredRows = mergeHomeCatalogRows(uiState.homeCatalogRows, before, uiState.catalogDefinitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()), seedFreshLayout = !hasSavedHomeLayout())
+          val restoredRows = mergeHomeCatalogRows(uiState.homeCatalogRows, before, uiState.catalogDefinitions, cloudStreamHomeCatalogCandidates(loadedCloudStreamProviders()), seedFreshLayout = !hasSavedHomeLayout(), guestDefaults = uiState.session == null)
           uiState = uiState.copy(addons = before, homeCatalogRows = restoredRows, homeSections = homeLayoutSections(rows = restoredRows))
         }
         uiState = uiState.copy(errorMessage = message)
@@ -20417,7 +20428,7 @@ private fun HomeHeroCarousel(
             watchlistItems.any { it.id == currentItem.id }
           }
           Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
           ) {
@@ -20425,17 +20436,17 @@ private fun HomeHeroCarousel(
               onClick = { onOpen(currentItem) },
               colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
               shape = StreamDekRadius.pill,
-              contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
-              modifier = Modifier.heightIn(min = 44.dp),
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+              modifier = Modifier.weight(1f).height(42.dp),
             ) {
               Icon(
                 Icons.Rounded.PlayArrow,
                 contentDescription = null,
                 tint = Color.Black,
-                modifier = Modifier.size(19.dp),
+                modifier = Modifier.size(18.dp),
               )
-              Spacer(modifier = Modifier.width(6.dp))
-              Text("Watch Now", fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelLarge)
+              Spacer(modifier = Modifier.width(5.dp))
+              Text("Watch", fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
 
             Button(
@@ -20445,8 +20456,8 @@ private fun HomeHeroCarousel(
                 contentColor = Color.White,
               ),
               shape = StreamDekRadius.pill,
-              contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
-              modifier = Modifier.heightIn(min = 44.dp),
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+              modifier = Modifier.weight(1f).height(42.dp),
             ) {
               Icon(
                 if (inWatchlist) Icons.Rounded.Check else Icons.Rounded.Add,
@@ -20454,27 +20465,43 @@ private fun HomeHeroCarousel(
                 tint = if (inWatchlist) MaterialTheme.colorScheme.primary else Color.White,
                 modifier = Modifier.size(17.dp),
               )
-              Spacer(modifier = Modifier.width(6.dp))
+              Spacer(modifier = Modifier.width(5.dp))
               Text(
                 if (inWatchlist) "In List" else "My List",
                 fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.labelLarge,
                 color = Color.White,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
               )
             }
 
-            IconButton(
+            Button(
               onClick = { onOpen(currentItem) },
-              modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.16f)),
+              colors = ButtonDefaults.buttonColors(
+                containerColor = Color.White.copy(alpha = 0.16f),
+                contentColor = Color.White,
+              ),
+              shape = StreamDekRadius.pill,
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+              modifier = Modifier.weight(1f).height(42.dp),
             ) {
               Icon(
                 Icons.Rounded.Info,
                 contentDescription = stringResource(R.string.action_view_details),
                 tint = Color.White,
-                modifier = Modifier.size(19.dp),
+                modifier = Modifier.size(17.dp),
+              )
+              Spacer(modifier = Modifier.width(5.dp))
+              Text(
+                "Info",
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelLarge,
+                color = Color.White,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
               )
             }
           }
