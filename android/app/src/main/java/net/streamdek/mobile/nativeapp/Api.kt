@@ -3851,38 +3851,19 @@ class StreamDekApiClient(context: Context? = null) {
           .post("{}".toRequestBody("application/json".toMediaType()))
           .build()
         ContentService.TheIntroDb -> Request.Builder()
-          .url("https://api.theintrodb.org/v4/media?tmdb_id=949")
+          .url("https://api.theintrodb.org/v4/map")
           .addHeader("Accept", "application/json")
           .addHeader("Authorization", "Bearer $trimmed")
+          .post("""{"type":"movie","tvdb_id":169}""".toRequestBody("application/json".toMediaType()))
           .build()
       }
 
       val response = execute(request, credentialValidationClient)
-      if (service == ContentService.IntroDb) {
+      if (service == ContentService.IntroDb || service == ContentService.TheIntroDb) {
         return@runCatching when (response.statusCode) {
-          400 -> CredentialCheck.Valid(null)
+          200, 400 -> CredentialCheck.Valid(null)
           401, 403 -> CredentialCheck.Failed(CredentialFailure.InvalidKey)
           else -> CredentialCheck.Failed(CredentialFailure.ServiceUnavailable)
-        }
-      }
-      if (service == ContentService.TheIntroDb && response.ok) {
-        // V4 media reads are public, so an unknown bearer also receives HTTP 200. Compare its
-        // allowance with a public request: a recognised account key receives its own higher
-        // limit, while an invalid key silently remains on the public allowance.
-        val anonymous = execute(
-          Request.Builder()
-            .url("https://api.theintrodb.org/v4/media?tmdb_id=949")
-            .addHeader("Accept", "application/json")
-            .build(),
-          credentialValidationClient,
-        )
-        val publicLimit = anonymous.headers["x-usagelimit-limit"]?.toLongOrNull()
-        val accountLimit = response.headers["x-usagelimit-limit"]?.toLongOrNull()
-        val recognized = anonymous.ok && publicLimit != null && accountLimit != null && accountLimit > publicLimit
-        return@runCatching if (recognized && response.json.optInt("tmdb_id") == 949) {
-          CredentialCheck.Valid(null)
-        } else {
-          CredentialCheck.Failed(CredentialFailure.InvalidKey)
         }
       }
       when {
@@ -4429,8 +4410,13 @@ class StreamDekApiClient(context: Context? = null) {
   }
 
   private fun errorMessageOf(json: JSONObject): String? {
+    val code = errorCodeOf(json)
+    if (code == "SERVICE_UNAVAILABLE") {
+      return "StreamDek is having trouble right now. Try again in a little while."
+    }
     json.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }?.let { return it }
-    return json.optString("error").takeIf { it.isNotBlank() }
+    json.optJSONObject("errorDetail")?.optString("message")?.takeIf { it.isNotBlank() }?.let { return it }
+    return json.optString("error").takeIf { it.isNotBlank() && !it.trimStart().startsWith("{") }
   }
 
   /**

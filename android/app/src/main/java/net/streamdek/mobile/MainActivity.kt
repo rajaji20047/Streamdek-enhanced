@@ -12,11 +12,15 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import net.streamdek.mobile.nativeapp.StreamDekNativeApp
+import net.streamdek.mobile.nativeapp.StartupSplashOverlay
 import net.streamdek.mobile.nativeapp.AppVersionGate
 import net.streamdek.mobile.nativeapp.normalizeAddonManifestUrl
 import net.streamdek.mobile.nativeapp.normalizeSetupDestination
@@ -42,8 +46,12 @@ class MainActivity : ComponentActivity() {
   private val pendingTvLinkCode = mutableStateOf<String?>(null)
   /** A title/search/collection deep link, waiting for the app to be past sign-in/profile. */
   private val pendingDeepLink = mutableStateOf<StreamDekDeepLink?>(null)
+  /** Tapping a download notification or "See progress" routes straight to Downloads. */
+  private val pendingOpenDownloads = mutableStateOf(false)
 
   companion object {
+    const val ACTION_OPEN_DOWNLOADS = "net.streamdek.mobile.OPEN_DOWNLOADS"
+
     @JvmStatic
     var pipShouldEnter: Boolean = false
 
@@ -145,19 +153,24 @@ class MainActivity : ComponentActivity() {
     handleDeepLink(intent)
     setContent {
       net.streamdek.mobile.nativeapp.Perf.startupMark("activity.firstComposition")
-      AppVersionGate {
-        StreamDekNativeApp(
-          pendingSetupDestination = pendingSetupDestination.value,
-          onSetupDestinationConsumed = { pendingSetupDestination.value = null },
-          pendingAddonManifestUrl = pendingAddonManifestUrl.value,
-          onAddonManifestConsumed = { pendingAddonManifestUrl.value = null },
-          pendingEpisodeNotification = pendingEpisodeNotification.value,
-          onEpisodeNotificationConsumed = { pendingEpisodeNotification.value = null },
-          pendingTvLinkCode = pendingTvLinkCode.value,
-          onTvLinkCodeConsumed = { pendingTvLinkCode.value = null },
-          pendingDeepLink = pendingDeepLink.value,
-          onDeepLinkConsumed = { pendingDeepLink.value = null },
-        )
+      Box(modifier = Modifier.fillMaxSize()) {
+        AppVersionGate {
+          StreamDekNativeApp(
+            pendingSetupDestination = pendingSetupDestination.value,
+            onSetupDestinationConsumed = { pendingSetupDestination.value = null },
+            pendingAddonManifestUrl = pendingAddonManifestUrl.value,
+            onAddonManifestConsumed = { pendingAddonManifestUrl.value = null },
+            pendingEpisodeNotification = pendingEpisodeNotification.value,
+            onEpisodeNotificationConsumed = { pendingEpisodeNotification.value = null },
+            pendingTvLinkCode = pendingTvLinkCode.value,
+            onTvLinkCodeConsumed = { pendingTvLinkCode.value = null },
+            pendingDeepLink = pendingDeepLink.value,
+            onDeepLinkConsumed = { pendingDeepLink.value = null },
+            pendingOpenDownloads = pendingOpenDownloads.value,
+            onOpenDownloadsConsumed = { pendingOpenDownloads.value = false },
+          )
+        }
+        StartupSplashOverlay()
       }
     }
   }
@@ -169,6 +182,10 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun handleDeepLink(intent: Intent?) {
+    if (intent?.action == ACTION_OPEN_DOWNLOADS) {
+      pendingOpenDownloads.value = true
+      return
+    }
     intent?.getStringExtra(EpisodeNotificationSystem.KEY_MEDIA_ID)?.takeIf { it.isNotBlank() }?.let { mediaId ->
       pendingEpisodeNotification.value = EpisodeNotificationTarget(
         mediaId = mediaId,

@@ -13,7 +13,7 @@
     window still follows the phone; themedAppContext covers the activity from attach onwards, so
     the mismatch is limited to the starting window rather than the first screen.
   -->
-  <color name="splashscreen_background">#F5F4F0</color>
+  <color name="splashscreen_background">#030A1A</color>
   <color name="activityBackground">#F5F4F0</color>
 
   <!--

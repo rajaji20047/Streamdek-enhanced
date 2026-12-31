@@ -34,8 +34,8 @@ internal enum class AppThemePreset(@StringRes val labelRes: Int, @StringRes val 
   Monochrome(R.string.theme_monochrome, R.string.theme_tagline_monochrome);
 
   companion object {
-    /** A fresh install, and anything unreadable. The neutral system, so artwork sets the mood. */
-    val Default = Monochrome
+    /** A fresh install, and anything unreadable. Warm Amber gold, matching official v2.3.1 defaults. */
+    val Default = Amber
 
     /**
      * Reads a stored or synced theme name. White no longer exists: it becomes Monochrome, which is

@@ -211,7 +211,10 @@ internal object DownloadNotifications {
   }
 
   fun openAppIntent(context: Context): PendingIntent? =
-    context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { launch ->
+    Intent(context, net.streamdek.mobile.MainActivity::class.java).apply {
+      action = net.streamdek.mobile.MainActivity.ACTION_OPEN_DOWNLOADS
+      flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
+    }.let { launch ->
       PendingIntent.getActivity(context, STATE_NOTIFICATION_ID, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 }

@@ -1016,6 +1016,7 @@ internal fun ProfilePinPadScreen(
   onPinChange: (String) -> Unit,
   onSubmit: () -> Unit,
   onBack: () -> Unit,
+  errorMessage: String? = null,
 ) {
   BackHandler(onBack = onBack)
   LaunchedEffect(pin) {
@@ -1061,8 +1062,24 @@ internal fun ProfilePinPadScreen(
           )
         }
       }
+      // Fixed-height slot keeps the keypad anchored when a wrong-PIN message appears or clears.
+      Box(
+        modifier = Modifier.fillMaxWidth().height(28.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        if (!errorMessage.isNullOrBlank() && pin.isEmpty()) {
+          Text(
+            text = errorMessage,
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            maxLines = 2,
+          )
+        }
+      }
       Column(
-        modifier = Modifier.padding(top = 36.dp),
+        modifier = Modifier.padding(top = 8.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
       ) {

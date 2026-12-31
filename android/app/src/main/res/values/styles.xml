@@ -22,7 +22,7 @@
   <!-- Everything every platform understands. The v33 copy adds what only Tiramisu has. -->
   <style name="Theme.App.SplashScreen.Base" parent="Theme.SplashScreen">
     <item name="windowSplashScreenBackground">@color/splashscreen_background</item>
-    <item name="windowSplashScreenAnimatedIcon">@drawable/splashscreen_logo</item>
+    <item name="windowSplashScreenAnimatedIcon">@drawable/splashscreen_icon_none</item>
     <!-- The bitmap already carries the padding the platform expects: a 288dp canvas with
          the mark inside the 192dp circle the splash masks to. The old splashscreen_logo_small
          wrapper insetted a layer-list instead, but its bitmap used gravity="center", which

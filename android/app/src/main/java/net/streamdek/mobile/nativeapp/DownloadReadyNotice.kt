@@ -1,5 +1,6 @@
 package net.streamdek.mobile.nativeapp
 
+import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -77,6 +78,21 @@ internal object DownloadReadyBus {
     visibleCountFlow.update { (it - 1).coerceAtLeast(0) }
   }
 }
+
+/** In-app confirmation when a download begins, with a "See progress" jump straight to Downloads. */
+internal fun downloadStartedNotice(
+  context: Context,
+  onSeeProgress: () -> Unit,
+  onDismiss: () -> Unit,
+): AppNotice = AppNotice(
+  id = "download-started",
+  title = null,
+  message = context.getString(R.string.download_started),
+  tone = AppNoticeTone.Info,
+  onDismiss = onDismiss,
+  actionLabel = context.getString(R.string.download_see_progress),
+  onAction = onSeeProgress,
+)
 
 /**
  * Marks a Downloads screen as visible, ref-counted: entering increments, leaving decrements,

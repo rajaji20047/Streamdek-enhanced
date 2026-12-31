@@ -4,7 +4,7 @@
     paints and the dark scheme's background is Color.Black. A near-black splash handing over to a
     true-black app is a visible step on an OLED panel.
   -->
-  <color name="splashscreen_background">#000000</color>
+  <color name="splashscreen_background">#030A1A</color>
   <color name="activityBackground">#000000</color>
 
   <!-- Dark forms of the launcher icon's plate gradient and top layer. -->

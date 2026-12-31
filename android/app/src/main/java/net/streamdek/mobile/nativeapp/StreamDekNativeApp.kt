@@ -1495,6 +1495,9 @@ private data class AppUiState(
   val pendingSyncServiceCode: DeviceCodeInfo? = null,
   val pinPromptProfileId: String? = null,
   val pinPromptProfileName: String? = null,
+  val pinPromptError: String? = null,
+  val downloadStartedNotice: Boolean = false,
+  val openDownloadsRequest: Boolean = false,
   val playerSession: PlayerSession? = null,
   val pendingEndRecommendation: MediaItem? = null,
   /** Artwork and metadata shown by the player while the selected source is still resolving. */
@@ -2295,12 +2298,25 @@ private class AppSettingsStore(
       device.edit().putString("__settings_legacy_account_owner_v1", it).commit()
     }
     account = DurableSettingsPreferences(openPreferences("streamdek_settings_account_" + accountKey.hashCode().toUInt().toString(16)), accountSettingKeys, diagnostic)
+    val isExistingInstall = device.contains("__settings_account_migrated_v1") ||
+      device.all.keys.any { !it.startsWith("__") } ||
+      account.all.keys.any { !it.startsWith("__") }
     // Only the first owner inherits the old installation cache. A different account must restore
     // its own cloud choices, and must never upload the departing account's values.
     if (!device.contains("__settings_account_migrated_v1")) {
       val editor = account.edit()
       device.all.filterKeys { it in accountSettingKeys }.forEach { (key, value) -> editor.putSetting(key, value) }
       if (editor.commit()) device.edit().putBoolean("__settings_account_migrated_v1", true).commit()
+    }
+    // v2.3.1 changed fresh-install defaults to Amber + StreamDek Sans. Existing installs keep
+    // Monochrome + System unless the user already chose another theme or font.
+    if (!account.contains("__account_defaults_v1_pinned")) {
+      val editor = account.edit()
+      if (isExistingInstall) {
+        if (!account.contains("theme_preset")) editor.putString("theme_preset", AppThemePreset.Monochrome.name)
+        if (!account.contains(APP_FONT_PREFERENCE)) editor.putString(APP_FONT_PREFERENCE, AppFont.System.key)
+      }
+      editor.putBoolean("__account_defaults_v1_pinned", true).commit()
     }
     prefs = RoutedSettingsPreferences(device, account, accountSettingKeys)
     profilePrefs = DurableSettingsPreferences(openPreferences(profileSettingsStorageName(ownerKey)), profileSettingKeys.intersect(SettingsSyncRegistry.syncedKeys), diagnostic)
@@ -4209,6 +4225,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   private val strings: Resources get() = localizedAppContext(getApplication()).resources
 
   private val sessionStore = SessionStore(application.applicationContext)
+  private val pendingAccountChanges = PendingAccountChanges(application.applicationContext)
   private val profileSelectionStore = ProfileSelectionStore(application.applicationContext)
   private val guestProfileStore = GuestProfileStore(application.applicationContext)
   private val watchlistStore = WatchlistStore(application.applicationContext)
@@ -4939,6 +4956,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     watchMediaServers()
     LocalAddonManager.initialize(application.applicationContext)
     M3uPlaylistManager.initialize(application.applicationContext)
+    DebridProblemStore.ensureLoaded(application.applicationContext)
     StreamDekDownloads.initialize(application.applicationContext)
     // Downloads persist across restarts, but nothing read them back until the Downloads page
     // opened and started polling — so Settings reported "0 downloads" on every cold start until
@@ -4978,6 +4996,12 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   }
 
   fun clearTransientMessage() { uiState = uiState.copy(errorMessage = null, infoMessage = null) }
+
+  fun clearDownloadStartedNotice() { uiState = uiState.copy(downloadStartedNotice = false) }
+
+  fun requestOpenDownloads() { uiState = uiState.copy(openDownloadsRequest = true) }
+
+  fun consumeOpenDownloadsRequest() { uiState = uiState.copy(openDownloadsRequest = false) }
 
   fun clearPlaybackNotice() { uiState = uiState.copy(playbackNotice = null) }
 
@@ -8629,22 +8653,41 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         )
         InAppLogger.debug("Streams/Debrid", "resolving $infoHash on device via ${deviceDebrid.providerNames} with ${streamTrackers(playbackStream.sources).size} tracker(s)")
         val resolution = deviceDebrid.resolve(infoHash, magnet, playbackStream.filename)
-        // Said out loud rather than swallowed: a service refusing a source for its own reasons — a
-        // dead subscription, a torrent limit, content it will not touch — is something the viewer
-        // can act on, and it used to be visible only if every other route failed too.
-        debridRejectionNotice(resolution.failures)?.let { notice ->
-          uiState = uiState.copy(playbackNotice = notice)
+        val appContext = getApplication<Application>().applicationContext
+        val accountAlert = resolution.failures.firstNotNullOfOrNull { failure ->
+          if (failure.code == DebridFailureCode.NotConfigured || failure.code == DebridFailureCode.Downloading) {
+            null
+          } else {
+            val problem = classifyDebridAccountProblem(failure.message)
+            if (problem != null) {
+              DebridProblemStore.recordAccountProblem(appContext, failure.provider, problem)
+              val label = debridProviderLabel(failure.provider)
+              if (problem == DebridAccountProblem.SubscriptionEnded) {
+                strings.getString(R.string.debrid_subscription_ended, label)
+              } else {
+                strings.getString(R.string.debrid_sign_in_again, label)
+              }
+            } else null
+          }
+        }
+        if (accountAlert != null) {
+          uiState = uiState.copy(playbackNotice = accountAlert)
         }
         resolution.stream?.link?.url?.takeIf { it.isNotBlank() }?.let { resolvedUrl ->
+          DebridProblemStore.clearSource(infoHash)
+          resolution.stream?.provider?.let { DebridProblemStore.clearAccountProblem(appContext, it) }
           return@runCatching ResolvedPlayback(resolvedUrl, playbackStream)
         }
-        // "Downloading" outranks whatever else went wrong: if any provider took the magnet, the
-        // useful thing to say is that it is on its way, not that some other service errored first.
+        // "Downloading" outranks whatever else went wrong: mark the row quietly instead of nagging.
         val downloading = resolution.failures.firstOrNull { it.code == DebridFailureCode.Downloading }
         if (downloading != null) {
-          debridDownloading = DebridDownloadingException(downloading.message)
+          DebridProblemStore.markSource(infoHash, DebridSourceMark.Preparing)
+          debridDownloading = DebridDownloadingException(strings.getString(R.string.sources_preparing))
           lastFailure = debridDownloading
         } else {
+          if (resolution.failures.any { it.code != DebridFailureCode.NotConfigured }) {
+            DebridProblemStore.markSource(infoHash, DebridSourceMark.NotAvailable)
+          }
           resolution.failures.firstOrNull()?.let { lastFailure = IllegalStateException(it.message) }
         }
       } else if (session != null && uiState.serverSideStreamsEnabled) {
@@ -9359,11 +9402,11 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       return
     }
     if (profile.hasPinSet && (uiState.showProfilePicker || profile.id != uiState.activeProfileId)) {
-      uiState = uiState.copy(pinPromptProfileId = profile.id, pinPromptProfileName = profile.name)
+      uiState = uiState.copy(pinPromptProfileId = profile.id, pinPromptProfileName = profile.name, pinPromptError = null)
       return
     }
     profileSelectionStore.save(session.user.uid, profileId)
-    uiState = uiState.copy(activeProfileId = profileId, showProfilePicker = false, pinPromptProfileId = null, pinPromptProfileName = null, availableStreams = emptyList(), profileTransitioning = true)
+    uiState = uiState.copy(activeProfileId = profileId, showProfilePicker = false, pinPromptProfileId = null, pinPromptProfileName = null, pinPromptError = null, availableStreams = emptyList(), profileTransitioning = true)
     refreshProfileScopedData()
     loadHome(force = true)
   }
@@ -9372,7 +9415,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     val session = uiState.session ?: return
     val profileId = uiState.pinPromptProfileId ?: return
     launchWork(
-      onStart = { uiState = uiState.copy(profilesLoading = true, errorMessage = null) },
+      onStart = { uiState = uiState.copy(profilesLoading = true, errorMessage = null, pinPromptError = null) },
       block = { apiClient.verifyProfilePin(session, profileId, pin) },
       onSuccess = pin@ { valid ->
         if (valid) {
@@ -9383,17 +9426,17 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
             return@pin
           }
           profileSelectionStore.save(session.user.uid, profileId)
-          uiState = uiState.copy(profilesLoading = false, activeProfileId = profileId, showProfilePicker = false, pinPromptProfileId = null, pinPromptProfileName = null, profileTransitioning = true)
+          uiState = uiState.copy(profilesLoading = false, activeProfileId = profileId, showProfilePicker = false, pinPromptProfileId = null, pinPromptProfileName = null, pinPromptError = null, profileTransitioning = true)
           refreshProfileScopedData()
           loadHome(force = true)
-        } else uiState = uiState.copy(profilesLoading = false, errorMessage = strings.getString(R.string.error_incorrect_pin))
+        } else uiState = uiState.copy(profilesLoading = false, pinPromptError = strings.getString(R.string.error_incorrect_pin))
       },
-      onFailure = { message -> uiState = uiState.copy(profilesLoading = false, errorMessage = message) },
+      onFailure = { message -> uiState = uiState.copy(profilesLoading = false, pinPromptError = message) },
     )
   }
 
   fun finishProfileTransition() { uiState = uiState.copy(profileTransitioning = false) }
-  fun cancelProfilePinPrompt() { uiState = uiState.copy(pinPromptProfileId = null, pinPromptProfileName = null) }
+  fun cancelProfilePinPrompt() { uiState = uiState.copy(pinPromptProfileId = null, pinPromptProfileName = null, pinPromptError = null) }
   fun dismissProfilePicker() { uiState = uiState.copy(showProfilePicker = false) }
 
   fun showProfilePicker() {
@@ -9646,10 +9689,11 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   private fun withAddonChanged(addonId: String, change: (InstalledAddon) -> InstalledAddon?): List<InstalledAddon> =
     uiState.addons.mapNotNull { if (it.id == addonId) change(it) else it }.mapIndexed { index, addon -> addon.copy(position = index) }
 
-  fun installAddon(url: String) {
+  fun installAddon(url: String, onComplete: (Boolean) -> Unit = {}) {
     val manifestUrl = normalizeAddonManifestUrl(url)
     if (manifestUrl == null) {
       uiState = uiState.copy(errorMessage = strings.getString(R.string.error_invalid_manifest_url))
+      onComplete(false)
       return
     }
     // A manifest hosted on localhost/LAN can only ever be fetched by this device — the regular
@@ -9661,7 +9705,12 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         block = { LocalAddonManager.install(manifestUrl) },
         onSuccess = {
           uiState = uiState.copy(infoMessage = routineNotice(strings.getString(R.string.notice_addon_installed_network)))
+          onComplete(true)
           refreshAddons()
+        },
+        onFailure = { message ->
+          uiState = uiState.copy(addonsLoading = false, errorMessage = message)
+          onComplete(false)
         },
       )
       return
@@ -9671,7 +9720,12 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
       block = { apiClient.installAddon(uiState.session, manifestUrl, uiState.activeProfileId) },
       onSuccess = {
         uiState = uiState.copy(infoMessage = routineNotice(strings.getString(R.string.notice_addon_installed)))
+        onComplete(true)
         refreshAddons()
+      },
+      onFailure = { message ->
+        uiState = uiState.copy(addonsLoading = false, errorMessage = message)
+        onComplete(false)
       },
     )
   }
@@ -10262,14 +10316,27 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     uiState = uiState.copy(downloads = StreamDekDownloads.currentDownloadEntries())
   }
 
-  /** Only streams playable through Media3 with a plain HTTP(S) URL can be downloaded - no
-   * torrent-only (`infoHash`) streams, and never live channels (there's no finite file). A media
-   * server's source downloads through [downloadStream]'s server branch, which fetches the
-   * original file with the server's own credentials. */
-  fun isDownloadEligible(stream: AddonStream, isLive: Boolean): Boolean =
-    uiState.downloadsEnabled && !isLive &&
-      stream.infoHash.isNullOrBlank() && !stream.url.isNullOrBlank() &&
+  private fun hasConnectedDownloadDebrid(): Boolean =
+    deviceDebrid() != null || (uiState.session != null && uiState.debridAccounts.any { it.enabled && !it.cloudOnly })
+
+  private fun debridDownloadIdFor(infoHash: String, episode: EpisodeItem?): String {
+    val normalized = infoHash.trim().lowercase(java.util.Locale.ROOT)
+    val suffix = if (episode != null) ":s${episode.seasonNumber}e${episode.episodeNumber}" else ""
+    return "dl:bt:$normalized$suffix"
+  }
+
+  /**
+   * Streams playable via HTTP(S) can always be downloaded (except live channels), and v2.3.1 also
+   * lets add-on/plugin torrent results download strictly through a connected premium debrid
+   * service — never peer-to-peer.
+   */
+  fun isDownloadEligible(stream: AddonStream, isLive: Boolean): Boolean {
+    if (!uiState.downloadsEnabled || isLive) return false
+    val directHttp = !stream.url.isNullOrBlank() &&
       (stream.url.startsWith("http://", ignoreCase = true) || stream.url.startsWith("https://", ignoreCase = true))
+    if (directHttp) return true
+    return !stream.infoHash.isNullOrBlank() && hasConnectedDownloadDebrid()
+  }
 
   fun downloadStream(stream: AddonStream, title: String) {
     if (!isDownloadEligible(stream, isLive = false)) return
@@ -10280,34 +10347,91 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     viewModelScope.launch {
       val detail = uiState.detail
       val episode = uiState.selectedEpisode
-      val resolvedStream = runCatching {
-        if (detail != null) refreshStreamForPlayback(stream, detail, episode) else stream
-      }.getOrDefault(stream)
-      val url = resolvedStream.url ?: return@launch
-      val id = downloadIdFor(resolvedStream)
+      val rawHash = stream.infoHash?.takeIf { it.isNotBlank() }
+      val targetId = if (rawHash != null) debridDownloadIdFor(rawHash, episode) else downloadIdFor(stream)
+      if (StreamDekDownloads.getDownload(targetId) != null) {
+        uiState = uiState.copy(infoMessage = strings.getString(R.string.download_already_there))
+        return@launch
+      }
+      val resolvedStream: AddonStream
+      val url: String
+      if (rawHash != null && (stream.url.isNullOrBlank() || !stream.url.startsWith("http", ignoreCase = true))) {
+        val device = deviceDebrid()
+        val session = uiState.session
+        val maxSizeBytes = uiState.maxFileSizeGb.takeIf { it > 0 }?.toLong()?.times(1024L * 1024L * 1024L)
+        val magnet = buildPeerMagnet(stream, rawHash)
+        var resolvedUrl: String? = null
+        var preparing = false
+        if (device != null) {
+          val resolution = runCatching { device.resolve(rawHash, magnet, stream.filename) }.getOrNull()
+          resolvedUrl = resolution?.stream?.link?.url?.takeIf { it.isNotBlank() }
+          if (resolvedUrl == null && resolution != null) {
+            preparing = resolution.failures.any { it.code == DebridFailureCode.Downloading }
+            if (preparing) {
+              DebridProblemStore.markSource(rawHash, DebridSourceMark.Preparing)
+            } else if (resolution.failures.any { it.code != DebridFailureCode.NotConfigured }) {
+              DebridProblemStore.markSource(rawHash, DebridSourceMark.NotAvailable)
+            }
+          }
+        }
+        if (resolvedUrl == null && !preparing && session != null && uiState.serverSideStreamsEnabled) {
+          val serverResult = apiClient.resolveStream(session, stream, maxSizeBytes)
+          resolvedUrl = serverResult.getOrNull()?.url?.takeIf { it.isNotBlank() }
+          if (resolvedUrl == null && serverResult.exceptionOrNull() is DebridDownloadingException) {
+            preparing = true
+            DebridProblemStore.markSource(rawHash, DebridSourceMark.Preparing)
+          }
+        }
+        if (resolvedUrl == null) {
+          val errRes = if (preparing) R.string.sources_preparing else R.string.download_source_unavailable
+          uiState = uiState.copy(infoMessage = strings.getString(errRes))
+          return@launch
+        }
+        DebridProblemStore.clearSource(rawHash)
+        resolvedStream = stream.copy(url = resolvedUrl)
+        url = resolvedUrl
+      } else {
+        resolvedStream = runCatching {
+          if (detail != null) refreshStreamForPlayback(stream, detail, episode) else stream
+        }.getOrDefault(stream)
+        url = resolvedStream.url ?: run {
+          uiState = uiState.copy(infoMessage = strings.getString(R.string.download_could_not_start))
+          return@launch
+        }
+      }
+      val id = if (rawHash != null) targetId else downloadIdFor(resolvedStream)
+      if (StreamDekDownloads.getDownload(id) != null) {
+        uiState = uiState.copy(infoMessage = strings.getString(R.string.download_already_there))
+        return@launch
+      }
       val hint = listOfNotNull(resolvedStream.name, resolvedStream.title, resolvedStream.description, resolvedStream.filename).joinToString(" ")
       val mime = StreamDekDownloads.inferMimeType(url, hint)
-      StreamDekDownloads.startDownload(
-        id = id,
-        url = url,
-        media = DownloadMedia(
-          mediaId = detail?.id.orEmpty(),
-          mediaType = detail?.type ?: "movie",
-          title = detail?.title?.takeIf { it.isNotBlank() } ?: title,
-          year = detail?.year,
-          poster = detail?.poster,
-          backdrop = detail?.backdrop,
-          titleLogo = detail?.titleLogo,
-          seasonNumber = episode?.seasonNumber,
-          episodeNumber = episode?.episodeNumber,
-          episodeTitle = episode?.name,
-          runtimeMinutes = episode?.runtime ?: detail?.runtimeMinutes,
-        ),
-        mimeType = mime,
-        headers = resolvedStream.requestHeaders,
-      )
-      val notice = runCatching { strings.getString(R.string.notice_downloading_title, title) }.getOrDefault("Downloading $title")
-      uiState = uiState.copy(infoMessage = notice)
+      val started = runCatching {
+        StreamDekDownloads.startDownload(
+          id = id,
+          url = url,
+          media = DownloadMedia(
+            mediaId = detail?.id.orEmpty(),
+            mediaType = detail?.type ?: "movie",
+            title = detail?.title?.takeIf { it.isNotBlank() } ?: title,
+            year = detail?.year,
+            poster = detail?.poster,
+            backdrop = detail?.backdrop,
+            titleLogo = detail?.titleLogo,
+            seasonNumber = episode?.seasonNumber,
+            episodeNumber = episode?.episodeNumber,
+            episodeTitle = episode?.name,
+            runtimeMinutes = episode?.runtime ?: detail?.runtimeMinutes,
+          ),
+          mimeType = mime,
+          headers = resolvedStream.requestHeaders,
+        )
+      }.isSuccess
+      if (started) {
+        uiState = uiState.copy(downloadStartedNotice = true)
+      } else {
+        uiState = uiState.copy(errorMessage = strings.getString(R.string.download_could_not_start))
+      }
       refreshDownloads()
     }
   }
@@ -10340,6 +10464,10 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         return@launch
       }
       val id = serverDownloadIdFor(ref, episode)
+      if (StreamDekDownloads.getDownload(id) != null) {
+        uiState = uiState.copy(infoMessage = strings.getString(R.string.download_already_there))
+        return@launch
+      }
       // The vault copy is what a later re-resolve reads; the request itself already carries the
       // headers, so a vault failure only loses that future, never the download.
       runCatching {
@@ -10373,8 +10501,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         serverDownload = true,
         downloadOwner = uiState.activeProfileId,
       )
-      val notice = runCatching { strings.getString(R.string.notice_downloading_title, title) }.getOrDefault("Downloading $title")
-      uiState = uiState.copy(infoMessage = notice)
+      uiState = uiState.copy(downloadStartedNotice = true)
       refreshDownloads()
     }
   }
@@ -12492,6 +12619,7 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         onStart = {},
         block = { apiClient.syncWatchlist(session, profileId, item, remove) },
         onSuccess = {
+          pendingAccountChanges.remove(PendingAccountChanges.watchlistKey(item.type, item.id))
           if (mutationGeneration != watchlistMutationGeneration) return@launchWork
           refreshTraktData()
           // The fan-out runs only once Trakt has the change: fanning out first and then
@@ -12501,12 +12629,28 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
         },
         onFailure = { message ->
           if (mutationGeneration != watchlistMutationGeneration) return@launchWork
-          watchlistStore.save(ownerKey, previousLocal)
-          uiState = uiState.copy(
-            traktWatchlist = previousTrakt,
-            mergedWatchlist = previousMerged,
-            errorMessage = strings.getString(R.string.error_watchlist_not_updated, message),
-          )
+          if (isConnectivityError(message) || isServerOutageError(message)) {
+            // Keep the change on this device and replay it once the connection returns.
+            pendingAccountChanges.enqueue(
+              PendingAccountChanges.watchlistKey(item.type, item.id),
+              PendingAccountChanges.KIND_WATCHLIST_SET,
+              JSONObject()
+                .put("id", item.id)
+                .put("type", item.type)
+                .put("title", item.title)
+                .put("year", item.year ?: JSONObject.NULL)
+                .put("poster", item.poster ?: JSONObject.NULL)
+                .put("backdrop", item.backdrop ?: JSONObject.NULL)
+                .put("remove", remove),
+            )
+          } else {
+            watchlistStore.save(ownerKey, previousLocal)
+            uiState = uiState.copy(
+              traktWatchlist = previousTrakt,
+              mergedWatchlist = previousMerged,
+              errorMessage = strings.getString(R.string.notice_did_not_save),
+            )
+          }
         },
       )
     } else {
@@ -12829,21 +12973,93 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
     fanOutWatchlistToSyncServices(item, remove = true)
     if (session != null && profileId != null && uiState.traktStatus.connected) {
       viewModelScope.launch {
-        apiClient.syncWatchlist(session, profileId, item, remove = true)
-        if (item.type == "movie") {
-          apiClient.fetchDetails(item.type, item.id, item.title, item.year)
-            .onSuccess { detail -> apiClient.syncWatchedMovie(session, profileId, detail) }
-        } else if (seasonNumber != null && episodeNumber != null) {
-          apiClient.fetchDetails("tv", item.id, item.title, item.year).onSuccess { detail ->
-            apiClient.fetchSeason(detail.id, seasonNumber).onSuccess { episodes ->
-              episodes.firstOrNull { it.episodeNumber == episodeNumber }?.let { episode ->
-                apiClient.syncWatchedEpisode(session, profileId, detail, episode, true)
+        val synced = runCatching {
+          apiClient.syncWatchlist(session, profileId, item, remove = true)
+          if (item.type == "movie") {
+            apiClient.fetchDetails(item.type, item.id, item.title, item.year)
+              .onSuccess { detail -> apiClient.syncWatchedMovie(session, profileId, detail) }
+          } else if (seasonNumber != null && episodeNumber != null) {
+            apiClient.fetchDetails("tv", item.id, item.title, item.year).onSuccess { detail ->
+              apiClient.fetchSeason(detail.id, seasonNumber).onSuccess { episodes ->
+                episodes.firstOrNull { it.episodeNumber == episodeNumber }?.let { episode ->
+                  apiClient.syncWatchedEpisode(session, profileId, detail, episode, true)
+                }
               }
             }
           }
+        }.onFailure { err ->
+          if (isConnectivityError(err.message) || isServerOutageError(err.message)) {
+            pendingAccountChanges.enqueue(
+              PendingAccountChanges.watchedKey(item.type, item.id),
+              PendingAccountChanges.KIND_WATCHED_MARK,
+              JSONObject()
+                .put("id", item.id)
+                .put("type", item.type)
+                .put("title", item.title)
+                .put("year", item.year ?: JSONObject.NULL)
+                .put("seasonNumber", seasonNumber ?: JSONObject.NULL)
+                .put("episodeNumber", episodeNumber ?: JSONObject.NULL),
+            )
+          }
+        }.isSuccess
+        if (synced) {
+          pendingAccountChanges.remove(PendingAccountChanges.watchedKey(item.type, item.id))
+          refreshTraktData()
         }
-        refreshTraktData()
       }
+    }
+  }
+
+  fun flushPendingAccountChanges() {
+    val session = uiState.session ?: return
+    val profileId = uiState.activeProfileId ?: return
+    val queued = pendingAccountChanges.all()
+    if (queued.isEmpty() || !uiState.traktStatus.connected) return
+    viewModelScope.launch {
+      queued.forEach { entry ->
+        val obj = runCatching { JSONObject(entry.payloadJson) }.getOrNull() ?: run {
+          pendingAccountChanges.remove(entry.key)
+          return@forEach
+        }
+        val ok = runCatching {
+          when (entry.kind) {
+            PendingAccountChanges.KIND_WATCHLIST_SET -> {
+              val item = MediaItem(
+                id = obj.optString("id"),
+                type = obj.optString("type", "movie"),
+                title = obj.optString("title"),
+                year = obj.optString("year").takeIf { it.isNotBlank() && it != "null" },
+                poster = obj.optString("poster").takeIf { it.isNotBlank() && it != "null" },
+                backdrop = obj.optString("backdrop").takeIf { it.isNotBlank() && it != "null" },
+                rating = null,
+                description = "",
+              )
+              apiClient.syncWatchlist(session, profileId, item, obj.optBoolean("remove", false)).getOrThrow()
+              fanOutWatchlistToSyncServices(item, obj.optBoolean("remove", false))
+            }
+            PendingAccountChanges.KIND_WATCHED_MARK -> {
+              val id = obj.optString("id")
+              val type = obj.optString("type", "movie")
+              val title = obj.optString("title")
+              val year = obj.optString("year").takeIf { it.isNotBlank() && it != "null" }
+              val item = MediaItem(id = id, type = type, title = title, year = year, poster = null, backdrop = null, rating = null, description = "")
+              apiClient.syncWatchlist(session, profileId, item, remove = true)
+              if (type == "movie") {
+                val detail = apiClient.fetchDetails(type, id, title, year).getOrThrow()
+                apiClient.syncWatchedMovie(session, profileId, detail).getOrThrow()
+              } else if (obj.has("seasonNumber") && !obj.isNull("seasonNumber") && obj.has("episodeNumber") && !obj.isNull("episodeNumber")) {
+                val detail = apiClient.fetchDetails("tv", id, title, year).getOrThrow()
+                val s = obj.optInt("seasonNumber")
+                val e = obj.optInt("episodeNumber")
+                val ep = apiClient.fetchSeason(detail.id, s).getOrThrow().firstOrNull { it.episodeNumber == e }
+                if (ep != null) apiClient.syncWatchedEpisode(session, profileId, detail, ep, true).getOrThrow()
+              }
+            }
+          }
+        }.isSuccess
+        if (ok) pendingAccountChanges.remove(entry.key)
+      }
+      refreshTraktData()
     }
   }
 
@@ -16319,6 +16535,8 @@ fun StreamDekNativeApp(
   onTvLinkCodeConsumed: () -> Unit = {},
   pendingDeepLink: StreamDekDeepLink? = null,
   onDeepLinkConsumed: () -> Unit = {},
+  pendingOpenDownloads: Boolean = false,
+  onOpenDownloadsConsumed: () -> Unit = {},
 ) {
   val application = androidx.compose.ui.platform.LocalContext.current.applicationContext as Application
   // The very instance StreamDekNativeAppContent goes on to resolve: viewModel() is keyed on the
@@ -16337,6 +16555,8 @@ fun StreamDekNativeApp(
       onTvLinkCodeConsumed = onTvLinkCodeConsumed,
       pendingDeepLink = pendingDeepLink,
       onDeepLinkConsumed = onDeepLinkConsumed,
+      pendingOpenDownloads = pendingOpenDownloads,
+      onOpenDownloadsConsumed = onOpenDownloadsConsumed,
     )
   }
 }
@@ -16354,12 +16574,15 @@ private fun StreamDekNativeAppContent(
   onTvLinkCodeConsumed: () -> Unit = {},
   pendingDeepLink: StreamDekDeepLink? = null,
   onDeepLinkConsumed: () -> Unit = {},
+  pendingOpenDownloads: Boolean = false,
+  onOpenDownloadsConsumed: () -> Unit = {},
 ) {
   val context = androidx.compose.ui.platform.LocalContext.current.applicationContext as Application
   val viewModel = viewModel<NativeAppViewModel>(factory = NativeAppViewModelFactory(context))
   val uiState = viewModel.uiState
   // A Downloads screen is open while this is non-zero; the ready-to-watch card hides then.
   val downloadsVisibleCount by DownloadReadyBus.visibleCount.collectAsState()
+  val isOnline = rememberIsOnline(onReconnected = viewModel::flushPendingAccountChanges)
   val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
   val requestNotificationPermission = rememberNotificationPermissionRequest()
   LaunchedEffect(uiState.session?.user?.uid, uiState.activeProfileId, uiState.playbackProgressRecords, uiState.localResumeEntries, uiState.watchedEpisodeRevision) {
@@ -16629,7 +16852,7 @@ private fun StreamDekNativeAppContent(
                 }
               }
               else -> rootStateHolder.SaveableStateProvider("main_scene") {
-                MainScene(viewModel, pendingSetupDestination, onSetupDestinationConsumed, pendingAddonManifestUrl, onAddonManifestConsumed, pendingEpisodeNotification, onEpisodeNotificationConsumed, pendingTvLinkCode, onTvLinkCodeConsumed, pendingDeepLink, onDeepLinkConsumed)
+                MainScene(viewModel, pendingSetupDestination, onSetupDestinationConsumed, pendingAddonManifestUrl, onAddonManifestConsumed, pendingEpisodeNotification, onEpisodeNotificationConsumed, pendingTvLinkCode, onTvLinkCodeConsumed, pendingDeepLink, onDeepLinkConsumed, pendingOpenDownloads, onOpenDownloadsConsumed)
               }
           }
           // Sits above the scene rather than inside it so it reads the same over the launch screen,
@@ -16643,13 +16866,28 @@ private fun StreamDekNativeAppContent(
             modifier = Modifier.align(Alignment.TopCenter).widthIn(max = 560.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
+            ConnectionBanner(online = isOnline)
             AppNoticeStack(
               notices = buildList {
                 uiState.playbackNotice?.takeIf { it.isNotBlank() }?.let {
-                  add(AppNotice("playback", "Premium service declined this source", it, AppNoticeTone.Warning, viewModel::clearPlaybackNotice))
+                  add(AppNotice("playback", null, it, AppNoticeTone.Warning, viewModel::clearPlaybackNotice))
                 }
-                uiState.errorMessage?.takeIf { it.isNotBlank() }?.let {
-                  add(AppNotice("error", "Something went wrong", it, AppNoticeTone.Error, viewModel::clearTransientMessage))
+                uiState.errorMessage?.takeIf { it.isNotBlank() }?.let { raw ->
+                  val readable = when {
+                    isConnectivityError(raw) -> context.getString(R.string.connection_dropped_notice)
+                    isServerOutageError(raw) -> context.getString(R.string.connection_server_notice)
+                    else -> raw
+                  }
+                  add(AppNotice("error", null, readable, AppNoticeTone.Error, viewModel::clearTransientMessage))
+                }
+                if (uiState.downloadStartedNotice) {
+                  add(
+                    downloadStartedNotice(
+                      context = context,
+                      onSeeProgress = { viewModel.requestOpenDownloads() },
+                      onDismiss = viewModel::clearDownloadStartedNotice,
+                    ),
+                  )
                 }
                 uiState.infoMessage?.takeIf { it.isNotBlank() }?.let {
                   add(AppNotice("info", null, it, AppNoticeTone.Info, viewModel::clearTransientMessage))
@@ -16667,96 +16905,6 @@ private fun StreamDekNativeAppContent(
     }
    }
    }
-  }
-}
-
-/** What a notice is about, which decides its colour. */
-internal enum class AppNoticeTone { Info, Warning, Error }
-
-/** One transient message: who it is from, what it says, and how to make it go away. */
-internal data class AppNotice(
-  val id: String,
-  val title: String?,
-  val message: String,
-  val tone: AppNoticeTone,
-  val onDismiss: () -> Unit,
-)
-
-/**
- * Every transient message in the app, at the top of the screen.
- *
- * One presentation for all of them. They used to arrive as a snackbar at the bottom, under the
- * navigation bar and the player controls, styled by Material rather than by StreamDek — and the
- * premium-service notice had its own separate look on top. Coming down from the top puts them where
- * the viewer is already looking during playback, and keeps them clear of the controls at the bottom.
- *
- * Stacked rather than queued: a playback attempt can produce a provider refusal and an error at the
- * same moment, and showing them one after the other hides the first behind a wait.
- */
-@Composable
-private fun AppNoticeStack(notices: List<AppNotice>, modifier: Modifier = Modifier) {
-  Column(
-    modifier = modifier.statusBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp).widthIn(max = 560.dp),
-    verticalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    notices.forEach { notice ->
-      key(notice.id) {
-        AppNoticeBanner(notice = notice)
-      }
-    }
-  }
-}
-
-@Composable
-private fun AppNoticeBanner(notice: AppNotice) {
-  // Held so the text does not blank out while the banner is sliding away.
-  var shown by remember { mutableStateOf(notice) }
-  LaunchedEffect(notice.message) { shown = notice }
-  var visible by remember { mutableStateOf(false) }
-  LaunchedEffect(Unit) { visible = true }
-  AnimatedVisibility(
-    visible = visible,
-    enter = fadeIn() + slideInVertically { -it },
-    exit = fadeOut() + slideOutVertically { -it },
-  ) {
-    val container = when (shown.tone) {
-      AppNoticeTone.Error -> MaterialTheme.colorScheme.errorContainer
-      AppNoticeTone.Warning -> MaterialTheme.colorScheme.errorContainer
-      AppNoticeTone.Info -> MaterialTheme.colorScheme.surfaceVariant
-    }
-    val content = when (shown.tone) {
-      AppNoticeTone.Error, AppNoticeTone.Warning -> MaterialTheme.colorScheme.onErrorContainer
-      AppNoticeTone.Info -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    Surface(
-      modifier = Modifier.fillMaxWidth(),
-      shape = StreamDekRadius.cardShape,
-      color = container,
-      contentColor = content,
-      tonalElevation = 6.dp,
-      shadowElevation = 10.dp,
-    ) {
-      Row(
-        modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        Icon(
-          if (shown.tone == AppNoticeTone.Info) Icons.Rounded.Info else Icons.Rounded.Warning,
-          contentDescription = null,
-          modifier = Modifier.size(20.dp),
-        )
-        Column(modifier = Modifier.weight(1f)) {
-          shown.title?.let {
-            Text(it, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Black)
-          }
-          Text(shown.message, style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
-        }
-        IconButton(onClick = notice.onDismiss) {
-          Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_dismiss), modifier = Modifier.size(20.dp))
-        }
-      }
-    }
   }
 }
 
@@ -17650,6 +17798,8 @@ private fun MainScene(
   onTvLinkCodeConsumed: () -> Unit = {},
   pendingDeepLink: StreamDekDeepLink? = null,
   onDeepLinkConsumed: () -> Unit = {},
+  pendingOpenDownloads: Boolean = false,
+  onOpenDownloadsConsumed: () -> Unit = {},
 ) {
   val launchContext = androidx.compose.ui.platform.LocalContext.current
   val uiState = viewModel.uiState
@@ -17872,6 +18022,20 @@ private fun MainScene(
     val destination = pendingSetupDestination ?: return@LaunchedEffect
     setupDestination = destination
     onSetupDestinationConsumed()
+  }
+
+  LaunchedEffect(pendingOpenDownloads, uiState.openDownloadsRequest, showAuth, requireGuestProfile, showProfilePicker, uiState.profileTransitioning) {
+    val wantsDownloads = pendingOpenDownloads || uiState.openDownloadsRequest
+    if (!wantsDownloads || showAuth || requireGuestProfile || showProfilePicker || uiState.profileTransitioning) return@LaunchedEffect
+    openDetail = null
+    viewModel.setBrowseRow(null)
+    viewModel.setNetworkBrowseItem(null)
+    viewModel.setMediaHubOpen(false)
+    if (selectedTab != MainTab.Settings) previousTab = selectedTab
+    selectedTab = MainTab.Settings
+    setSettingsRoute(SettingsRoute.Downloads)
+    if (pendingOpenDownloads) onOpenDownloadsConsumed()
+    if (uiState.openDownloadsRequest) viewModel.consumeOpenDownloadsRequest()
   }
 
   // A television's QR code, opened by the phone's camera or any link to /link-tv. Held here until
@@ -24581,9 +24745,11 @@ private fun LibraryTabScreen(viewModel: NativeAppViewModel) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
               OutlinedTextField(value = addonUrl, onValueChange = { addonUrl = it }, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.addon_link_label)) }, singleLine = true)
               Button(onClick = {
-                if (addonUrl.isNotBlank()) {
-                  viewModel.installAddon(addonUrl.trim())
-                  addonUrl = ""
+                val trimmed = addonUrl.trim()
+                if (trimmed.isNotEmpty()) {
+                  viewModel.installAddon(trimmed) { ok ->
+                    if (ok) addonUrl = ""
+                  }
                 }
               }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.addon_install)) }
             }
@@ -25399,7 +25565,7 @@ private fun SettingsTab(
   val onRefreshHome = { playerSettingsViewModel.loadHome(force = true) }
   val onRefreshAddons = playerSettingsViewModel::refreshAddons
   val onRefreshPlugins = { playerSettingsViewModel.refreshProfilePlugins(manual = true) }
-  val onInstallAddon = playerSettingsViewModel::installAddon
+  val onInstallAddon: (String, (Boolean) -> Unit) -> Unit = playerSettingsViewModel::installAddon
   val onToggleAddon = playerSettingsViewModel::toggleAddon
   val onUninstallAddon = playerSettingsViewModel::uninstallAddon
   val onMoveAddon = playerSettingsViewModel::moveAddon
@@ -25544,6 +25710,7 @@ private fun SettingsTab(
         fullScreenProfilePin = ""
         onCancelProfilePin()
       },
+      errorMessage = uiState.pinPromptError,
     )
     return
   }
@@ -25769,19 +25936,6 @@ private fun SettingsTab(
           item {
             SettingsSection(stringResource(R.string.settings_m_motion)) {
               AnimationSpeedRow(selected = uiState.animationSpeed, onSelected = onAnimationSpeedChange)
-            }
-          }
-          item {
-            SettingsSection(stringResource(R.string.settings_section_notifications)) {
-              // Straight to the view model, like the rows above: SettingsTab's own call is at the JVM's
-              // method-size limit.
-              SettingsSwitchRow(
-                "APP", Color(0xFF0EA5E9),
-                stringResource(R.string.settings_in_app_action_notifications),
-                stringResource(R.string.settings_in_app_action_notifications_description),
-                uiState.inAppActionNotifications,
-                playerSettingsViewModel::setInAppActionNotifications,
-              )
             }
           }
           item {
@@ -26745,6 +26899,7 @@ private fun ProfilesSettingsSummary(
         }
       },
       onBack = { pin = ""; onCancelProfilePin() },
+      errorMessage = uiState.pinPromptError,
     )
     return
   }
@@ -31203,7 +31358,7 @@ private fun DownloadsSettingsSummary(
 }
 
 @Composable
-private fun AddonsSettingsSummary(uiState: AppUiState, onRefreshAddons: () -> Unit, onInstallAddon: (String) -> Unit, onToggleAddon: (InstalledAddon, Boolean) -> Unit, onToggleAddonFavourite: (InstalledAddon) -> Unit, onUninstallAddon: (String) -> Unit, onMoveAddon: (String, Int) -> Unit, dragScrollBy: suspend (Float) -> Float = { 0f }, highlightedAddonIds: Set<String> = emptySet(), onHighlightShown: () -> Unit = {}) {
+private fun AddonsSettingsSummary(uiState: AppUiState, onRefreshAddons: () -> Unit, onInstallAddon: (String, (Boolean) -> Unit) -> Unit, onToggleAddon: (InstalledAddon, Boolean) -> Unit, onToggleAddonFavourite: (InstalledAddon) -> Unit, onUninstallAddon: (String) -> Unit, onMoveAddon: (String, Int) -> Unit, dragScrollBy: suspend (Float) -> Float = { 0f }, highlightedAddonIds: Set<String> = emptySet(), onHighlightShown: () -> Unit = {}) {
   var addonUrl by rememberSaveable { mutableStateOf("") }
   var showAddField by rememberSaveable { mutableStateOf(false) }
   val addons = uiState.addons.sortedWith(compareByDescending<InstalledAddon> { it.favourite }.thenBy { it.position })
@@ -31276,7 +31431,14 @@ private fun AddonsSettingsSummary(uiState: AppUiState, onRefreshAddons: () -> Un
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = { showAddField = false; addonUrl = "" }) { Text(stringResource(R.string.action_cancel)) }
             Button(onClick = {
-              addonUrl.trim().takeIf { it.isNotEmpty() }?.let { onInstallAddon(it); addonUrl = ""; showAddField = false }
+              addonUrl.trim().takeIf { it.isNotEmpty() }?.let { trimmed ->
+                onInstallAddon(trimmed) { ok ->
+                  if (ok) {
+                    addonUrl = ""
+                    showAddField = false
+                  }
+                }
+              }
             }, enabled = addonUrl.isNotBlank() && !uiState.addonsLoading, shape = StreamDekRadius.thumbShape) {
               Text(if (uiState.addonsLoading) stringResource(R.string.action_adding) else stringResource(R.string.action_add))
             }
@@ -35136,6 +35298,30 @@ private fun StreamDekDetailActions(
           }
         }
       }
+      if (!shareUrl.isNullOrBlank()) {
+        val doShare: () -> Unit = {
+          val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, shareTitle.orEmpty())
+            putExtra(
+              Intent.EXTRA_TEXT,
+              listOfNotNull(shareTitle?.takeIf { it.isNotBlank() }, shareUrl).joinToString("\n"),
+            )
+          }
+          runCatching {
+            shareContext.startActivity(Intent.createChooser(send, shareContext.getString(R.string.action_share)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+          }
+        }
+        DetailRoundButton(
+          onClick = doShare,
+          lightMode = lightMode,
+          primaryContainer = primaryContainer,
+          primaryContent = primaryContent,
+          foreground = foreground,
+        ) {
+          Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.action_share), modifier = Modifier.size(20.dp))
+        }
+      }
     }
     val iconButtonCount = (if (showMediaActions) 1 else 0) + (if (showFavouriteAction) 1 else 0) + (if (showWatchedAction) 1 else 0)
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -35186,21 +35372,6 @@ private fun StreamDekDetailActions(
             Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(19.dp))
           }
         }
-        if (!shareUrl.isNullOrBlank()) {
-          DetailIconOnlyPill(stringResource(R.string.action_share), false, {
-            val send = Intent(Intent.ACTION_SEND).apply {
-              type = "text/plain"
-              putExtra(Intent.EXTRA_SUBJECT, shareTitle.orEmpty())
-              putExtra(
-                Intent.EXTRA_TEXT,
-                listOfNotNull(shareTitle?.takeIf { it.isNotBlank() }, shareUrl).joinToString("\n"),
-              )
-            }
-            runCatching {
-              shareContext.startActivity(Intent.createChooser(send, shareContext.getString(R.string.action_share)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }
-          }) { Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(19.dp)) }
-        }
         if (showWatchedAction) {
           DetailIconOnlyPill(if (watched) "Watched" else "Seen", watched, onToggleWatched) {
             Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = if (watched) Color(0xFF22C55E) else LocalContentColor.current, modifier = Modifier.size(19.dp))
@@ -35228,6 +35399,43 @@ private fun StreamDekDetailActions(
 private object DetailTone {
   const val rest = 0.08f
   const val selected = 0.16f
+}
+
+@Composable
+private fun DetailRoundButton(
+  onClick: () -> Unit,
+  lightMode: Boolean,
+  primaryContainer: Color,
+  primaryContent: Color,
+  foreground: Color,
+  enabled: Boolean = true,
+  icon: @Composable () -> Unit,
+) {
+  if (lightMode) {
+    Button(
+      onClick = onClick,
+      enabled = enabled,
+      modifier = Modifier.size(50.dp),
+      shape = StreamDekRadius.pill,
+      colors = ButtonDefaults.buttonColors(containerColor = primaryContainer, contentColor = primaryContent),
+      elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp),
+      contentPadding = PaddingValues(0.dp),
+    ) { icon() }
+  } else {
+    OutlinedButton(
+      onClick = onClick,
+      enabled = enabled,
+      modifier = Modifier.size(50.dp),
+      shape = StreamDekRadius.pill,
+      border = null,
+      colors = ButtonDefaults.outlinedButtonColors(
+        containerColor = foreground.copy(alpha = DetailTone.rest),
+        contentColor = foreground,
+        disabledContentColor = foreground.copy(alpha = 0.34f),
+      ),
+      contentPadding = PaddingValues(0.dp),
+    ) { icon() }
+  }
 }
 
 /**
@@ -36100,6 +36308,7 @@ private fun StreamResultCard(
     stream.source?.takeIf { it.isNotBlank() },
   ).distinct().joinToString(" • ")
   val readyProvider = stream.cachedBy.firstOrNull()
+  val sourceMark = DebridProblemStore.sourceMark(stream.infoHash)
   val secondaryText = listOf(stream.title, stream.description, stream.filename)
     .firstNotNullOfOrNull { candidate -> streamSingleLine(candidate)?.takeIf { it != primaryText } }
   // Whether this is the row the app is currently turning into a playback URL. Marked with a ring
@@ -36118,7 +36327,7 @@ private fun StreamResultCard(
   // and either may be absent -- so the corner is measured and the header lines beside it give up
   // exactly that much room. This replaces a fixed 174dp reserve that only fitted the ready pill.
   val sizeText = remember(stream, uiState.showSizeBadges) { if (uiState.showSizeBadges) streamSizeLabel(stream) else null }
-  val hasCornerBadges = sizeText != null || readyProvider != null || isCurrentPlaybackStream
+  val hasCornerBadges = sizeText != null || readyProvider != null || sourceMark != null || isCurrentPlaybackStream
   var cornerWidthPx by remember { mutableIntStateOf(0) }
   val cornerReserve = if (hasCornerBadges) with(LocalDensity.current) { cornerWidthPx.toDp() } + 10.dp else 0.dp
   Card(
@@ -36372,6 +36581,26 @@ private fun StreamResultCard(
                 color = MaterialTheme.colorScheme.surface,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Black,
+                maxLines = 1,
+              )
+            }
+          }
+          if (readyProvider == null && sourceMark != null) {
+            val markBg = if (sourceMark == DebridSourceMark.Preparing) Color(0xFFD97706) else streamForeground.copy(alpha = 0.16f)
+            val markFg = if (sourceMark == DebridSourceMark.Preparing) Color.White else streamForeground.copy(alpha = 0.85f)
+            Box(
+              modifier = Modifier
+                .clip(StreamDekRadius.pill)
+                .background(markBg)
+                .padding(horizontal = 9.dp, vertical = 4.dp),
+            ) {
+              Text(
+                stringResource(
+                  if (sourceMark == DebridSourceMark.Preparing) R.string.source_mark_preparing else R.string.source_mark_not_available,
+                ),
+                color = markFg,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
               )
             }

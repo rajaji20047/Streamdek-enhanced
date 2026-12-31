@@ -67,11 +67,8 @@ enum class AppFont(
   }
 
   companion object {
-    /**
-     * Everyone who has not chosen, new or existing, keeps the device's own font, as the app has
-     * always looked. StreamDek Sans is there to opt into.
-     */
-    val Default = System
+    /** New installs and accounts start with StreamDek Sans; existing installs keep System via legacy pinning. */
+    val Default = StreamDekSans
 
     /**
      * StreamDek Sans Rounded was offered by an earlier build and has since been retired. Anyone who
