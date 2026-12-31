@@ -814,6 +814,7 @@ internal enum class SettingsRoute(@StringRes val titleRes: Int, @StringRes val s
   TitlePages(R.string.settings_m_title_pages, R.string.settings_route_title_pages_subtitle),
   Ratings(R.string.settings_m_ratings, R.string.settings_route_ratings_subtitle),
   LiveTv(R.string.live_tv, R.string.settings_route_live_tv_subtitle),
+  Fleeks(R.string.fleeks_settings_section, R.string.fleeks_route_subtitle),
   // Playback — the player and everything that feeds it.
   Player(R.string.settings_dest_player, R.string.settings_route_player_subtitle),
   VideoDecoding(R.string.settings_dest_video_decoding, R.string.settings_route_video_decoding_subtitle),
@@ -1498,6 +1499,7 @@ private data class AppUiState(
   val pinPromptError: String? = null,
   val downloadStartedNotice: Boolean = false,
   val openDownloadsRequest: Boolean = false,
+  val openFleeksRequest: Boolean = false,
   val playerSession: PlayerSession? = null,
   val pendingEndRecommendation: MediaItem? = null,
   /** Artwork and metadata shown by the player while the selected source is still resolving. */
@@ -5002,6 +5004,10 @@ private class NativeAppViewModel(application: Application) : AndroidViewModel(ap
   fun requestOpenDownloads() { uiState = uiState.copy(openDownloadsRequest = true) }
 
   fun consumeOpenDownloadsRequest() { uiState = uiState.copy(openDownloadsRequest = false) }
+
+  fun requestOpenFleeks() { uiState = uiState.copy(openFleeksRequest = true) }
+
+  fun consumeOpenFleeksRequest() { uiState = uiState.copy(openFleeksRequest = false) }
 
   fun clearPlaybackNotice() { uiState = uiState.copy(playbackNotice = null) }
 
@@ -14118,6 +14124,21 @@ private fun watchedOwnerKey(session: AuthSession?, activeProfileId: String?): St
     uiState = uiState.copy(playbackSettings = uiState.playbackSettings.copy(subtitleDefaultSource = normalized))
     syncCloudPreferences()
   }
+  fun setFleeksEnabled(value: Boolean) {
+    appSettingsStore.saveFleeksEnabled(value)
+    uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(fleeksEnabled = value))
+    syncCloudPreferences()
+  }
+  fun setFleeksHideNavigation(value: Boolean) {
+    appSettingsStore.saveFleeksHideNavigation(value)
+    uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(fleeksHideNavigation = value))
+    syncCloudPreferences()
+  }
+  fun setFleeksNavigationPosition(value: String) {
+    appSettingsStore.saveFleeksNavigationPosition(value)
+    uiState = uiState.copy(appearanceSettings = uiState.appearanceSettings.copy(fleeksNavigationPosition = value))
+    syncCloudPreferences()
+  }
   fun setDialogueEnhancerEnabled(value: Boolean) {
     appSettingsStore.saveDialogueEnhancerEnabled(value)
     uiState = uiState.copy(playbackSettings = uiState.playbackSettings.copy(dialogueEnhancerEnabled = value))
@@ -17459,6 +17480,19 @@ private fun AuthScene(
           colors = fieldColors,
         )
       } else if (resetCodeSent) {
+        Surface(
+          shape = StreamDekRadius.cardShape,
+          color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+          modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+        ) {
+          Text(
+            stringResource(R.string.auth_reset_code_sent),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+          )
+        }
         // Step two. The emailed code is the proof of ownership the old form never asked for.
         OutlinedTextField(
           value = form.resetCode,
@@ -17956,6 +17990,7 @@ private fun MainScene(
   var navigationExpanded by rememberSaveable { mutableStateOf(!uiState.collapsibleNavigationEnabled) }
   var navigationActivityKey by remember { mutableIntStateOf(0) }
   var showNavigationCaret by remember { mutableStateOf(false) }
+  var showClassicSearch by rememberSaveable { mutableStateOf(false) }
   val showProfilePicker = uiState.showProfilePicker && openDetail == null && browseRow == null && networkBrowse == null
   val activity = LocalContext.current.findActivity()
   if (openDetail != null && uiState.hideTitlePageBars && !showAuth && !showProfilePicker) {
@@ -18022,6 +18057,19 @@ private fun MainScene(
     val destination = pendingSetupDestination ?: return@LaunchedEffect
     setupDestination = destination
     onSetupDestinationConsumed()
+  }
+
+  LaunchedEffect(uiState.openFleeksRequest) {
+    if (!uiState.openFleeksRequest) return@LaunchedEffect
+    openDetail = null
+    viewModel.setBrowseRow(null)
+    viewModel.setNetworkBrowseItem(null)
+    viewModel.setMediaHubOpen(false)
+    settingsStackRaw = ""
+    if (!uiState.fleeksEnabled) viewModel.setFleeksEnabled(true)
+    showClassicSearch = false
+    selectedTab = MainTab.Search
+    viewModel.consumeOpenFleeksRequest()
   }
 
   LaunchedEffect(pendingOpenDownloads, uiState.openDownloadsRequest, showAuth, requireGuestProfile, showProfilePicker, uiState.profileTransitioning) {
@@ -18185,6 +18233,9 @@ private fun MainScene(
         selectedTab = if (previousTab != MainTab.Settings) previousTab else MainTab.Home
         openDetail = returnDetail
       }
+      selectedTab == MainTab.Search && uiState.fleeksEnabled && showClassicSearch -> {
+        showClassicSearch = false
+      }
       selectedTab != MainTab.Home -> {
         selectedTab = if (previousTab != selectedTab) previousTab else MainTab.Home
         previousTab = MainTab.Home
@@ -18283,8 +18334,9 @@ private fun MainScene(
       // Fades and rises in as the hand-off to Home finishes, instead of popping into place over a
       // screen that has just faded in.
       val hideBottomBarForTitlePage = openDetail != null && uiState.hideTitlePageBars
+      val hideBottomBarForFleeks = selectedTab == MainTab.Search && uiState.fleeksEnabled && !showClassicSearch && uiState.fleeksHideNavigation
       androidx.compose.animation.AnimatedVisibility(
-        visible = !showProfilePicker && !showAuth && !requireGuestProfile && !uiState.profileTransitioning && uiState.pinPromptProfileId == null && !hideBottomBarForTitlePage,
+        visible = !showProfilePicker && !showAuth && !requireGuestProfile && !uiState.profileTransitioning && uiState.pinPromptProfileId == null && !hideBottomBarForTitlePage && !hideBottomBarForFleeks,
         enter = fadeIn(tween(motion.crossfade(MotionDuration.crossfade * 2))) + androidx.compose.animation.slideInVertically(tween(motion.scaled(MotionDuration.long), easing = LinearOutSlowInEasing)) { it / 3 },
         exit = fadeOut(tween(motion.scaled(MotionDuration.short))),
       ) {
@@ -18665,7 +18717,45 @@ private fun MainScene(
               HomeTab(uiState = uiState, scrollToTopSignal = homeScrollToTopSignal, onReload = { viewModel.loadHome(force = true) }, onOpen = { item -> if (item.type == "network") viewModel.setNetworkBrowseItem(item) else { openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) } }, onPlayContinueWatching = { item -> if (!viewModel.resumeContinueWatching(item, onUnavailable = { openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) })) { openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) } }, onViewAll = { row -> if (row.id == MEDIA_HUB_ROW_ID) viewModel.setMediaHubOpen(true) else if (row.id == "continue") selectedTab = if (combinedLibraryVisible) MainTab.Library else MainTab.Continue else if (row.id == "watchlist") selectedTab = if (combinedLibraryVisible) MainTab.Library else MainTab.Watchlist else viewModel.setBrowseRow(when (row.id) { "m3u_playlists_live" -> row.copy(items = uiState.m3uChannels); "m3u_playlists_vod" -> row.copy(items = uiState.m3uVodItems); else -> fullSectionRow(uiState, row) }) }, onToggleWatchlist = viewModel::toggleWatchlist, onMarkWatched = viewModel::markWatched, onMarkEarlierEpisodesWatched = viewModel::markEarlierEpisodesWatched, onRestartFromBeginning = { item -> viewModel.restartFromBeginning(item); openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) }, onRemoveFromContinueWatching = viewModel::removeFromContinueWatching, onResolveHeroTitleLogos = viewModel::resolveHomeHeroTitleLogos, onResolveAddonRatings = viewModel::resolveAddonCatalogRatings, onToggleFavourite = viewModel::toggleFavouriteChannel, onEnableAddon = { addon -> viewModel.toggleAddon(addon, true) }, onOpenAddons = { viewModel.clearBrowseNavigation(); if (selectedTab != MainTab.Settings) previousTab = selectedTab; selectedTab = MainTab.Settings; settingsStackRaw = SettingsRoute.Addons.name }, handoffDevices = uiState.handoffDevices, onRefreshHandoffDevices = viewModel::refreshHandoffDevices, onHandoffLive = viewModel::handoffLiveChannel, onHandoffContinueWatching = viewModel::handoffContinueWatching, onTrailerMutedChange = viewModel::setHeroTrailerMuted)
             }
             MainTab.Search -> browseStateHolder.SaveableStateProvider("tab_search") {
-              SearchTab(uiState = uiState, ownerKey = watchedOwnerKey(uiState.session, uiState.activeProfileId), onSearch = viewModel::search, onOpen = { item -> openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) }, onToggleWatchlist = viewModel::toggleWatchlist, onMarkWatched = viewModel::markWatched)
+              if (uiState.fleeksEnabled && !showClassicSearch) {
+                val watchedIds = remember(uiState.playbackProgressRecords) {
+                  uiState.playbackProgressRecords.filter { it.completed && it.entityType.equals("movie", true) }.map { it.entityId }.toSet()
+                }
+                FleeksScreen(
+                  homeSections = uiState.allHomeSections.ifEmpty { uiState.homeSections },
+                  watchlist = uiState.mergedWatchlist,
+                  watchedIds = watchedIds,
+                  hideBottomNavigation = uiState.fleeksHideNavigation,
+                  navigationPosition = uiState.fleeksNavigationPosition,
+                  onOpenTitle = { item -> openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) },
+                  onToggleWatchlist = viewModel::toggleWatchlist,
+                  onSwitchToClassicSearch = { showClassicSearch = true },
+                  onOpenHome = { selectedTab = MainTab.Home },
+                  onOpenSettings = {
+                    if (selectedTab != MainTab.Settings) previousTab = selectedTab
+                    selectedTab = MainTab.Settings
+                    settingsStackRaw = ""
+                  },
+                  onOpenFleeksSettings = {
+                    if (selectedTab != MainTab.Settings) previousTab = selectedTab
+                    selectedTab = MainTab.Settings
+                    settingsStackRaw = SettingsRoute.Fleeks.name
+                  },
+                  onHideBottomNavigationChange = viewModel::setFleeksHideNavigation,
+                  onNavigationPositionChange = viewModel::setFleeksNavigationPosition,
+                  onReloadFeed = { viewModel.loadHome(force = true) },
+                )
+              } else {
+                SearchTab(
+                  uiState = uiState,
+                  ownerKey = watchedOwnerKey(uiState.session, uiState.activeProfileId),
+                  onSearch = viewModel::search,
+                  onOpen = { item -> openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) },
+                  onToggleWatchlist = viewModel::toggleWatchlist,
+                  onMarkWatched = viewModel::markWatched,
+                  onBackToFleeks = if (uiState.fleeksEnabled) ({ showClassicSearch = false }) else null,
+                )
+              }
             }
             MainTab.Continue -> browseStateHolder.SaveableStateProvider("tab_continue") {
               ContinueTab(uiState = uiState, onOpen = { item -> if (!viewModel.resumeContinueWatching(item, onUnavailable = { openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) })) { openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) } }, onOpenDetails = { item -> openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) }, onToggleWatchlist = viewModel::toggleWatchlist, onMarkWatched = viewModel::markWatched, onMarkEarlierEpisodesWatched = viewModel::markEarlierEpisodesWatched, onRestartFromBeginning = { item -> viewModel.restartFromBeginning(item); openDetail = item.type to item.id; viewModel.loadDetail(item.type, item.id, item) }, onRemoveFromContinueWatching = viewModel::removeFromContinueWatching, onClearContinueWatching = viewModel::clearContinueWatching, onRefreshHandoffDevices = viewModel::refreshHandoffDevices, onHandoffContinueWatching = viewModel::handoffContinueWatching)
@@ -18793,6 +18883,7 @@ private fun MainScene(
           },
           onLoadStreams = viewModel::loadStreamsForCurrentDetail,
           onShowAllResolutionsOnce = viewModel::showAllResolutionsOnce,
+          onStreamFiltersChange = viewModel::setStreamFilters,
           onAddDetailToCollection = viewModel::addDetailToCollection,
           onCreateCollectionWithDetail = viewModel::createCollectionWithDetail,
           onShowUnknownBitrateOnce = viewModel::showUnknownBitrateOnce,
@@ -23191,7 +23282,7 @@ private fun WatchlistTab(uiState: AppUiState, onOpen: (MediaItem) -> Unit, onTog
 }
 
 @Composable
-private fun SearchTab(uiState: AppUiState, ownerKey: String, onSearch: (String) -> Unit, onOpen: (MediaItem) -> Unit, onToggleWatchlist: (MediaItem) -> Unit, onMarkWatched: (MediaItem) -> Unit) {
+private fun SearchTab(uiState: AppUiState, ownerKey: String, onSearch: (String) -> Unit, onOpen: (MediaItem) -> Unit, onToggleWatchlist: (MediaItem) -> Unit, onMarkWatched: (MediaItem) -> Unit, onBackToFleeks: (() -> Unit)? = null) {
 
   val listState = rememberLazyListState()
   ScrollToTopOnTabReselection(listState)
@@ -23933,6 +24024,29 @@ private fun SearchTab(uiState: AppUiState, ownerKey: String, onSearch: (String) 
       gridButtonHazeState = headerHazeState.takeIf { modernHeader },
       modifier = Modifier.fillMaxWidth(),
     )
+  }
+  if (onBackToFleeks != null) {
+    Surface(
+      onClick = onBackToFleeks,
+      shape = StreamDekRadius.pill,
+      color = MaterialTheme.colorScheme.primary,
+      contentColor = MaterialTheme.colorScheme.onPrimary,
+      shadowElevation = 6.dp,
+      modifier = Modifier
+        .align(Alignment.BottomEnd)
+        .navigationBarsPadding()
+        .padding(end = 18.dp, bottom = 90.dp)
+        .zIndex(5f),
+    ) {
+      Row(
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+        Text(stringResource(R.string.fleeks_back_to_fleeks), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+      }
+    }
   }
   }
 
@@ -25820,6 +25934,8 @@ private fun SettingsTab(
           SettingsNavRow("DT", Color(0xFF22C55E), stringResource(R.string.settings_m_title_pages), stringResource(R.string.settings_m_trailers_ratings_season_tabs_and_episode_artwork), onClick = { onRouteChange(SettingsRoute.TitlePages) })
           SettingsDivider()
           SettingsNavRow("TV", Color(0xFFF97316), stringResource(R.string.settings_m_live_tv), stringResource(R.string.settings_m_channel_cards_categories_and_the_live_progress), onClick = { onRouteChange(SettingsRoute.LiveTv) })
+          SettingsDivider()
+          SettingsNavRow("FLK", Color(0xFFF59E0B), stringResource(R.string.fleeks_settings_section), stringResource(R.string.fleeks_route_subtitle), onClick = { onRouteChange(SettingsRoute.Fleeks) })
         }
       }
       item {
@@ -26137,12 +26253,35 @@ private fun SettingsTab(
           }
           item { SubtitleSourcesSettings(ownerKey = settingsOwnerKey(uiState)) }
         }
+        SettingsRoute.Fleeks -> fleeksSettingsPage(
+          fleeksEnabled = uiState.fleeksEnabled,
+          fleeksHideNavigation = uiState.fleeksHideNavigation,
+          fleeksNavigationPosition = uiState.fleeksNavigationPosition,
+          onFleeksEnabledChange = playerSettingsViewModel::setFleeksEnabled,
+          onFleeksHideNavigationChange = playerSettingsViewModel::setFleeksHideNavigation,
+          onFleeksNavigationPositionChange = playerSettingsViewModel::setFleeksNavigationPosition,
+          onOpenFleeks = playerSettingsViewModel::requestOpenFleeks,
+        )
         SettingsRoute.Audio -> audioSettings(
           preferredAudioLanguage = uiState.preferredAudioLanguage,
           secondaryAudioLanguage = uiState.secondaryAudioLanguage,
           onPreferredAudioLanguageChange = onPreferredAudioLanguageChange,
           onSecondaryAudioLanguageChange = onSecondaryAudioLanguageChange,
           tunneledPlayback = uiState.tunneledPlayback,
+          audioEnhancerContent = {
+            AudioEnhancerSettingsSection(
+              enabled = uiState.dialogueEnhancerEnabled,
+              profile = uiState.audioEnhancerProfile,
+              voiceDb = uiState.audioEnhancerVoiceDb,
+              bassDb = uiState.audioEnhancerBassDb,
+              loudnessMb = uiState.audioEnhancerLoudnessMb,
+              onEnabledChange = playerSettingsViewModel::setDialogueEnhancerEnabled,
+              onProfileChange = playerSettingsViewModel::setAudioEnhancerProfile,
+              onVoiceDbChange = playerSettingsViewModel::setAudioEnhancerVoiceDb,
+              onBassDbChange = playerSettingsViewModel::setAudioEnhancerBassDb,
+              onLoudnessMbChange = playerSettingsViewModel::setAudioEnhancerLoudnessMb,
+            )
+          },
         )
         SettingsRoute.ConnectTv -> {
           item { ConnectToTvSettings(uiState = uiState, onDeviceRenamed = onRefreshLinkedTvs) }
@@ -32565,6 +32704,7 @@ private fun DetailScreen(
   onManageSources: (() -> Unit)? = null,
   /** The picker's one-off stream-filter overrides. */
   onShowAllResolutionsOnce: () -> Unit = {},
+  onStreamFiltersChange: (StreamFilterSettings) -> Unit = {},
   onShowUnknownBitrateOnce: () -> Unit = {},
   onAddDetailToCollection: (String) -> Unit = {},
   onCreateCollectionWithDetail: (String) -> Unit = {},
@@ -33285,6 +33425,26 @@ private fun DetailScreen(
                     val shown = uiState.availableStreams.size
                     val unknownBitrate = uiState.streamsBeforeFilters.count {
                       streamBitrateMbps(it, detail.runtimeMinutes) == null
+                    }
+                    var showFilterDrawer by remember { mutableStateOf(false) }
+                    if (total > 0) {
+                      Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                      ) {
+                        StreamFilterButton(
+                          active = filters.enabled && shown < total,
+                          onClick = { showFilterDrawer = true },
+                        )
+                      }
+                    }
+                    if (showFilterDrawer) {
+                      StreamFilterDrawer(
+                        filters = filters,
+                        onFiltersChange = onStreamFiltersChange,
+                        onDismiss = { showFilterDrawer = false },
+                      )
                     }
                     if (filters.enabled && total > 0 && (shown < total || unknownBitrate > 0)) {
                       Column(

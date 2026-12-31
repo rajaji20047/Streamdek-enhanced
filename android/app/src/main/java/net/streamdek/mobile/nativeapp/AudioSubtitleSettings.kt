@@ -44,9 +44,13 @@ internal fun LazyListScope.audioSettings(
   onPreferredAudioLanguageChange: (String) -> Unit,
   onSecondaryAudioLanguageChange: (String) -> Unit,
   tunneledPlayback: Boolean,
+  audioEnhancerContent: (@Composable () -> Unit)? = null,
 ) {
   item {
     LouderPlaybackSettings()
+  }
+  if (audioEnhancerContent != null) {
+    item { audioEnhancerContent() }
   }
   item {
     SettingsSection(stringResource(R.string.settings_section_audio_language)) {
